@@ -57,6 +57,18 @@ function citation(status: ChatCitation["status"]): ChatCitation {
     sourceID: "zotero:1:ITEM:PDF",
     quote: "Exact grounding improves retrieval.",
     sourceFingerprint: "fingerprint-v1",
+    reference:
+      status === "verified"
+        ? {
+            schemaVersion: 2,
+            sourceID: "zotero:1:ITEM:PDF",
+            libraryID: 1,
+            attachmentKey: "PDF",
+            pageIndex: 2,
+            exactQuote: "Exact grounding improves retrieval.",
+            verification: { status, method: "pdf-exact-quote" },
+          }
+        : undefined,
     status,
   };
 }
@@ -81,6 +93,7 @@ test("verified citation chips open the matched passage", async () => {
   const { button, explanations, opened } = chip(citation("verified"));
 
   assert.equal(button.textContent, "[c1]");
+  assert.match(button.title, /PDF page 3/);
   assert.equal(button.className, "pp-btn pp-citation");
   assert.equal(button.getAttribute("aria-disabled"), null);
   assert.match(button.title, /Exact grounding improves retrieval\./);
@@ -89,6 +102,16 @@ test("verified citation chips open the matched passage", async () => {
 
   assert.equal(opened.length, 1);
   assert.deepEqual(explanations, []);
+});
+
+test("a legacy verified flag without a matched PDF reference cannot open a passage", async () => {
+  const { button, opened } = chip({
+    ...citation("verified"),
+    reference: undefined,
+  });
+  assert.equal(button.getAttribute("aria-disabled"), "true");
+  await button.click();
+  assert.deepEqual(opened, []);
 });
 
 test("unverified citation chips stay focusable and explain instead of opening", async () => {

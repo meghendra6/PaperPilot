@@ -50,6 +50,26 @@ export function projectScopeFingerprint(
   });
 }
 
+/** Only project-wide reports must cover every currently included member. */
+export function matchesProjectReportScope(
+  members: readonly ResearchWorkspaceProjectMember[],
+  artifact: Pick<ResearchWorkspaceArtifact, "type" | "sourceIDs">,
+) {
+  if (
+    artifact.type !== "contradiction-gap-dashboard" &&
+    artifact.type !== "citation-health"
+  )
+    return true;
+  const included = members.filter(
+    (member) => !isResearchWorkspaceMemberExcluded(member),
+  );
+  const reported = new Set(artifact.sourceIDs);
+  return (
+    included.length === reported.size &&
+    included.every((member) => reported.has(member.sourceID))
+  );
+}
+
 export function projectArtifactMatchesInput(
   artifact: ResearchWorkspaceArtifact,
   input: ProjectOperationAdmission["artifactInputs"][number],
@@ -86,6 +106,7 @@ export function admittedProjectArtifacts(
     sourceID: string;
     contentFingerprint: { value: string };
   }[],
+  replacingOperation?: string,
 ) {
   const fingerprints = new Map(
     papers.map((paper) => [paper.sourceID, paper.contentFingerprint.value]),
@@ -102,6 +123,13 @@ export function admittedProjectArtifacts(
     return (
       artifact.status === "complete" &&
       artifact.sourceIDs.length > 0 &&
+      // Check ancestors too. Replacing a result invalidates its descendants,
+      // but a run over a different set of papers keeps its own history.
+      !(
+        artifact.lineage.operation === replacingOperation &&
+        artifact.sourceIDs.length === fingerprints.size
+      ) &&
+      matchesProjectReportScope(details.members, artifact) &&
       (!artifact.lineage.scopeFingerprint ||
         artifact.lineage.scopeFingerprint ===
           projectScopeFingerprint(details, artifact.sourceIDs)) &&
@@ -132,14 +160,9 @@ export function admittedProjectArtifacts(
 }
 
 /**
- * The newest version of an artifact type that has not been superseded.
- * Superseding rewrites `updatedAt`, so the old version sorts first in the
- * updated-time history list and a plain `find` returns it.
- */
-/**
  * The newest artifact of a type that is not superseded. Versions count per
  * source scope, so a new A+B+C report can be v1 while an older A+B report
- * is v2; creation time orders across scopes and the version breaks ties.
+ * is v2. Creation time orders across scopes and the version breaks ties.
  */
 export function latestCurrentArtifact<
   T extends {
@@ -147,9 +170,11 @@ export function latestCurrentArtifact<
     status: string;
     version: number;
     createdAt?: string;
+    staleReasons?: readonly string[];
+    sourceIDs?: readonly string[];
   },
 >(artifacts: readonly T[], type: T["type"]): T | undefined {
-  return artifacts
+  const ordered = artifacts
     .filter(
       (artifact) => artifact.type === type && artifact.status !== "superseded",
     )
@@ -157,7 +182,26 @@ export function latestCurrentArtifact<
       (left, right) =>
         (right.createdAt ?? "").localeCompare(left.createdAt ?? "") ||
         right.version - left.version,
-    )[0];
+    );
+  const latest = ordered[0];
+  // A rejected refresh is diagnostic history. Keep the last usable report
+  // for the same papers visible, but still show ordinary stale warnings.
+  if (
+    latest?.status === "stale" &&
+    latest.staleReasons?.includes("derived-inputs-changed-during-save") &&
+    latest.sourceIDs
+  ) {
+    const sources = new Set(latest.sourceIDs);
+    return (
+      ordered.find(
+        (candidate) =>
+          candidate.status === "complete" &&
+          candidate.sourceIDs?.length === sources.size &&
+          candidate.sourceIDs.every((id) => sources.has(id)),
+      ) ?? latest
+    );
+  }
+  return latest;
 }
 
 export function createProjectOperationAdmission(

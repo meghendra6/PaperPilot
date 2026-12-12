@@ -802,6 +802,52 @@ test("candidate inbox saves metadata without fake sources and binds exactly once
   );
 });
 
+test("first PDF binding must respect the linked Zotero item and library before writing a source", async () => {
+  const { projects, repository, files } = setup();
+  const projectID = "linked-candidate";
+  const candidateID = "candidate-a";
+  await projects.createProject({ projectID, name: "Candidates" });
+  await projects.saveCandidate({
+    projectID,
+    candidateID,
+    metadata: { title: "Paper A" },
+    provenance: { kind: "manual" },
+  });
+  const match = paper("A");
+  const zoteroItem = { libraryID: match.libraryID, itemKey: match.itemKey };
+  await projects.updateCandidate({
+    projectID,
+    candidateID,
+    expectedRevision: (await repository.getCandidates(projectID)).revision,
+    zoteroItem,
+  });
+  const otherLibrary = {
+    ...match,
+    libraryID: 2,
+    sourceID: "zotero:2:ITEM-A:PDF-A",
+    paperKey: "zotero:2:ITEM-A:PDF-A",
+  };
+  const before = new Map(files.files);
+  for (const wrong of [paper("B"), otherLibrary]) {
+    await assert.rejects(
+      projects.bindCandidate({ projectID, candidateID, paper: wrong }),
+      /linked Zotero item/,
+    );
+    assert.deepEqual(files.files, before);
+  }
+  const bound = await projects.bindCandidate({
+    projectID,
+    candidateID,
+    paper: match,
+  });
+  assert.deepEqual(bound.candidates?.[0].zoteroItem, zoteroItem);
+  assert.equal(bound.candidates?.[0].binding?.sourceID, match.sourceID);
+  assert.deepEqual(
+    bound.members.map((member) => member.sourceID),
+    [match.sourceID],
+  );
+});
+
 test("future or malformed candidate inbox is preserved and never replaced by empty data", async () => {
   const { projects, repository, files } = setup();
   await projects.createProject({

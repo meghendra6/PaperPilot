@@ -1,6 +1,7 @@
 import { node } from "./dom";
 import { renderMarkdown } from "./sourceEditor";
 import {
+  capturedChangeTarget,
   providerLabel,
   type StudioChange,
   type StudioConversation,
@@ -31,6 +32,7 @@ const LONG_QUESTION = 600;
 
 export interface TranscriptActions {
   documents(): StudioDocument[];
+  reviewDrafts: Map<string, string>;
   decide(
     change: StudioChange,
     action: "apply" | "reject",
@@ -89,19 +91,26 @@ function changeCard(
   change: StudioChange,
   turn: StudioTurn,
   actions: TranscriptActions,
+  draftKey: string,
 ) {
   const card = node("details", undefined, "ai-change");
   card.dataset.decision = change.decision;
   card.dataset.changeId = change.id;
   card.open = change.decision === "pending";
   const summary = node("summary");
+  const captured = capturedChangeTarget(turn, change);
+  const source = captured?.name ?? "Unavailable document";
   const target =
-    change.name ||
-    turn.context.find((doc) => doc.id === change.documentID)?.name ||
-    "document";
+    change.kind === "create"
+      ? change.name
+      : change.kind === "rename"
+        ? `${source} → ${change.name}`
+        : source;
+  const label = node("span", target, "change-target");
+  label.title = target;
   summary.append(
     node("span", CHANGE_KINDS[change.kind] ?? change.kind, "change-kind"),
-    node("span", target, "change-target"),
+    label,
     node("span", DECISIONS[change.decision], "change-decision"),
   );
   card.append(summary);
@@ -123,13 +132,19 @@ function changeCard(
   const editable =
     change.decision === "pending" &&
     ["replace", "append", "draft", "create"].includes(change.kind);
-  let revised: HTMLTextAreaElement | undefined;
-  if (editable) {
-    revised = node("textarea", undefined, "diff-after");
+  if (change.decision !== "pending") actions.reviewDrafts.delete(draftKey);
+  const revised = editable
+    ? node("textarea", undefined, "diff-after")
+    : undefined;
+  if (revised) {
     revised.setAttribute("aria-label", "Reviewed replacement text");
-    revised.value = change.after;
+    revised.value = actions.reviewDrafts.get(draftKey) ?? change.after;
     revised.maxLength = 1_000_000;
-    revised.rows = Math.min(12, Math.max(3, change.after.split("\n").length));
+    revised.rows = Math.min(12, Math.max(3, revised.value.split("\n").length));
+    revised.addEventListener("input", () => {
+      if (revised.value === change.after) actions.reviewDrafts.delete(draftKey);
+      else actions.reviewDrafts.set(draftKey, revised.value);
+    });
     card.append(
       node(
         "span",
@@ -160,8 +175,13 @@ function changeCard(
     reject.addEventListener("click", () => actions.decide(change, "reject"));
     const apply = node("button", "Apply change", "primary");
     apply.type = "button";
+    if (change.kind !== "create" && !captured) {
+      apply.disabled = true;
+      apply.title =
+        "The captured file or revision is missing. Ask for a fresh proposal.";
+    }
     apply.addEventListener("click", () =>
-      actions.decide(change, "apply", editable ? revised?.value : undefined),
+      actions.decide(change, "apply", revised?.value),
     );
     buttons.append(reject, apply);
     card.append(buttons);
@@ -220,8 +240,16 @@ export function renderTranscript(
       answer.append(reply);
     }
     if (turn.error) answer.append(node("p", turn.error, "ai-error"));
-    for (const change of turn.changes)
-      answer.append(changeCard(change, turn, actions));
+    for (const change of turn.changes) {
+      // The first turn ID is stable when a conversation is archived or resumed.
+      const draftKey = JSON.stringify([
+        conversation.projectID,
+        conversation.turns[0].id,
+        turn.id,
+        change.id,
+      ]);
+      answer.append(changeCard(change, turn, actions, draftKey));
+    }
     article.append(answer);
     host.append(article);
   }

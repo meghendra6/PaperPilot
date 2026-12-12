@@ -1,6 +1,12 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import * as assert from "node:assert/strict";
 
+import * as executionSettings from "../src/modules/ai/executionSettings";
+import * as modeStore from "../src/modules/ai/modeStore";
+import * as analysisRunner from "../src/modules/researchWorkspace/analysisRunner";
+import * as facade from "../src/modules/researchWorkspace/facade";
+import * as paperSource from "../src/modules/researchWorkspace/paperSource";
+import * as storage from "../src/modules/researchWorkspace/storage";
 import {
   applyResearchWorkspaceContextPlan,
   planResearchWorkspaceContext,
@@ -652,6 +658,295 @@ test("a failed or cancelled rerun keeps the complete earlier version current", a
   );
   assert.equal(current.length, 1);
   assert.equal(current[0].status, "complete");
+});
+
+async function matrixProject(t: TestContext) {
+  const { repository } = createRepository();
+  const papers = [paper("A"), paper("B")];
+  t.mock.method(
+    storage,
+    "getResearchWorkspaceProjectRepository",
+    () => repository,
+  );
+  t.mock.method(
+    paperSource,
+    "assertResearchWorkspacePaperCurrent",
+    async () => {},
+  );
+  t.mock.method(modeStore, "getModeForItem", () => "codex_cli");
+  t.mock.method(executionSettings, "captureExecutionSettings", () => ({
+    mode: "codex_cli",
+    model: "mock",
+    responseLanguage: "English",
+  }));
+  const staged: string[][] = [];
+  t.mock.method(
+    analysisRunner,
+    "runResearchWorkspaceAnalysis",
+    async ({
+      itemTitle,
+      prebuiltInput,
+    }: Parameters<typeof analysisRunner.runResearchWorkspaceAnalysis>[0]) => {
+      assert(prebuiltInput);
+      const { files } = prebuiltInput;
+      staged.push(
+        JSON.parse(files["prior-artifacts/manifest.json"]).map(
+          (entry: { artifactID: string }) => entry.artifactID,
+        ),
+      );
+      return JSON.stringify({
+        title: itemTitle,
+        cells: JSON.parse(files["operation.json"]).columns.map(
+          ({ id }: { id: string }) => ({
+            columnId: id,
+            value: null,
+            evidence: [],
+            confidence: null,
+            notes: null,
+          }),
+        ),
+      });
+    },
+  );
+  const { project } = await facade.createResearchWorkspaceProject({
+    name: "Alternating",
+    papers,
+  });
+  const projectID = project.projectID;
+  const run = async (operation: "quick-compare" | "evidence-matrix") => {
+    await facade.runResearchWorkspaceMultiOperation({
+      projectID,
+      papers,
+      operation,
+    });
+    const { artifacts } = await repository.listArtifacts(projectID);
+    const result = artifacts.find(
+      (entry) =>
+        entry.lineage.operation === operation && entry.status === "complete",
+    );
+    assert(result);
+    assert.equal(result.checkpoint?.completedUnits.length, 2);
+    return result;
+  };
+  return { repository, projectID, run, staged, papers };
+}
+
+for (const [repeat, other] of [
+  ["quick-compare", "evidence-matrix"],
+  ["evidence-matrix", "quick-compare"],
+] as const)
+  test(`rerunning ${repeat} after ${other} does not invalidate itself`, async (t) => {
+    const { repository, projectID, run, staged } = await matrixProject(t);
+    const first = await run(repeat);
+    const matrix = await run(other);
+    const rerun = await run(repeat);
+    assert.deepEqual(staged, [
+      [],
+      [],
+      [first.artifactID],
+      [first.artifactID],
+      [],
+      [],
+    ]);
+    assert.deepEqual(rerun.lineage.artifactInputs, []);
+    assert.equal(
+      (await repository.getArtifact(projectID, first.artifactID))?.artifact
+        .status,
+      "superseded",
+    );
+    assert.equal(
+      (await repository.getArtifact(projectID, matrix.artifactID))?.artifact
+        .status,
+      "stale",
+    );
+  });
+
+for (const kind of ["incremental", "single", "derived"] as const)
+  test(`failed final validation preserves prior ${kind} results and dependents`, async (t) => {
+    const { repository, projectID, run, papers } = await matrixProject(t);
+    const coordinator = new ResearchWorkspaceOperationCoordinator(repository);
+    const execute = async () => {
+      if (kind === "incremental") return run("quick-compare");
+      if (kind === "derived")
+        return facade.runResearchWorkspaceContradictionGapDashboard({
+          projectID,
+        });
+      return coordinator.run({
+        projectID,
+        papers: [papers[0]],
+        sourcesPrepared: true,
+        operation: "claims",
+        operationVersion: "v1",
+        artifactType: "claim-ledger",
+        artifactTitle: "Claims",
+        providerMode: "local",
+        execute: async () => ({ claims: [] }),
+      });
+    };
+    if (kind === "derived") await run("quick-compare");
+    await execute();
+    if (kind !== "derived") await run("evidence-matrix");
+    const previous = (await repository.listArtifacts(projectID)).artifacts;
+    const isNew = (entry: { artifactID: string }) =>
+      !previous.some((prior) => prior.artifactID === entry.artifactID);
+    const getSource = repository.getSource.bind(repository);
+    // Simulate a transient read failure only after the replacement payload lands.
+    t.mock.method(repository, "getSource", async (sourceID: string) => {
+      const { artifacts } = await repository.listArtifacts(projectID);
+      if (
+        artifacts.some((entry) => isNew(entry) && entry.status === "complete")
+      ) {
+        if (kind === "incremental") throw new Error("Source read failed");
+        return undefined;
+      }
+      return getSource(sourceID);
+    });
+    await assert.rejects(
+      execute(),
+      /source changed during analysis|no longer available|Source read failed/,
+    );
+    const { artifacts } = await repository.listArtifacts(projectID);
+    const rejected = artifacts.find(isNew);
+    assert.equal(rejected?.status, "stale");
+    assert.equal(rejected.supersedesArtifactID, undefined);
+    if (kind === "derived") {
+      const original = previous.find((entry) => entry.type === rejected.type);
+      assert(original);
+      assert.deepEqual(
+        latestCurrentArtifact(artifacts, rejected.type),
+        original,
+      );
+      const stale = { ...rejected, staleReasons: ["project-source-added"] };
+      assert.equal(
+        latestCurrentArtifact([...previous, stale], rejected.type),
+        stale,
+      );
+      assert.equal(latestCurrentArtifact([rejected], rejected.type), rejected);
+    }
+    for (const prior of previous)
+      assert.deepEqual(
+        (await repository.getArtifact(projectID, prior.artifactID))?.artifact,
+        prior,
+      );
+  });
+
+test("refreshing the dashboard preserves an earlier dashboard used by its matrix", async (t) => {
+  const { repository, projectID, run } = await matrixProject(t);
+  const refresh = () =>
+    facade.runResearchWorkspaceContradictionGapDashboard({ projectID });
+  await run("quick-compare");
+  const original = (await refresh()).artifact.artifact;
+  const matrix = await run("evidence-matrix");
+  assert(
+    matrix.lineage.artifactInputs?.some(
+      (input) => input.artifactID === original.artifactID,
+    ),
+  );
+  const updated = (await refresh()).artifact.artifact;
+  assert(
+    updated.lineage.artifactInputs?.some(
+      (input) => input.artifactID === matrix.artifactID,
+    ),
+  );
+  assert.equal(updated.supersedesArtifactID, undefined);
+  const { artifacts } = await repository.listArtifacts(projectID);
+  assert.equal(
+    latestCurrentArtifact(artifacts, original.type)?.artifactID,
+    updated.artifactID,
+  );
+  assert(artifacts.every((artifact) => artifact.status === "complete"));
+});
+
+test("project-wide reports track additions and re-inclusions without invalidating selected papers", async (t) => {
+  const { repository } = createRepository();
+  t.mock.method(
+    storage,
+    "getResearchWorkspaceProjectRepository",
+    () => repository,
+  );
+  const projects = new ResearchWorkspaceProjectController(repository);
+  const coordinator = new ResearchWorkspaceOperationCoordinator(repository);
+  const papers = [paper("A"), paper("B")];
+  const { project } = await projects.createProject({ name: "Reports" }, papers);
+  const projectID = project.projectID;
+  const audit = await coordinator.run({
+    projectID,
+    papers: [papers[0]],
+    sourcesPrepared: true,
+    operation: "methodology-audit",
+    operationVersion: "v1",
+    artifactType: "methodology-audit",
+    artifactTitle: "Audit A",
+    providerMode: "local",
+    execute: async () => ({ findings: [] }),
+  });
+  const third = paper("C");
+  const screenThird = async (decision: "include" | "exclude") => {
+    const details = await projects.details(projectID);
+    return projects.recordScreeningDecision({
+      projectID,
+      sourceID: third.sourceID,
+      decision,
+      stage: "abstract",
+      reason: decision === "exclude" ? "Outside scope" : undefined,
+      submissionID: decision,
+      expectedProjectRevision: details.projectRevision,
+      expectedMembersRevision: details.membersRevision,
+    });
+  };
+  for (const change of ["add", "include"]) {
+    const dashboard =
+      await facade.runResearchWorkspaceContradictionGapDashboard({ projectID });
+    const health = await facade.runResearchWorkspaceCitationHealth({
+      projectID,
+    });
+    const reports = [dashboard, health].map(
+      (result) => result.artifact.artifact.artifactID,
+    );
+    const status = async (id: string) =>
+      (await repository.getArtifact(projectID, id))?.artifact.status;
+    await projects.updateReadingState({
+      projectID,
+      sourceID: papers[0].sourceID,
+      readingProgress: "read",
+    });
+    for (const id of reports) assert.equal(await status(id), "complete");
+    if (change === "add") await projects.addPapers(projectID, [third]);
+    else await screenThird("include");
+    for (const id of reports) assert.equal(await status(id), "stale");
+    assert.equal(await status(audit.artifact.artifact.artifactID), "complete");
+    if (change === "add") await screenThird("exclude");
+  }
+
+  // Simulate an older project with a newly added member and an unchanged
+  // dashboard status. Reject the report even before startup repairs its file.
+  const report = await facade.runResearchWorkspaceContradictionGapDashboard({
+    projectID,
+  });
+  const fourth = paper("D");
+  await projects.createProject({ name: "Other project" }, [fourth]);
+  await repository.addMembers(
+    projectID,
+    (await repository.getProject(projectID)).membersRevision,
+    [{ sourceID: fourth.sourceID }],
+  );
+  const beforeRecovery = await projects.details(projectID);
+  assert.deepEqual(
+    admittedProjectArtifacts(beforeRecovery, [...papers, third, fourth]).map(
+      (entry) => entry.artifactID,
+    ),
+    [audit.artifact.artifact.artifactID],
+  );
+  await repository.recoverStartup();
+  assert.equal(
+    (
+      await repository.getArtifact(
+        projectID,
+        report.artifact.artifact.artifactID,
+      )
+    )?.artifact.status,
+    "stale",
+  );
 });
 
 test("project ownership rejects concurrency and ignores an aborted late result", async () => {

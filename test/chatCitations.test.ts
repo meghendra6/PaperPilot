@@ -6,7 +6,13 @@ import {
   type ChatCitationDependencies,
 } from "../src/modules/message/chatCitations";
 import type { RequestContextSnapshot } from "../src/modules/context/requestContext";
-import { normalizeQuoteText } from "../src/modules/autoHighlight/pdfMatch";
+import { describeCitationChip } from "../src/modules/components/ChatMessage";
+import type { ChatCitation } from "../src/modules/message/chatTypes";
+import { buildChatNotePreview } from "../src/modules/note/chatNote";
+import {
+  extractPdfTextPagesFromPdfDocument,
+  normalizeQuoteText,
+} from "../src/modules/autoHighlight/pdfMatch";
 
 const snapshot: RequestContextSnapshot = {
   sourceID: "zotero:1:ITEM:PDF",
@@ -129,4 +135,102 @@ test("citation activation rechecks current source and opens only its exact libra
     /cannot be verified/,
   );
   assert.deepEqual(opened, [2]);
+});
+
+test("verification preserves scientific notation, standalone operators, and the page found locally", async () => {
+  const parts = [
+    "The prespecified primary analysis yielded p",
+    ">",
+    "0.05 with a change of −1.2 mg [0.1, 0.8].",
+  ];
+  const local = parts.join(" ");
+  const input = local.replace(" p > 0.05", " p>\n0.05");
+  const variants = [
+    input,
+    input.replace(">", "<"),
+    input.replace(">", ""),
+    input.replace("−1.2", "+1.2"),
+    input.replace("1.2", "12"),
+    input.replace("mg", "Mg"),
+    input.replace("0.8", "0.9"),
+    "The prespecified primary analysis yielded p > 0.0",
+  ];
+  const pages = await extractPdfTextPagesFromPdfDocument({
+    numPages: 1,
+    getPage: async () => ({
+      getTextContent: async () => ({
+        items: parts.map((str, i) => ({
+          str,
+          transform: [10, 0, 0, 10, i * 50, 10],
+          width: 50,
+          height: 10,
+        })),
+      }),
+    }),
+  });
+  const citations = await verifyChatCitations(
+    variants.map((quote, i) => ({
+      id: String(i),
+      sourceID: snapshot.sourceID,
+      quote,
+    })),
+    snapshot,
+    { ...dependencies(), extractPages: async () => pages },
+  );
+  assert.equal(citations[0].status, "verified");
+  assert.equal(citations[0].quote, local);
+  assert.equal(citations[0].pageIndex, 0);
+  assert.ok(
+    citations.slice(1).every((citation) => citation.status === "not-found"),
+  );
+  const preview = (citation: ChatCitation) =>
+    buildChatNotePreview(
+      {
+        id: "answer",
+        role: "assistant",
+        text: "Result",
+        createdAt: "2026-12-12",
+        status: "done",
+        sourceMode: "codex_cli",
+        citations: [citation],
+      },
+      { title: "Paper", libraryID: 1, sourceID: snapshot.sourceID },
+    );
+  assert.ok(preview(citations[0]).includes("PDF page 1\n" + local));
+  const legacy = { ...citations[0], quote: variants[1] };
+  assert.doesNotMatch(preview(legacy), /PDF location matched/);
+  assert.equal(describeCitationChip("0", legacy).unavailable, true);
+});
+
+test("long citations must match in full on the specified page", async () => {
+  const prefix = "Methods and results. ".repeat(64);
+  const text = prefix + "The difference was p > 0.05.";
+  const pages = [0, 1].map((pageIndex) => ({
+    pageIndex,
+    pageLabel: String(pageIndex + 1),
+    spans: [
+      {
+        pageIndex,
+        pageLabel: String(pageIndex + 1),
+        text,
+        normalizedText: normalizeQuoteText(text),
+        rect: [0, 0, 100, 10],
+      },
+    ],
+  }));
+  const refs = await verifyChatCitations(
+    [text, text.replace(">", "<")].map((quote, i) => ({
+      id: String(i),
+      quote,
+      pageIndex: 1,
+      sourceID: snapshot.sourceID,
+    })),
+    snapshot,
+    { ...dependencies(), extractPages: async () => pages },
+  );
+  assert.deepEqual(
+    refs.map((ref) => ref.status),
+    ["verified", "not-found"],
+  );
+  assert.equal(refs[0].quote, text);
 });

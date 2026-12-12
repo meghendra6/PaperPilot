@@ -8,6 +8,7 @@ import {
   collectShutdownRuns,
   stopShutdownRunsBestEffort,
 } from "./modules/ai/shutdownRuns";
+import { clearAgyPollerForItem } from "./modules/agy/poller";
 import { clearClaudePollerForItem } from "./modules/claude/poller";
 import { clearCodexPollerForItem } from "./modules/codex/poller";
 import { registerPrefsScripts } from "./modules/preferenceScript";
@@ -153,6 +154,9 @@ async function onShutdown(): Promise<void> {
   disposeReaderPaneRunProgressCards();
   addon.data.codexRunPollers?.forEach((_poller, itemID) =>
     clearCodexPollerForItem(itemID),
+  );
+  addon.data.agyRunPollers?.forEach((_poller, itemID) =>
+    clearAgyPollerForItem(itemID),
   );
   addon.data.claudeRunPollers?.forEach((_poller, itemID) =>
     clearClaudePollerForItem(itemID),

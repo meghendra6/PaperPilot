@@ -1,3 +1,4 @@
+import { handleAgyQuestion } from "../agy/controller";
 import { handleClaudeQuestion } from "../claude/controller";
 import { handleCodexQuestion } from "../codex/controller";
 import { sessionHistoryService } from "../session/sessionHistoryService";
@@ -87,6 +88,10 @@ export async function retryLastEngineQuestion(params: {
       streamingIndicator: params.streamingIndicator,
     };
 
+    if (last.mode === "agy_cli") {
+      await handleAgyQuestion(common);
+      return;
+    }
     if (last.mode === "claude_code") {
       await handleClaudeQuestion({
         ...common,

@@ -128,30 +128,23 @@ export function helpSupportsFlag(helpText: string, flag: string) {
     .some((token) => token === flag || token.startsWith(`${flag}=`));
 }
 
-export async function cliSupportsFlag(params: {
+interface CliHelpRequest {
   executablePath: string;
   helpArgs: string[];
-  flag: string;
   environment?: Record<string, string | undefined>;
-}) {
-  const cacheKey = [
-    params.executablePath,
-    params.helpArgs.join("\u0000"),
-    params.flag,
-    JSON.stringify(params.environment || {}),
-  ].join("\u0001");
-  const cached = capabilityCache.get(cacheKey);
-  if (cached !== undefined) return cached;
+}
 
+/** A single help invocation can verify all required flags for a run. */
+export async function probeCliHelp(
+  params: CliHelpRequest,
+): Promise<string | undefined> {
   try {
     const internal = (globalThis as any).Zotero?.Utilities?.Internal as
       | { subprocess?: (path: string, args: string[]) => Promise<string> }
       | undefined;
     if (typeof internal?.subprocess !== "function") {
-      logWithToolkit(
-        `Native structured output probe unavailable for ${params.executablePath}; using parser validation.`,
-      );
-      return false;
+      logWithToolkit(`CLI help unavailable for ${params.executablePath}.`);
+      return undefined;
     }
     const environment = Object.entries(params.environment || {})
       .filter(
@@ -163,18 +156,33 @@ export async function cliSupportsFlag(params: {
     const command = [params.executablePath, ...params.helpArgs]
       .map(shellEscape)
       .join(" ");
-    const helpText = await internal.subprocess("/bin/zsh", [
+    return await internal.subprocess("/bin/zsh", [
       "-lc",
       [...environment, `${command} 2>&1`].join(" && "),
     ]);
-    const supported = helpSupportsFlag(helpText, params.flag);
-    if (supported) capabilityCache.set(cacheKey, true);
-    return supported;
   } catch (error) {
     logWithToolkit(
-      `Native structured output probe failed for ${params.executablePath}; using parser validation.`,
+      `CLI help probe failed for ${params.executablePath}.`,
       error,
     );
-    return false;
+    return undefined;
   }
+}
+
+export async function cliSupportsFlag(
+  params: CliHelpRequest & { flag: string },
+) {
+  const cacheKey = [
+    params.executablePath,
+    params.helpArgs.join("\u0000"),
+    params.flag,
+    JSON.stringify(params.environment || {}),
+  ].join("\u0001");
+  const cached = capabilityCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const helpText = await probeCliHelp(params);
+  const supported = helpSupportsFlag(helpText || "", params.flag);
+  if (supported) capabilityCache.set(cacheKey, true);
+  return supported;
 }

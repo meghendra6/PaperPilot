@@ -1,6 +1,8 @@
+import { EVIDENCE_VERIFIER_VERSION } from "./evidenceVerification";
 import { isResearchWorkspaceMemberExcluded } from "./memberState";
 import {
   createProjectOperationAdmission,
+  matchesProjectReportScope,
   projectArtifactMatchesInput,
   projectScopeFingerprint,
   type ProjectOperationAdmission,
@@ -185,6 +187,7 @@ export class ResearchWorkspaceOperationCoordinator {
       if (
         !bundle.project.artifactIDs.includes(input.artifactID) ||
         !current ||
+        !matchesProjectReportScope(bundle.members, current.artifact) ||
         !projectArtifactMatchesInput(current.artifact, input)
       )
         throw new ResearchWorkspaceInputChangedError(
@@ -423,10 +426,8 @@ export class ResearchWorkspaceOperationCoordinator {
           admission,
         );
         const completedAt = new Date().toISOString();
-        const artifact = await this.repository.createArtifact(projectID, {
-          supersedeLatest: !admission.artifactInputs.some(
-            (input) => input.artifactType === params.artifactType,
-          ),
+        let artifact = await this.repository.createArtifact(projectID, {
+          supersedeLatest: false,
           type: params.artifactType,
           title: params.artifactTitle,
           status: params.status ?? "complete",
@@ -449,7 +450,7 @@ export class ResearchWorkspaceOperationCoordinator {
             ...(params.schemaVersion
               ? { schemaVersion: params.schemaVersion }
               : {}),
-            evidenceVerifierVersion: "paperpilot-evidence-v2",
+            evidenceVerifierVersion: EVIDENCE_VERIFIER_VERSION,
             providerMode: params.providerMode,
             model: params.executionSettings?.model,
             reasoningEffort: params.executionSettings?.reasoningEffort,
@@ -474,6 +475,7 @@ export class ResearchWorkspaceOperationCoordinator {
           });
           throw error;
         }
+        artifact = await this.repository.finalizeArtifactVersion(artifact);
         run = await this.repository.updateRun(
           projectID,
           run.run.runID,
@@ -629,43 +631,38 @@ export class ResearchWorkspaceOperationCoordinator {
           scopeFingerprint,
         );
         const completedAt = new Date().toISOString();
-        const artifact = await this.repository.createArtifact(
-          params.projectID,
-          {
-            supersedeLatest: !artifactInputs.some(
-              (input) => input.artifactType === params.artifactType,
-            ),
-            type: params.artifactType,
-            title: params.artifactTitle,
-            status: "complete",
-            sourceIDs: sources.map((source) => source.sourceID),
-            lineage: {
-              inputs: sources.map((source) => ({
-                sourceID: source.sourceID,
-                contentFingerprint:
-                  source.contentFingerprint?.value ??
-                  "source-content-unavailable",
-                contextProjectionFingerprint: "artifact-derived-v1",
-              })),
-              artifactInputs: artifactInputs.map((input) => ({
-                ...input,
-              })),
-              membersRevision: params.membersRevision,
-              scopeFingerprint,
-              operationInputFingerprint,
-              operation: params.operation,
-              operationVersion: params.operationVersion,
-              promptVersion: params.promptVersion,
-              parserVersion: params.parserVersion,
-              schemaVersion: params.schemaVersion,
-              evidenceVerifierVersion: "paperpilot-evidence-v2",
-              providerMode: params.providerMode ?? "local",
-              runID: run.run.runID,
-            },
-            payload: result,
-            completedAt,
+        let artifact = await this.repository.createArtifact(params.projectID, {
+          supersedeLatest: false,
+          type: params.artifactType,
+          title: params.artifactTitle,
+          status: "complete",
+          sourceIDs: sources.map((source) => source.sourceID),
+          lineage: {
+            inputs: sources.map((source) => ({
+              sourceID: source.sourceID,
+              contentFingerprint:
+                source.contentFingerprint?.value ??
+                "source-content-unavailable",
+              contextProjectionFingerprint: "artifact-derived-v1",
+            })),
+            artifactInputs: artifactInputs.map((input) => ({
+              ...input,
+            })),
+            membersRevision: params.membersRevision,
+            scopeFingerprint,
+            operationInputFingerprint,
+            operation: params.operation,
+            operationVersion: params.operationVersion,
+            promptVersion: params.promptVersion,
+            parserVersion: params.parserVersion,
+            schemaVersion: params.schemaVersion,
+            evidenceVerifierVersion: EVIDENCE_VERIFIER_VERSION,
+            providerMode: params.providerMode ?? "local",
+            runID: run.run.runID,
           },
-        );
+          payload: result,
+          completedAt,
+        });
         try {
           if (
             params.signal?.aborted ||
@@ -679,6 +676,7 @@ export class ResearchWorkspaceOperationCoordinator {
             artifactInputs,
             scopeFingerprint,
           );
+          if (params.signal?.aborted) throw createCancelledError();
         } catch (error) {
           await this.repository.markArtifactStaleAtomically({
             projectID: params.projectID,
@@ -687,6 +685,7 @@ export class ResearchWorkspaceOperationCoordinator {
           });
           throw error;
         }
+        artifact = await this.repository.finalizeArtifactVersion(artifact);
         run = await this.repository.updateRun(
           params.projectID,
           run.run.runID,
@@ -782,6 +781,7 @@ export class ResearchWorkspaceOperationCoordinator {
 
     let run: ResearchWorkspaceRunFile | undefined;
     let artifact: ResearchWorkspaceArtifactFile<TPayload> | undefined;
+    let validatingSavedResult = false;
     try {
       const admission =
         params.admission ??
@@ -816,6 +816,8 @@ export class ResearchWorkspaceOperationCoordinator {
           (candidate.status === "partial" || candidate.status === "stale") &&
           candidate.lineage.operation === params.operation &&
           candidate.lineage.operationVersion === params.operationVersion &&
+          candidate.lineage.evidenceVerifierVersion ===
+            EVIDENCE_VERIFIER_VERSION &&
           candidate.lineage.operationInputFingerprint ===
             admission.operationInputFingerprint &&
           candidate.lineage.promptVersion ===
@@ -907,13 +909,6 @@ export class ResearchWorkspaceOperationCoordinator {
       );
       // Nothing has run yet, so a cancellation leaves no new version.
       if (params.signal?.aborted) throw createCancelledError();
-      const earlierVersions = (
-        await this.repository.listSameScopeArtifacts(params.projectID, {
-          type: params.artifactType,
-          sourceIDs: params.papers.map((paper) => paper.sourceID),
-          operation: params.operation,
-        })
-      ).filter((candidate) => candidate.status !== "superseded");
       const checkpointAt = new Date().toISOString();
       artifact = await this.repository.createArtifact(params.projectID, {
         // Supersede the current version only when this run finishes.
@@ -940,7 +935,7 @@ export class ResearchWorkspaceOperationCoordinator {
           ...(params.schemaVersion
             ? { schemaVersion: params.schemaVersion }
             : {}),
-          evidenceVerifierVersion: "paperpilot-evidence-v2",
+          evidenceVerifierVersion: EVIDENCE_VERIFIER_VERSION,
           providerMode: params.providerMode,
           model: params.executionSettings?.model,
           reasoningEffort: params.executionSettings?.reasoningEffort,
@@ -1136,13 +1131,6 @@ export class ResearchWorkspaceOperationCoordinator {
       );
       if (!latestArtifact)
         throw new Error("Incremental artifact disappeared before completion.");
-      // A partial rerun must not hide a complete earlier result.
-      const superseded = earlierVersions
-        .filter(
-          (candidate) =>
-            status === "complete" || candidate.status !== "complete",
-        )
-        .sort((left, right) => right.version - left.version);
       artifact = await this.repository.updateArtifact<TPayload>(
         params.projectID,
         latestArtifact.artifact.artifactID,
@@ -1150,9 +1138,6 @@ export class ResearchWorkspaceOperationCoordinator {
         (current) => ({
           ...current,
           status,
-          ...(superseded.length
-            ? { supersedesArtifactID: superseded[0].artifactID }
-            : {}),
           ...(status === "complete" ? { completedAt } : {}),
           payload: clone(payload),
           checkpoint: {
@@ -1163,15 +1148,15 @@ export class ResearchWorkspaceOperationCoordinator {
           },
         }),
       );
-      await this.repository.supersedeArtifacts(
-        params.projectID,
-        superseded.map((candidate) => candidate.artifactID),
-      );
+      validatingSavedResult = true;
       await this.assertPaperInputsCurrent(
         params.projectID,
         params.papers,
         admission,
       );
+      if (params.signal?.aborted) throw createCancelledError();
+      validatingSavedResult = false;
+      artifact = await this.repository.finalizeArtifactVersion(artifact);
       const latestRun = await this.repository.getRun(
         params.projectID,
         run.run.runID,
@@ -1213,14 +1198,18 @@ export class ResearchWorkspaceOperationCoordinator {
       );
       return { projectID: params.projectID, result: payload, artifact, run };
     } catch (error) {
-      if (artifact && error instanceof ResearchWorkspaceInputChangedError) {
+      if (
+        artifact &&
+        (validatingSavedResult ||
+          error instanceof ResearchWorkspaceInputChangedError)
+      ) {
         await this.repository.markArtifactStaleAtomically({
           projectID: params.projectID,
           artifactID: artifact.artifact.artifactID,
           reason: "inputs-changed-during-analysis",
         });
       }
-      if (run && !params.signal?.aborted) {
+      if (run) {
         try {
           const latest = await this.repository.getRun(
             params.projectID,
@@ -1230,16 +1219,17 @@ export class ResearchWorkspaceOperationCoordinator {
             latest &&
             !["completed", "partial", "cancelled"].includes(latest.run.status)
           ) {
+            const status = params.signal?.aborted ? "cancelled" : "failed";
             run = await this.repository.updateRun(
               params.projectID,
               latest.run.runID,
               latest.revision,
               (current) => ({
                 ...current,
-                status: "failed",
+                status,
                 safeError: safeError(error),
                 completedAt: new Date().toISOString(),
-                progress: { ...current.progress, phase: "failed" },
+                progress: { ...current.progress, phase: status },
               }),
             );
           }

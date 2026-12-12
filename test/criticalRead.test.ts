@@ -641,11 +641,13 @@ test("Critical Read review attachment requires canonical row identity", () => {
 
 test("Critical Read caption orientation is truthful about degraded visual access", () => {
   const captions = extractCaptionIndex(
-    "Figure 1: Accuracy by scale\nTable 2. Ablation results\nordinary text",
+    "Figure 1: Accuracy by scale\nTable 2. Ablation results\nordinary text\n# Figure 3. Generated heading\n## Table 4. Extracted data",
   );
   assert.deepEqual(captions, [
     "Figure 1: Accuracy by scale",
     "Table 2. Ablation results",
+    "Figure 3. Generated heading",
+    "Table 4. Extracted data",
   ]);
   const orientation = buildCriticalReadOrientations({
     fullText: "No captions",

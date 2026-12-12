@@ -10,6 +10,10 @@ const ENGINE_MODE_ALIASES = new Map<string, EngineMode>([
   ["codex", "codex_cli"],
   ["claudecode", "claude_code"],
   ["claude", "claude_code"],
+  ["agycli", "agy_cli"],
+  ["agy", "agy_cli"],
+  ["antigravity", "agy_cli"],
+  ["antigravitycli", "agy_cli"],
   ["geminicli", "codex_cli"],
 ]);
 

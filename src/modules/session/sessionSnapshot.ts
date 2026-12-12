@@ -1,5 +1,6 @@
 import type { ComprehensionCheckState } from "../comprehensionCheck/types";
-import type { EngineMode } from "../ai/types";
+import { ENGINE_MODES, type EngineMode } from "../ai/types";
+import { sessionIDKey } from "./providerBinding";
 import { messageStore, restoreMessageRecords } from "../message/messageStore";
 import type { MessageRecord } from "../message/types";
 import { resolveSessionHistoryPrefs } from "./historyPrefs";
@@ -331,6 +332,24 @@ function migrateCriticalReadState(
   if (!hasCriticalReadState(value)) return undefined;
   const initial = buildInitialCriticalReadState();
   const source = cloneValue(value) as Record<string, unknown>;
+  const savedPDF = source.sourceSnapshot;
+  const sourceSnapshot =
+    isPlainObject(savedPDF) &&
+    typeof savedPDF.itemID === "number" &&
+    typeof savedPDF.attachmentID === "number" &&
+    typeof savedPDF.libraryID === "number" &&
+    typeof savedPDF.itemKey === "string" &&
+    typeof savedPDF.attachmentKey === "string" &&
+    typeof savedPDF.contentFingerprint === "string"
+      ? {
+          itemID: savedPDF.itemID,
+          attachmentID: savedPDF.attachmentID,
+          libraryID: savedPDF.libraryID,
+          itemKey: savedPDF.itemKey,
+          attachmentKey: savedPDF.attachmentKey,
+          contentFingerprint: savedPDF.contentFingerprint,
+        }
+      : undefined;
   const sourceSteps = Array.isArray(source.steps) ? source.steps : [];
   const invalidSteps = new Set<CriticalReadStepID>();
   const steps = initial.steps.map((definition) => {
@@ -438,6 +457,7 @@ function migrateCriticalReadState(
     ) || migratedSteps.find((step) => step.status !== "complete");
   return {
     ...initial,
+    sourceSnapshot,
     phase: firstIncomplete ? "active" : "complete",
     running: false,
     currentStep: (firstIncomplete?.id || 7) as CriticalReadStepID,
@@ -525,9 +545,29 @@ function getSnapshotTitle(
   return buildSessionTitle("", now);
 }
 
+export function clearSessionWorkflowState(itemID: number) {
+  const data = getAddonData();
+  data.paperArtifactStates?.delete(itemID);
+  data.relatedRecommendationStates?.delete(itemID);
+  data.comprehensionCheckStates?.delete(itemID);
+  data.criticalReadStates?.delete(itemID);
+}
+
+/** A missing Workbench is not evidence that the reader cleared its cards. */
+export function hasEmptyWorkbench(itemID: number) {
+  const state = getAddonData().paperArtifactStates?.get(itemID);
+  return (
+    isPlainObject(state) &&
+    state.running === false &&
+    Array.isArray(state.cards) &&
+    state.cards.length === 0
+  );
+}
+
 export function captureSessionSnapshot(params: {
   session: PaperSession;
   now?: Date;
+  chatOnly?: boolean;
 }): SessionHistorySnapshot | undefined {
   const prefs = resolveSessionHistoryPrefs();
   if (!prefs.persistHistory) {
@@ -537,34 +577,33 @@ export function captureSessionSnapshot(params: {
   const now = params.now || new Date();
   const messages = getPersistedMessages(params.session.sessionId);
   const data = getAddonData();
-  const liveCards = data.paperArtifactStates?.get(params.session.itemID);
-  const paperArtifacts =
-    prefs.persistAssistantDerivedState && hasCards(liveCards)
-      ? settledCopy(liveCards)
-      : undefined;
-  const liveGroups = data.relatedRecommendationStates?.get(
-    params.session.itemID,
-  );
-  const relatedRecommendations =
-    prefs.persistAssistantDerivedState && hasGroups(liveGroups)
-      ? settledCopy(liveGroups)
-      : undefined;
-  const mastery = prefs.persistAssistantDerivedState
-    ? persistedMasteryState(
-        data.comprehensionCheckStates?.get(params.session.itemID),
-      )
+  // A delayed workflow may finish after a session transition. Older records
+  // without a session ID are still valid in their original, unbranched session.
+  const ownedState = (states?: Map<number, unknown>) => {
+    if (params.chatOnly || !prefs.persistAssistantDerivedState)
+      return undefined;
+    const state = states?.get(params.session.itemID);
+    if (
+      isPlainObject(state) &&
+      state.sessionID &&
+      state.sessionID !== params.session.sessionId
+    )
+      return undefined;
+    return state;
+  };
+  const liveCards = ownedState(data.paperArtifactStates);
+  const paperArtifacts = hasCards(liveCards)
+    ? settledCopy(liveCards)
     : undefined;
-  // A Critical Read started in another session belongs to that session.
-  const storedCriticalRead = data.criticalReadStates?.get(
-    params.session.itemID,
-  ) as { sessionID?: unknown } | undefined;
-  const criticalRead =
-    prefs.persistAssistantDerivedState &&
-    (!storedCriticalRead?.sessionID ||
-      storedCriticalRead.sessionID === params.session.sessionId)
-      ? persistedCriticalReadState(storedCriticalRead)
-      : undefined;
-  const liveCriticalRead = data.criticalReadStates?.get(params.session.itemID);
+  const liveGroups = ownedState(data.relatedRecommendationStates);
+  const relatedRecommendations = hasGroups(liveGroups)
+    ? settledCopy(liveGroups)
+    : undefined;
+  const mastery = persistedMasteryState(
+    ownedState(data.comprehensionCheckStates),
+  );
+  const liveCriticalRead = ownedState(data.criticalReadStates);
+  const criticalRead = persistedCriticalReadState(liveCriticalRead);
   if (
     !canViewPublicReviewInsights(
       hasCriticalReadState(liveCriticalRead)
@@ -590,7 +629,9 @@ export function captureSessionSnapshot(params: {
     storageVersion: SESSION_HISTORY_STORAGE_VERSION,
     sessionId: params.session.sessionId,
     paperItemID: params.session.itemID,
-    title: getSnapshotTitle(params.session, messages, now),
+    title: params.chatOnly
+      ? params.session.threadTitle
+      : getSnapshotTitle(params.session, messages, now),
     createdAt: params.session.createdAt,
     updatedAt: now.toISOString(),
     lastMode: params.session.mode,
@@ -600,6 +641,9 @@ export function captureSessionSnapshot(params: {
       : {}),
     ...(params.session.lastClaudeSessionID
       ? { lastClaudeSessionID: params.session.lastClaudeSessionID }
+      : {}),
+    ...(params.session.lastAgySessionID
+      ? { lastAgySessionID: params.session.lastAgySessionID }
       : {}),
     ...(params.session.lastModel
       ? { lastModel: cloneValue(params.session.lastModel) }
@@ -647,9 +691,7 @@ export function applySessionSnapshot(
       continue;
     const mode = message.request?.executionSettings?.mode ?? message.sourceMode;
     if (mode) interruptedEngines.add(mode);
-    else
-      for (const engine of ["codex_cli", "claude_code"] as const)
-        interruptedEngines.add(engine);
+    else for (const engine of ENGINE_MODES) interruptedEngines.add(engine);
   }
 
   messageStore.replace(
@@ -727,6 +769,9 @@ export function applySessionSnapshot(
       snapshot.lastClaudeSessionID === "latest"
         ? undefined
         : snapshot.lastClaudeSessionID,
+    ...(snapshot.lastAgySessionID
+      ? { lastAgySessionID: snapshot.lastAgySessionID }
+      : {}),
     lastModel: cloneValue(snapshot.lastModel),
     threadTitle: snapshot.title,
     ...(snapshot.branch ? { branch: cloneValue(snapshot.branch) } : {}),
@@ -751,10 +796,6 @@ export function applySessionSnapshot(
   };
   // The CLI may have consumed an interrupted turn that never reached our saved
   // transcript. Its previous binding is no longer verified for native resume.
-  const sessionIDKey = {
-    codex_cli: "lastCodexSessionID",
-    claude_code: "lastClaudeSessionID",
-  } as const;
   for (const engine of interruptedEngines) {
     delete session[sessionIDKey[engine]];
     const binding = session.providerBindings?.[engine];

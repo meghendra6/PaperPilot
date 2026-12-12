@@ -4,10 +4,11 @@ import {
   parseDocumentBackup,
   type StudioDocumentBackup,
 } from "./backup";
-import type {
-  StudioConversation,
-  StudioTurn,
-  StudioChange,
+import {
+  STUDIO_PROVIDERS,
+  type StudioConversation,
+  type StudioTurn,
+  type StudioChange,
 } from "./aiContracts";
 
 export interface StudioProjectContext {
@@ -48,7 +49,7 @@ export function portableConversation(
     boundedText(turn.model, 300);
     if (
       !Number.isFinite(Date.parse(turn.createdAt)) ||
-      !["codex", "claude", "local"].includes(turn.provider) ||
+      !STUDIO_PROVIDERS.some((entry) => entry.id === turn.provider) ||
       !["running", "complete", "failed", "canceled"].includes(turn.status) ||
       !Array.isArray(turn.context) ||
       turn.context.length > 30 ||

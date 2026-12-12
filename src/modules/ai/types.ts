@@ -1,4 +1,11 @@
-export type EngineMode = "claude_code" | "codex_cli";
+export const ENGINE_MODES = ["codex_cli", "claude_code", "agy_cli"] as const;
+export type EngineMode = (typeof ENGINE_MODES)[number];
+
+export const ENGINE_PREFIX = {
+  codex_cli: "codex",
+  claude_code: "claude",
+  agy_cli: "agy",
+} as const satisfies Record<EngineMode, string>;
 
 export type ProviderStatus =
   | "ready"

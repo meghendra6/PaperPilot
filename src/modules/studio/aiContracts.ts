@@ -1,8 +1,11 @@
+import { normalizeAgyModel } from "../agy/modelOptions";
 import { academicDraft, ACADEMIC_LANGUAGE_POLICY } from "./academicDraft";
 import { assertDocumentName, assertStudioID } from "./contracts";
 
+export type StudioCLIProvider = "codex" | "claude" | "agy";
+
 export interface StudioAIConfig {
-  provider: "codex" | "claude" | "local";
+  provider: StudioCLIProvider | "local";
   model: string;
   endpoint?: string;
   apiKey?: string;
@@ -14,6 +17,7 @@ export const STUDIO_PROVIDERS: ReadonlyArray<{
 }> = [
   { id: "codex", label: "Codex CLI" },
   { id: "claude", label: "Claude Code" },
+  { id: "agy", label: "Antigravity CLI" },
   { id: "local", label: "Local model" },
 ];
 
@@ -28,10 +32,11 @@ export interface StudioModelChoice {
 
 /** Host defaults for the assistant's provider and model pickers. */
 export interface StudioAIDefaults {
-  provider: "codex" | "claude";
+  provider: StudioCLIProvider;
   codex: string;
   claude: string;
-  models?: { codex: StudioModelChoice[]; claude: StudioModelChoice[] };
+  agy: string;
+  models?: Record<StudioCLIProvider, StudioModelChoice[]>;
 }
 export interface ContextDocument {
   id: string;
@@ -68,6 +73,15 @@ export interface StudioConversation {
   schemaVersion: 1;
   projectID: string;
   turns: StudioTurn[];
+}
+
+/** Saved and imported changes must identify one captured revision unambiguously. */
+export function capturedChangeTarget(turn: StudioTurn, change: StudioChange) {
+  const matches = turn.context.filter((doc) => doc.id === change.documentID);
+  const [target] = matches;
+  return matches.length === 1 && target.revision === change.expectedRevision
+    ? target
+    : undefined;
 }
 
 export const TEXT_DOCUMENT =
@@ -173,6 +187,15 @@ export function parseStudioResponse(
           throw new Error(
             "AI proposed a change outside the selected document revisions.",
           );
+        // A redundant echo of the captured name is safe. A different name
+        // leaves the intended target ambiguous, even with a valid ID.
+        if (["replace", "append", "archive"].includes(change.kind)) {
+          if (change.name && change.name !== doc.name)
+            throw new Error(
+              "The proposed filename conflicts with the captured document.",
+            );
+          change.name = "";
+        }
         if (change.kind === "rename") assertDocumentName(change.name);
         if (change.kind === "replace") {
           if (!TEXT_DOCUMENT.test(doc.name) && !/\.docx$/i.test(doc.name))
@@ -220,12 +243,19 @@ export function studioPrompt(
 export function validateAIConfig(config: StudioAIConfig) {
   if (
     !config ||
-    !["codex", "claude", "local"].includes(config.provider) ||
+    !STUDIO_PROVIDERS.some((entry) => entry.id === config.provider) ||
     typeof config.model !== "string" ||
     !config.model.trim() ||
     config.model.length > 200
   )
     throw new Error("Choose a provider and enter its model identifier.");
+  // An explicit model from a resumed project or Other model must never be
+  // silently replaced by the preference fallback.
+  if (
+    config.provider === "agy" &&
+    normalizeAgyModel(config.model) !== config.model
+  )
+    throw new Error("Enter an Antigravity model ID from agy models.");
   if (config.provider === "local") {
     const url = new URL(config.endpoint || "");
     if (

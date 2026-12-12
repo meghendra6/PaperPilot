@@ -105,5 +105,6 @@ test("Codex reasoning effort ignores letter case", () => {
     "xhigh",
     "max",
     "ultra",
+    "persistent",
   ]);
 });

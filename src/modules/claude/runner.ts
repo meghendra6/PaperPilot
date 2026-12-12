@@ -23,7 +23,11 @@ import {
   compatibleNativeOutputSchema,
   type StructuredOutputSchema,
 } from "../ai/structuredOutput";
-import { exitCodeWriter, shellEscape, shellExportLine } from "../codex/shell";
+import {
+  backgroundJobWithPid,
+  shellEscape,
+  shellExportLine,
+} from "../codex/shell";
 import { buildClaudeWorkspacePrompt } from "../context/promptPreviewBuilder";
 import {
   buildRunWorkspacePath,
@@ -109,11 +113,11 @@ export function buildClaudeCommand(params: {
     `mkdir -p ${shellEscape(outputDir)}`,
     `rm -f ${shellEscape(params.outputPath)} ${shellEscape(params.stderrPath)} ${shellEscape(params.exitCodePath)} ${shellEscape(params.pidPath)}`,
     ...environmentLines,
-    `(` +
+    backgroundJobWithPid(
       `cd ${shellEscape(params.workspacePath)} && ` +
-      `cat ${shellEscape(params.promptPath)} | ${shellEscape(params.executablePath)} -p --output-format ${params.eventOutput ? "stream-json --verbose --include-partial-messages" : "text"} --model ${shellEscape(params.model)} ${effortPart} ${resumePart} ${outputSchemaPart} --permission-mode ${shellEscape(permissionMode)} --setting-sources project,local > ${shellEscape(params.outputPath)} 2> ${shellEscape(params.stderrPath)}; ` +
-      exitCodeWriter(params.exitCodePath) +
-      `) & echo $! > ${shellEscape(params.pidPath)}`,
+        `cat ${shellEscape(params.promptPath)} | ${shellEscape(params.executablePath)} -p --output-format ${params.eventOutput ? "stream-json --verbose --include-partial-messages" : "text"} --model ${shellEscape(params.model)} ${effortPart} ${resumePart} ${outputSchemaPart} --permission-mode ${shellEscape(permissionMode)} --setting-sources project,local > ${shellEscape(params.outputPath)} 2> ${shellEscape(params.stderrPath)}`,
+      params,
+    ),
   ].join(" && ");
 }
 

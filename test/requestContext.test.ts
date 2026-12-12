@@ -9,6 +9,17 @@ import {
   matchesRequestContentFingerprint,
 } from "../src/modules/context/requestContext";
 
+import {
+  captureWorkflowContext,
+  prepareWorkflowPaper,
+} from "../src/modules/context/workflowSource";
+import { buildCriticalReadOrientations } from "../src/modules/criticalRead/orientation";
+import { buildCriticalReadStepPrompt } from "../src/modules/criticalRead/prompt";
+import {
+  buildInitialCriticalReadState,
+  startCriticalRead,
+} from "../src/modules/criticalRead/workflow";
+
 function install() {
   const runtime = globalThis as any;
   const old = runtime.Zotero;
@@ -316,4 +327,79 @@ test("annotation comments stay out of the selected text and nearby search", () =
   assert.deepEqual(typed.nearbyQueries, [
     { text: "A real selection", pageIndex: 5 },
   ]);
+});
+
+test("Critical Read uses the same second attachment for orientation, prompts and workspace files", async () => {
+  const env = install();
+  try {
+    env.a.attachmentText = "Figure 1. Only in PDF A, a diagram of trees.";
+    env.b.attachmentText =
+      "Methods for rivers\nFigure 1. Only in PDF B, a map of rivers.\nResults for rivers";
+    env.b.version = 37;
+    const { content, sourceSnapshot } = await prepareWorkflowPaper(1, env.b.id);
+    const orientations = buildCriticalReadOrientations(content);
+    const state = startCriticalRead(buildInitialCriticalReadState());
+    state.sourceSnapshot = sourceSnapshot;
+    for (const id of [1, 4, 5] as const) {
+      state.steps[id - 1].orientation = orientations[id];
+    }
+    assert.deepEqual(orientations[4]?.sourceLocations, ["Methods for rivers"]);
+    assert.match(orientations[5]?.captions[0] ?? "", /Only in PDF B/);
+    const question = buildCriticalReadStepPrompt({
+      state,
+      stepID: 1,
+      readerInput: "Check figure 1.",
+    });
+    const requestContext = await captureWorkflowContext(1, sourceSnapshot);
+    assert.equal(requestContext.selectedText, undefined);
+    assert.equal(requestContext.pageIndex, undefined);
+    assert.deepEqual(requestContext.annotations, []);
+    const prepared = await prepareRunInput({
+      itemID: 1,
+      sessionId: "critical-read",
+      question,
+      requestContext,
+      settings: {
+        mode: "codex_cli",
+        responseLanguage: "English",
+        model: "test",
+      },
+      timings: { preparingAt: Date.now() },
+      includeConversation: false,
+    });
+    assert.match(prepared.promptPreview, /Only in PDF B/);
+    assert.doesNotMatch(prepared.promptPreview, /Only in PDF A/);
+    assert.equal(
+      JSON.parse(prepared.files["metadata.json"]).attachmentKey,
+      "PDF_B",
+    );
+    assert.match(prepared.files["paper.md"], /Only in PDF B/);
+  } finally {
+    env.restore();
+  }
+});
+
+test("Critical Read and Mastery refuse missing, ambiguous or changed workflow sources", async () => {
+  const env = install();
+  try {
+    await assert.rejects(prepareWorkflowPaper(1), /Choose the exact PDF/);
+    await assert.rejects(
+      captureWorkflowContext(1, { itemID: 1 }),
+      /Choose the exact PDF/,
+    );
+    const { sourceSnapshot } = await prepareWorkflowPaper(1, 22);
+    assert.equal(sourceSnapshot.attachmentKey, "PDF_B");
+    await assert.rejects(
+      captureWorkflowContext(1, { ...sourceSnapshot, attachmentID: 21 }),
+      /changed/,
+    );
+    env.b.version++;
+    await assert.rejects(captureWorkflowContext(1, sourceSnapshot), /changed/);
+    await assert.rejects(
+      captureWorkflowContext(1, { ...sourceSnapshot, attachmentID: 23 }),
+      /no longer available/,
+    );
+  } finally {
+    env.restore();
+  }
 });

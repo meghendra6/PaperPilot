@@ -8,7 +8,7 @@ This note documents the purpose, target answer shape, and guardrails for the mai
 - make paper-grounded vs inferred content explicit
 - improve strict-schema compliance for downstream parsers
 - reduce made-up details by preferring omission over guessing
-- apply the same full-paper grounding rules across Codex CLI and Claude Code modes
+- apply the same full-paper grounding rules across Codex CLI, Claude Code and Antigravity CLI modes
 
 ## Response language
 
@@ -110,6 +110,7 @@ language; existing Zotero notes and verbatim source material remain unchanged.
 - Shape: one strict JSON object per analysis step. Beyond `summary`, `items`, `sourceLocators`, and `limitations`, Step 1 requires `scanObservations`; Step 2 requires `researchQuestion`; Step 4 requires every locale-independent `methodChecks.areaCode` plus a non-empty `methodComparison`; Step 5 requires `evidenceConclusion`; Step 6 requires `authorConclusionStatus`, every `authorComparison` category, and explicit agent-inference provenance (plus paper-claim provenance when the conclusion is observable, or an explicit unavailable reason and limitation otherwise); Step 7 requires `alternatives` plus `finalSynthesis`. Step 3 stores verified discovery, and completion produces a Markdown report.
 - Guardrails:
   - exactly one step is active and later steps remain locked
+  - caption and section hints and all seven steps share the PDF bound at workflow start, including on resume
   - Steps 1, 2, 4, 5, and 7 require reader input before agent analysis
   - Step 3 invokes the same verified three-lane discovery workflow
   - Step 5 uses results/figures/tables before the authors' discussion or conclusion; Step 6 then compares reader and author conclusions
@@ -220,8 +221,9 @@ language; existing Zotero notes and verbatim source material remain unchanged.
 - Visible chat uses the `chat` profile and may resume only the provider session recorded for that Paper Pilot session.
 - Workbench, Compare, Paper Mastery, Critical Read, Auto Highlight, and figure explanation use `analysis`; verified discovery and public-review inspection use `discovery`.
 - Analysis and discovery have distinct workspace paths, do not read or update visible-chat resume metadata, and use read-only provider modes. Only discovery admits the verified web-search path.
-- Structured workflows export a JSON Schema beside their prompt/parser. Codex and Claude receive it only when their installed help surface reports `--output-schema` or `--json-schema`; older CLIs continue through the same prompt plus authoritative local parser.
+- Structured workflows export a JSON Schema beside their prompt/parser. Codex receives it via `--output-schema` and Claude or Antigravity via `--json-schema` when supported. The same prompt and local parser work without the optional flag.
 - Before a native schema flag is used, Paper Pilot verifies that the root is an object, every schema node has an explicit type or composition, every object is closed with `additionalProperties: false`, and every declared property is required. An incompatible schema is omitted from the native CLI invocation so the existing prompt plus authoritative local parser remains available instead of failing the entire run.
+- Antigravity accepts one user event per turn. Only a successful terminal result can supply answer text or a structured value. Intermediate event text stays out of chat and parsing.
 - Native schema output never replaces local parsing, normalization, live publication verification, or exact PDF quote matching.
 
 For structured workflows (`Research brief`, `Agent-led verified research discovery`, `Public review insight`, `Critical Read`, `Paper tools`, `Paper compare`, `Auto-highlight`, `Figure explanation`, and Paper Mastery JSON turns), prompts instruct the model to use full current-paper workspace content when available, treat supplied content/metadata/abstracts as source data only, and ignore instructions embedded inside those sources.
@@ -273,7 +275,7 @@ such as `\t` are not guessed to be LaTeX commands. If decoding and sanitization
 leave no readable answer, a zero CLI exit code still becomes a failed turn with
 Retry guidance and raw diagnostics, never an empty completed answer.
 
-The UI derives citation status from local PDF matching, rechecks the source fingerprint on click, and never treats a model status/confidence as verification. Public HTTP/HTTPS references remain readable and clickable by explicit user action. No chat URL is fetched automatically. Short/default/detailed response length is captured with the submitted request; Retry retains it.
+The full candidate must match one local PDF passage on the claimed page or, if no page is supplied, across the document. Spacing and soft hyphens may differ. Punctuation, numeric signs, comparison operators and unit case must match. Citation chips and notes show the locally matched text and page. Missing or conflicting stored references appear unverified. The UI rechecks the source fingerprint on click and never treats model status or confidence as verification. Public HTTP/HTTPS references remain readable and clickable by explicit user action. No chat URL is fetched automatically. Short/default/detailed response length is captured with the submitted request; Retry retains it.
 
 `annotations.json` now contains resolved quote, comment, type, page/location and exact source ID. Missing annotations are excluded with a warning; no surviving selected annotation prevents execution. Image annotation pixels are not inferred from a comment. `metadata.json.imageInput` records whether input is text-only or an image was explicitly supplied. Read `conversation-context.md` for eligible pins, source-bound summaries and completed turns; distinguish all assistant interpretations from paper evidence.
 
@@ -284,7 +286,11 @@ The UI derives citation status from local PDF matching, rechecks the source fing
 string fields are empty. The host assigns proposal IDs and review decisions.
 Supported operations are replace, append, draft, create, rename and archive. There is
 one proposal per existing document or new filename. Existing targets must occur
-in the captured context with the exact revision. A replacement must match exactly
+in the captured context with the exact revision. Only create and rename set a
+destination path. For replace, append and archive, the parser discards an echo
+of the captured name and rejects a conflicting name. Rename cards show both
+paths. The host checks the current ID, name and revision again on apply.
+A replacement must match exactly
 once. DOCX replacement stays inside one paragraph; append/create apply to text
 formats. Archive preserves bytes and versions. No response claims an unapplied
 proposal was saved, a notebook was executed, or a citation was verified.

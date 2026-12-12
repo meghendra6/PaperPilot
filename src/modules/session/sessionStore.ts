@@ -33,8 +33,17 @@ class SessionStore {
       return existing;
     }
 
+    return this.set(this.createDetached(itemID, mode, title));
+  }
+
+  /** A branch is not the active session until its first save succeeds. */
+  createDetached(
+    itemID: number,
+    mode: EngineMode,
+    title?: string,
+  ): PaperSession {
     const now = new Date().toISOString();
-    const session: PaperSession = {
+    return {
       sessionId: `paper-${itemID}-${mode}-${Date.now()}-${++this.sequence}`,
       itemID,
       mode,
@@ -42,8 +51,6 @@ class SessionStore {
       updatedAt: now,
       threadTitle: title || buildSessionTitle("", new Date(now)),
     };
-    this.sessions.set(key, session);
-    return session;
   }
 
   touch(itemID: number, mode: EngineMode, title?: string) {

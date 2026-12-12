@@ -104,6 +104,9 @@ export interface CriticalReadStepState {
 }
 
 export interface CriticalReadState {
+  sourceSnapshot?: Required<
+    import("../context/workflowSource").ReaderWorkflowSource
+  >;
   schemaVersion: 1;
   itemID?: number;
   sessionID?: string;

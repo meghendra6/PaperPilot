@@ -1125,7 +1125,7 @@ input:checked + .option-card .format-badge {
 .ai-heading {
   padding: 10px 10px 10px 16px;
 }
-/* Provider switch and model: always visible, one compact row. */
+/* Keep all four provider labels legible in the narrow assistant panel. */
 .engine-bar {
   display: grid;
   gap: 6px;
@@ -1139,7 +1139,7 @@ input:checked + .option-card .format-badge {
 }
 .engine-switch {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin: 0;
   padding: 2px;
   border: 1px solid var(--border-strong);

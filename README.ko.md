@@ -6,13 +6,13 @@
 
 Paper Pilot는 Zotero 7-10 PDF 리더를 위한 AI 읽기 워크벤치입니다. Zotero 안에서 논문별 채팅 패널, 구조화된 논문 도구, 에이전트 주도 검증형 선행연구 탐색, 로컬 CLI 기반 AI 실행 기능을 제공합니다.
 
-![Zotero 7-10](https://img.shields.io/badge/Zotero-7--10-cc2936) ![Node 22.18+](https://img.shields.io/badge/Node-22.18%2B-339933) ![Java 11+](https://img.shields.io/badge/Java-11%2B-007396) ![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue) ![Engines](https://img.shields.io/badge/Engines-Codex%20CLI%20%7C%20Claude%20Code-6f42c1)
+![Zotero 7-10](https://img.shields.io/badge/Zotero-7--10-cc2936) ![Node 22.18+](https://img.shields.io/badge/Node-22.18%2B-339933) ![Java 11+](https://img.shields.io/badge/Java-11%2B-007396) ![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue) ![Engines](https://img.shields.io/badge/Engines-Codex%20CLI%20%7C%20Claude%20Code%20%7C%20Antigravity%20CLI-6f42c1)
 
 ## Research Studio
 
 프로젝트의 **Open Studio** 창(Research Studio)에서 원본 형식 문서, DOCX 편집기, Markdown·소스
 편집, 데이터 표와 실행 가능한 노트북을 다룹니다. 프로젝트 AI는 선택한 파일의
-버전을 기록하고 변경 제안을 개별 검토 후 적용합니다. Codex·Claude CLI,
+버전을 기록하고 변경 제안을 개별 검토 후 적용합니다. Codex CLI, Claude Code, Antigravity CLI와
 로컬 루프백 모델 엔드포인트를 선택할 수 있으며, 네트워크 추론은
 명시적으로 실행되고 API 키는 열린 창에만 유지됩니다. 노트북은 `jupyter-client`,
 `ipykernel`이 설치된 Python 환경을 설정해야 하며 R은 `IRkernel`도 필요합니다.
@@ -44,10 +44,10 @@ DOCX 또는 저장한 학술지 템플릿을 열고 **Assistant → Draft paper*
 ## 한눈에 보기
 
 - Zotero Reader 안에서 바로 사용하는 AI 채팅
-- 두 가지 로컬 엔진 모드: **Codex CLI**, **Claude Code**
+- **Codex CLI**, **Claude Code**, **Antigravity CLI** 중 선택
 - brief, compare, contributions, limitations, follow-ups를 위한 구조화된 논문 워크벤치
 - **OpenDataLoader PDF** 기반 구조화 PDF 워크스페이스 추출
-- 사용자 설정 없이 공식 출판 근거와 세 결과 레인으로 선행연구 탐색
+- Codex CLI 웹 검색으로 선행연구를 찾고 공식 출판 근거와 함께 세 범주로 결과 확인
 - **Critical Read** — 독자 판단을 우선하는 7단계 비판적 논문 읽기와 최종 리포트
 - auto-highlight 및 저장되는 논문 단위 세션 기록 지원
 - **Paper Mastery** — 다회차 소크라테스식 이해도 점검 후 Markdown 학습 리포트 생성
@@ -94,7 +94,7 @@ Paper Pilot는 현재 활발히 개발 중입니다.
 
 - Zotero 리더/아이템 패널에 AI 패널 추가
 - 대화를 현재 논문 단위로 유지
-- 논문별로 Codex CLI, Claude Code 전환 지원
+- 논문별로 Codex CLI, Claude Code, Antigravity CLI 전환 지원
 - 같은 논문/세션 안에서 후속 질문 맥락 유지
 - 현재 논문의 저장된 세션을 다시 열고, 이름 변경하고, 삭제하고, 한 번에 모두 지울 수 있는 **Past sessions** 지원
 - **New session**은 현재 세션을 보존한 채 같은 논문에서 비어 있는 새 초안을 시작. 현재 history 설정이 보존하지 않는 Critical Read 또는 Paper Mastery 진행 내용이 있으면 먼저 확인을 요청
@@ -110,7 +110,7 @@ PDF 선택 영역이나 주석에서 다음과 같은 AI 워크플로우를 시�
 
 PDF에서 단어나 짧은 구절을 선택하고 **네이버 사전**을 누르면 Zotero의 별도 사전 창에 표제어·발음기호·최대 세 개의 뜻·사전 출처가 표시됩니다. 활용형은 사전의 원형 표제어로 표시할 수 있습니다. 읽던 PDF를 계속 조작할 수 있고, 다른 단어를 조회하면 같은 사전 창이 갱신됩니다. **Esc** 또는 **사전 닫기**로 닫으며, **네이버에서 더 보기**를 눌렀을 때만 외부 브라우저를 엽니다. 인터넷 연결이 필요하고 선택한 검색어만 전달하며, AI를 실행하거나 Paper Pilot 기록에 결과를 저장하지 않습니다. 사전 버튼은 80자·8단어 이하의 선택 영역에 표시됩니다. 네이버 내부 검색 응답을 사용하므로 형식 변경에 영향을 받을 수 있습니다. 오류와 일치하는 뜻이 없는 상태는 팝업 안에서 알리고 오류 시 다시 시도할 수 있습니다.
 
-표나 그래프를 설명받으려면 PDF reader toolbar의 **Explain figure or table** 버튼(점선 테두리 안의 막대그래프 아이콘)을 누른 뒤 그 영역을 드래그하세요. Paper Pilot이 이 한 번의 선택을 위해 Zotero의 영역 선택(Select Area) 도구를 켭니다. 마우스를 놓으면 PDF 옆에 Paper Pilot의 별도 modeless 창이 열리고 설명을 시작합니다. 설명에는 영역이 보여 주는 내용, 읽는 법, 핵심 내용, 논문에서의 역할, 주의할 점이 들어갑니다. 핵심 내용마다 근거를 **Visible**(이미지에서 읽음), **Paper**(논문 본문), **Inference**(추론)로 표시합니다. 선택이 끝나면 reader는 원래 도구로 돌아갑니다. 이 모드가 켜져 있는 동안 PDF 위에 짧은 안내가 표시됩니다. 버튼을 다시 누르거나 **Esc**를 누르면 취소되고, 2분이 지나면 자동으로 꺼지며 안내로 이를 알려 줍니다. 이미 만든 영역 annotation은 왼쪽 sidebar 카드의 **Explain**을 누르거나, 오른쪽 클릭 메뉴의 **Explain figure or table**로 설명받을 수 있습니다. 실행은 해당 논문의 엔진을 읽기 전용 분석 모드로 사용합니다. Codex CLI는 이미지를 첨부로 받고, Claude Code는 workspace에 복사한 이미지를 엽니다. Zotero에 영역 이미지가 없으면 caption과 페이지 텍스트만으로 설명하고 그 사실을 밝힙니다. **Stop**을 누르거나 창을 닫으면 실행이 멈춥니다. 결과는 현재 Zotero 세션의 메모리에만 남고 기록이나 노트에 저장하지 않습니다. 그린 영역 annotation은 Zotero에 남으므로 필요 없으면 평소처럼 삭제하세요.
+표나 그래프를 설명받으려면 PDF reader toolbar의 **Explain figure or table** 버튼(점선 테두리 안의 막대그래프 아이콘)을 누른 뒤 그 영역을 드래그하세요. Paper Pilot이 이 한 번의 선택을 위해 Zotero의 영역 선택(Select Area) 도구를 켭니다. 마우스를 놓으면 PDF 옆에 Paper Pilot의 별도 modeless 창이 열리고 설명을 시작합니다. 설명에는 영역이 보여 주는 내용, 읽는 법, 핵심 내용, 논문에서의 역할, 주의할 점이 들어갑니다. 핵심 내용마다 근거를 **Visible**(이미지에서 읽음), **Paper**(논문 본문), **Inference**(추론)로 표시합니다. 선택이 끝나면 reader는 원래 도구로 돌아갑니다. 이 모드가 켜져 있는 동안 PDF 위에 짧은 안내가 표시됩니다. 버튼을 다시 누르거나 **Esc**를 누르면 취소되고, 2분이 지나면 자동으로 꺼지며 안내로 이를 알려 줍니다. 이미 만든 영역 annotation은 왼쪽 sidebar 카드의 **Explain**을 누르거나, 오른쪽 클릭 메뉴의 **Explain figure or table**로 설명받을 수 있습니다. 실행은 해당 논문의 엔진을 읽기 전용 분석 모드로 사용합니다. Codex CLI는 이미지를 첨부로 받고, Claude Code는 워크스페이스에 복사한 이미지를 엽니다. Antigravity CLI에도 복사한 이미지를 읽도록 요청하지만 실제 이미지 판독은 아직 검증하지 않았습니다. Zotero에 영역 이미지가 없으면 caption과 페이지 텍스트만으로 설명하고 그 사실을 밝힙니다. **Stop**을 누르거나 창을 닫으면 실행이 멈춥니다. 결과는 현재 Zotero 세션의 메모리에만 남고 기록이나 노트에 저장하지 않습니다. 그린 영역 annotation은 Zotero에 남으므로 필요 없으면 평소처럼 삭제하세요.
 
 ### 3. 논문 워크벤치 도구
 
@@ -158,7 +158,7 @@ Mastery 프롬프트는 질문·평가에 엄격한 JSON을 요청합니다. 사
 
 ### 7. CLI 엔진용 로컬 워크스페이스 아티팩트
 
-**Codex CLI** 또는 **Claude Code** 모드에서 질문하면, Paper Pilot는 CLI가 답변 전에 로컬 논문 맥락을 확인할 수 있도록 논문별 워크스페이스를 생성합니다.
+세 엔진 모두 질문을 받으면 Paper Pilot이 논문별 워크스페이스를 생성합니다. CLI는 답변 전에 이곳에서 논문 맥락을 확인할 수 있습니다.
 
 모든 엔진에서 생성되는 아티팩트:
 
@@ -183,7 +183,7 @@ Java를 사용할 수 없으면 Paper Pilot는 폴백 사실을 `metadata.json`�
 | 영역           | 현재 지원                                                       |
 | -------------- | --------------------------------------------------------------- |
 | 리더 채팅      | Zotero Reader 내부의 논문 단위 AI 채팅                          |
-| 엔진           | Codex CLI, Claude Code                                          |
+| 엔진           | Codex CLI, Claude Code, Antigravity CLI                         |
 | 논문 워크벤치  | Research brief, compare, contributions, limitations, follow-ups |
 | 탐색           | 에이전트가 분야/학회를 판단하고 공식 근거로 검증한 세 레인 결과 |
 | 비판적 읽기    | 독자 우선 7단계, 의존 단계 무효화, 출처 구분 최종 리포트        |
@@ -194,34 +194,43 @@ Java를 사용할 수 없으면 Paper Pilot는 폴백 사실을 `metadata.json`�
 
 ## 엔진 모드
 
-| 모드          | 적합한 용도                 | 현재 강점                                                                             |
-| ------------- | --------------------------- | ------------------------------------------------------------------------------------- |
-| `Codex CLI`   | 워크스페이스 기반 논문 분석 | 로컬 워크스페이스 아티팩트, 재개 가능한 실행, 모델/샌드박스/승인 제어, 선택적 웹 검색 |
-| `Claude Code` | 워크스페이스 기반 논문 Q&A  | 로컬 워크스페이스 아티팩트, 모델/effort/권한 모드 제어, 논문 단위 맥락 유지           |
+v1.0.2에서는 리더, Research Workspace, Research Studio 모두 세 가지 CLI를 지원합니다. 실제로 사용할 수 있는 모델은 설치된 CLI와 계정에 따라 달라집니다. Paper Pilot의 웹 검색과 검증형 선행연구 탐색은 Codex CLI에서만 지원합니다.
+
+| 모드              | 적합한 용도                 | 현재 강점                                                                             |
+| ----------------- | --------------------------- | ------------------------------------------------------------------------------------- |
+| `Codex CLI`       | 워크스페이스 기반 논문 분석 | 로컬 워크스페이스 아티팩트, 재개 가능한 실행, 모델/샌드박스/승인 제어, 선택적 웹 검색 |
+| `Claude Code`     | 워크스페이스 기반 논문 Q&A  | 로컬 워크스페이스 아티팩트, 모델/effort/권한 모드 제어, 논문 단위 맥락 유지           |
+| `Antigravity CLI` | 워크스페이스 기반 논문 Q&A  | 샌드박스에서 `agy` 실행, 모델에 따라 추론 강도를 포함한 ID 사용                       |
 
 ### Codex CLI 모드
-
-Codex 모드는 더 워크스페이스 지향적인 경로입니다. 현재 코드베이스에는 다음이 포함되어 있습니다.
 
 - 실행 파일 탐색 및 검증
 - 로그인/상태 확인
 - 워크스페이스 쓰기 가능 여부 확인
-- 내장 Codex 모델 선택기에서 GPT-6.2 Sol·Astra, GPT-6.1 Terra·Sol, 기존 GPT-6·GPT-5.6 모델을 선택할 수 있습니다(기본값 `gpt-6-astra`). 옆의 추론 강도 선택기는 선택한 모델이 지원하는 수준을 `max` 또는 `ultra`까지 표시합니다
+- 기본 모델은 [GPT-6.3 Astra](https://learn.chatgpt.com/docs/models)(`gpt-6.3-astra`), 기본 추론 강도는 `medium`입니다. 이 모델에서 `persistent`를 선택하면 토큰 사용량이 크게 늘어날 수 있습니다. GPT-6.2 Sol·Astra, GPT-6.1 Terra·Sol, GPT-6, GPT-5.6도 계속 선택할 수 있으며 추론 강도는 모델마다 다릅니다.
 - sandbox 및 approval 설정
 - 선택적 웹 검색 토글
 - 현재 논문에 연결된 후속 실행 재개
 
 ### Claude Code 모드
 
-Claude Code 모드는 로컬 `claude` CLI의 print 모드를 사용하며, 리더 채팅과 워크벤치 흐름에서 쓰는 동일한 논문 워크스페이스 아티팩트에 근거해 답변합니다. 현재 코드베이스에는 다음이 포함되어 있습니다.
+Claude Code는 로컬 `claude` CLI의 print 모드로 실행되며 리더 채팅과 워크벤치에서 사용하는 논문 워크스페이스를 읽습니다.
 
 - 설정 가능한 실행 파일 경로
-- Claude Code CLI 계열 별칭 모델 선택(`sonnet` 기본, `opus`, `haiku`, `fable`). 설치된 CLI가 각 별칭에서 사용 가능한 모델로 해석하며, 고정 ID `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`도 제공
+- 기본 별칭은 `sonnet`이며 `opus`, `haiku`, `fable`도 설치된 CLI가 해석합니다. 고정 ID는 `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` 등을 제공합니다. [Fable 5.2](https://code.claude.com/docs/en/model-config)는 Claude Code 2.1.321 이상이 필요합니다. 기존 `claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`도 선택할 수 있습니다.
 - 설정에 직접 입력한 그 밖의 모델 ID(예: `claude-opus-5-5[1m]`, Bedrock/Vertex 모델 ID)는 그대로 CLI에 전달. `Opus 5.5`, `claude-opus-5.5`처럼 직접 입력한 이름은 `claude-opus-5-5`로 정규화되며 `[1m]` 같은 컨텍스트 접미사는 유지
 - 선택적 effort 수준(`low`, `medium`, `high`, `xhigh`, `max`, 설정의 **Claude Code default**와 모델 선택기 옆의 **default effort**는 Claude Code CLI 기본값 사용)을 설정과 모델 선택기 옆에서 지정. 엔진 팝오버에서 모델과 effort를 저장하면 팝오버가 닫힘. 설치된 CLI의 `--help`에 `--effort`가 있을 때만 전달
 - chat 실행에 적용되는 permission mode 설정
 - 논문 단위 후속 대화 맥락 유지
 - 현재 논문용 retrieval/context 조합
+
+### Antigravity CLI 모드
+
+1. [Antigravity CLI](https://antigravity.google/docs/cli/reference/)를 설치합니다. 터미널에서 `agy login`(CLI 1.5.28 이상)으로 로그인한 다음 `agy models`로 계정에서 사용 가능한 ID를 확인합니다.
+2. Paper Pilot에서 **Antigravity CLI**를 선택하고 필요하면 `agy` 실행 파일 경로를 지정합니다. 기본값은 `gemini-4-neon-high`입니다. 추론 강도 접미사가 있으면 이를 포함한 전체 모델 ID를 사용합니다. 추론 강도 선택기는 따로 없습니다.
+3. **Antigravity allowed models**를 비워 두면 내장 목록을 사용합니다. 목록을 직접 지정하려면 ID를 쉼표로 구분해 입력합니다. 내장 목록에는 Gemini 4 Neon·Carbon·Hydrogen, Orchestrator(Neon·Carbon·Argon), Claude Opus 5.5와 Sonnet 5.5가 있습니다.
+
+지원이 종료된 Gemini CLI는 별도 엔진입니다. 이전 기본값 `gemini_cli`는 기존대로 Codex CLI로 전환됩니다. `agy`를 쓰려면 Antigravity CLI를 직접 선택하세요.
 
 ## Paper Pilot의 출력 형식 설계
 
@@ -257,6 +266,7 @@ Claude Code 모드는 로컬 `claude` CLI의 print 모드를 사용하며, 리�
 - 리더와 Research Workspace AI에는 다음 중 하나 이상의 인증된 로컬 CLI:
   - **Codex CLI**
   - **Claude Code**
+  - **Antigravity CLI**
 
 리더와 Research Workspace AI에는 인증된 로컬 CLI가 필요합니다. Studio 문서 편집은 CLI 없이 가능하며, Studio AI는 호환 루프백 모델을 대신 사용할 수 있습니다. Java는 구조화 추출에 사용하고, 없으면 첨부파일 텍스트로 폴백합니다.
 
@@ -293,8 +303,7 @@ CLI 경로·버전과 확인 가능한 인증 상태를 점검할 수 있습니�
 프로필 경로를 넘기면 추출 런타임 캐시를 번들과 비교합니다. Research Workspace
 결과에는 실행 시 고정한 CLI 모델·추론 강도·응답 언어가 기록됩니다. 소스가 바뀌면 결과를 무효화하며,
 재개 시에는 소스·문맥 지문·실행 설정이 모두 일치하는 단위만 재사용합니다.
-Codex 허용 모델 설정은 선택 목록과 실제 사용 모델에 적용됩니다. 지원이 끝난
-모델만 저장되어 있다면 현재 지원 목록으로 복구합니다.
+Codex 허용 모델 목록은 선택기와 실제 실행에 모두 적용됩니다. 비워 두면 내장 목록을 사용하며, 버전과 계열이 포함된 새 GPT 모델 ID도 직접 추가할 수 있습니다. 종전의 전체 기본 목록은 자동 갱신하며 사용자 지정 목록과 지원되는 고정 모델 선택은 유지합니다.
 
 ## GitHub 릴리즈 만들기
 
@@ -331,10 +340,10 @@ Codex 허용 모델 설정은 선택 목록과 실제 사용 모델에 적용됩
 
 `.xpi` 설치 후 가장 빠르게 플러그인을 확인하는 방법은 다음과 같습니다.
 
-1. Zotero 설정에서 로컬 **Codex CLI** 또는 **Claude Code** 실행 파일 경로를 설정합니다.
+1. 사용할 CLI에 로그인하고 필요하면 Zotero 설정에서 실행 파일 경로를 지정합니다.
 2. Zotero Reader에서 PDF 첨부파일을 엽니다.
 3. **Paper Pilot** 패널을 엽니다.
-4. **Codex CLI** 또는 **Claude Code**를 선택합니다.
+4. **Codex CLI**, **Claude Code**, **Antigravity CLI** 중 하나를 선택합니다.
 5. 현재 논문에 대해 질문합니다.
 6. **Research brief** 또는 **Compare** 같은 구조화된 workbench 액션을 실행해 봅니다.
 
@@ -345,7 +354,8 @@ Codex 허용 모델 설정은 선택 목록과 실제 사용 모델에 적용됩
 - **General**
 - **Claude Code**
 - **Codex CLI**
-- **Workspace** (두 엔진이 함께 쓰는 workspace root와 auto-clean)
+- **Antigravity CLI**
+- **Workspace** (세 엔진이 함께 쓰는 workspace root와 auto-clean)
 - **Retrieval** (chunk size, overlap, top-k는 접힌 **Advanced retrieval** 그룹에 있음)
 - **Privacy** (**Session history** 하나로 선택: **Save prompts and responses**, **Save prompts only**, **Do not save session history**)
 - **Research Studio** (로컬 컴파일러 경로와 Python 커널 환경)
@@ -364,7 +374,7 @@ Codex 허용 모델 설정은 선택 목록과 실제 사용 모델에 적용됩
 
 1. Zotero Reader에서 PDF를 엽니다.
 2. **Paper Pilot** 패널을 엽니다.
-3. **Codex CLI** 또는 **Claude Code**를 선택합니다.
+3. **Codex CLI**, **Claude Code**, **Antigravity CLI** 중 하나를 선택합니다.
 4. 논문에 대해 질문합니다.
 5. 필요하면 선택 영역 또는 주석 액션으로 다음 프롬프트를 시작합니다.
 6. brief, compare, contributions, follow-ups 같은 구조화된 결과를 위해 workbench 버튼을 사용합니다.
@@ -386,6 +396,7 @@ build/      생성된 애드온 아티팩트
 - `src/modules/readerPane.ts` — 메인 리더 패널 UI 및 워크플로우 연결
 - `src/modules/codex/` — Codex CLI 실행, 상태, 파싱, 명령 빌드
 - `src/modules/claude/` — Claude Code 실행 흐름
+- `src/modules/agy/` — Antigravity CLI 실행, 모델 선택, stream-json 입출력 처리
 - `src/modules/context/` — 논문 컨텍스트 수집 및 워크스페이스 아티팩트 생성
 - `src/modules/researchWorkspace/` — 프로젝트 자료 추가, 근거, 다중 논문 분석과 저장
 - `src/modules/studio/` — 프로젝트 문서, assistant, 노트북, 컴파일러, 참고문헌과 묶음 내보내기

@@ -1,4 +1,5 @@
 import type { MessageRecord } from "../message/types";
+import { citationForDisplay } from "../message/chatCitations";
 import { assertRequestContextCurrent } from "../context/requestContext";
 
 declare const Zotero: any;
@@ -37,6 +38,19 @@ export function buildChatNotePreview(
   target: { title: string; libraryID: number; sourceID: string },
   context: ChatNoteContext = {},
 ): string {
+  const passages = message.citations
+    ?.map(citationForDisplay)
+    .map((citation) => {
+      const status =
+        citation.status === "verified"
+          ? "PDF location matched"
+          : `Location ${citation.status}`;
+      const page =
+        citation.pageIndex === undefined
+          ? ""
+          : ` · PDF page ${citation.pageIndex + 1}`;
+      return `[${citation.id}] ${status} · ${citation.sourceID}${page}\n${citation.quote}`;
+    });
   return [
     `Destination: ${target.title} (library ${target.libraryID})`,
     `Source: ${target.sourceID}`,
@@ -44,7 +58,7 @@ export function buildChatNotePreview(
     "AI interpretation. A matched PDF passage confirms its location, not the claim's truth.",
     `Question\n${context.question || message.request?.question || (message.role === "user" ? message.text : "Original question unavailable")}`,
     `Answer\n${message.text}`,
-    `Source passages\n${message.citations?.length ? message.citations.map((citation) => `[${citation.id}] ${citation.status === "verified" ? "PDF location matched" : `Location ${citation.status}`} · ${citation.sourceID}${citation.pageIndex === undefined ? "" : ` · PDF page ${citation.pageIndex + 1}`}\n${citation.quote}`).join("\n\n") : "No locally matched passage was attached to this answer."}`,
+    `Source passages\n${passages?.join("\n\n") || "No locally matched passage was attached to this answer."}`,
   ].join("\n\n");
 }
 export function buildChatNoteHtml(

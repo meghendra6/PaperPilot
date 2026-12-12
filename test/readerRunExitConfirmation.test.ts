@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import * as codexRunner from "../src/modules/codex/runner";
+import * as agyRunner from "../src/modules/agy/runner";
+import { handleAgyQuestion } from "../src/modules/agy/controller";
 import * as claudeRunner from "../src/modules/claude/runner";
 import * as chat from "../src/modules/components/ChatMessage";
 import * as cleanup from "../src/modules/workspace/cleanup";
@@ -16,7 +18,7 @@ import {
 import { isReaderChatBusy } from "../src/modules/ai/readerBusy";
 import { markReaderRunFinished } from "../src/modules/ai/runPresentation";
 
-for (const mode of ["codex_cli", "claude_code"] as const) {
+for (const mode of ["codex_cli", "claude_code", "agy_cli"] as const) {
   for (const outcome of ["stopped", "stop-failed", "exited"] as const) {
     test(`${mode} confirms process exit before cleanup (${outcome})`, async (t) => {
       t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
@@ -26,6 +28,8 @@ for (const mode of ["codex_cli", "claude_code"] as const) {
       const data = {
         codexRunStates: new Map(),
         codexRunPollers: new Map(),
+        agyRunStates: new Map(),
+        agyRunPollers: new Map(),
         claudeRunStates: new Map(),
         claudeRunPollers: new Map(),
       };
@@ -84,6 +88,9 @@ for (const mode of ["codex_cli", "claude_code"] as const) {
           "readCodexRunProgress",
           async () => progress,
         );
+      } else if (mode === "agy_cli") {
+        t.mock.method(agyRunner, "startAgyRunForQuestion", async () => started);
+        t.mock.method(agyRunner, "readAgyRunProgress", async () => progress);
       } else {
         t.mock.method(
           claudeRunner,
@@ -135,7 +142,13 @@ for (const mode of ["codex_cli", "claude_code"] as const) {
       };
       if (mode === "codex_cli")
         await handleCodexQuestion({ ...params, useResume: false });
+      else if (mode === "agy_cli") await handleAgyQuestion(params);
       else await handleClaudeQuestion(params);
+      const states = {
+        codex_cli: data.codexRunStates,
+        claude_code: data.claudeRunStates,
+        agy_cli: data.agyRunStates,
+      }[mode];
 
       const finishing = poll();
       if (outcome !== "exited") {
@@ -143,8 +156,6 @@ for (const mode of ["codex_cli", "claude_code"] as const) {
         await Promise.resolve();
         assert.deepEqual(events, ["stop-requested"]);
         assert.equal(isReaderChatBusy(itemID), true);
-        const states =
-          mode === "codex_cli" ? data.codexRunStates : data.claudeRunStates;
         assert.equal(states.get(itemID)?.processId, started.processId);
         // Another poll cannot finish or clean while termination is unconfirmed.
         await poll();
@@ -170,8 +181,6 @@ for (const mode of ["codex_cli", "claude_code"] as const) {
           getRunProgressState(itemID)?.failure?.userMessage || "",
           /could not be stopped/i,
         );
-        const states =
-          mode === "codex_cli" ? data.codexRunStates : data.claudeRunStates;
         assert.equal(states.get(itemID)?.processId, started.processId);
         // A subsequent incomplete marker must not leave the run without a deadline.
         progress.completed = false;

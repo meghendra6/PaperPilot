@@ -6,6 +6,7 @@ import {
   type SessionHistoryRepositoryOptions,
   type SessionHistorySnapshot,
 } from "./historyTypes";
+import { ENGINE_MODES } from "../ai/types";
 import { getZoteroProfilePath } from "../../utils/zoteroProfile";
 
 function getGlobalZotero() {
@@ -52,7 +53,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function isEngineMode(value: unknown) {
-  return value === "codex_cli" || value === "claude_code";
+  return ENGINE_MODES.some((mode) => value === mode);
 }
 
 const LEGACY_GEMINI_MODE = "gemini_cli";

@@ -2,11 +2,7 @@ import {
   assertRequestContextCurrent,
   type RequestContextSnapshot,
 } from "../context/requestContext";
-import {
-  extractPdfTextPages,
-  matchQuoteInPages,
-} from "../autoHighlight/pdfMatch";
-import type { PDFPageText } from "../autoHighlight/types";
+import { evidenceQuoteKey } from "../autoHighlight/pdfMatch";
 import {
   ResearchWorkspaceEvidenceVerifier,
   type EvidenceVerificationDependencies,
@@ -25,6 +21,33 @@ export interface ChatCitationDependencies
   extends EvidenceVerificationDependencies {
   assertCurrent?: (snapshot: RequestContextSnapshot) => Promise<void>;
   navigation?: EvidenceNavigationDependencies;
+}
+
+/** Older records kept both the model's text and the matched PDF passage. */
+export function citationForDisplay(citation: ChatCitation): ChatCitation {
+  const { reference } = citation;
+  if (citation.status !== "verified") return citation;
+  if (
+    !reference ||
+    reference.verification?.status !== "verified" ||
+    reference.verification.method !== "pdf-exact-quote" ||
+    !Number.isSafeInteger(reference.pageIndex) ||
+    (reference.pageIndex ?? -1) < 0 ||
+    typeof citation.quote !== "string" ||
+    reference.sourceID !== citation.sourceID ||
+    typeof reference.exactQuote !== "string" ||
+    !reference.exactQuote.trim() ||
+    evidenceQuoteKey(reference.exactQuote) !==
+      evidenceQuoteKey(citation.quote) ||
+    (citation.pageIndex !== undefined &&
+      citation.pageIndex !== reference.pageIndex)
+  )
+    return { ...citation, status: "unverified", reference: undefined };
+  return {
+    ...citation,
+    quote: reference.exactQuote,
+    pageIndex: reference.pageIndex,
+  };
 }
 
 export async function verifyChatCitations(
@@ -51,7 +74,6 @@ export async function verifyChatCitations(
       status: "stale",
     }));
   }
-  let extractedPages: PDFPageText[] | undefined;
   const verifier = new ResearchWorkspaceEvidenceVerifier(
     [
       {
@@ -62,58 +84,22 @@ export async function verifyChatCitations(
         contentFingerprint: snapshot.contentFingerprint,
       },
     ],
-    {
-      ...dependencies,
-      extractPages: async (path) => {
-        extractedPages = await (
-          dependencies.extractPages ?? extractPdfTextPages
-        )(path);
-        return extractedPages;
-      },
-    },
+    dependencies,
   );
   const citations: ChatCitation[] = [];
   for (const candidate of admitted) {
-    let reference = await verifier.verify({
+    const reference = await verifier.verify({
       ...candidate,
-      quote: candidate.quote,
       libraryID: snapshot.source.libraryID,
       attachmentKey: snapshot.source.attachmentKey,
     });
-    // The shared verifier accepts older 1200-character references. A longer chat
-    // quote must match in full, never inherit verification from only its prefix.
-    if (
-      reference?.verification.status === "verified" &&
-      candidate.quote.length > 1200
-    ) {
-      const fullMatch =
-        extractedPages && matchQuoteInPages(candidate.quote, extractedPages);
-      if (
-        !fullMatch ||
-        (candidate.pageIndex !== undefined &&
-          fullMatch.pageIndex !== candidate.pageIndex)
-      ) {
-        reference = {
-          ...reference,
-          verification: { status: "not-found", method: "pdf-exact-quote" },
-        };
-      } else
-        reference = {
-          ...reference,
-          exactQuote: fullMatch.quote,
-          pageIndex: fullMatch.pageIndex,
-          pageLabel: fullMatch.pageLabel,
-          boundingBoxes: fullMatch.rects.map((rect) => ({
-            pageIndex: fullMatch.pageIndex,
-            rect: rect.slice(0, 4) as [number, number, number, number],
-          })),
-        };
-    }
-    citations.push({
-      ...base(candidate),
-      status: reference?.verification.status ?? "unverified",
-      ...(reference ? { reference } : {}),
-    });
+    citations.push(
+      citationForDisplay({
+        ...base(candidate),
+        status: reference?.verification.status ?? "unverified",
+        ...(reference ? { reference } : {}),
+      }),
+    );
   }
   try {
     await assertCurrent(snapshot);

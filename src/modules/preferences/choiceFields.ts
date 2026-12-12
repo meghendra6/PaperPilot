@@ -1,3 +1,4 @@
+import { ENGINE_MODES } from "../ai/types";
 import { resolveEngineMode } from "../ai/modeStore";
 import {
   CLAUDE_PERMISSION_MODES,
@@ -60,7 +61,7 @@ export const CHOICE_PREFERENCE_FIELDS: readonly ChoicePreferenceField[] = [
   {
     key: "defaultMode",
     inputSuffix: "default-mode",
-    options: ["codex_cli", "claude_code"],
+    options: ENGINE_MODES,
     emptyValue: "codex_cli",
     unrecognizedL10nId: "pref-general-default-mode-unrecognized",
     resolve: resolveEngineMode,

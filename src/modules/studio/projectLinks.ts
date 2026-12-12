@@ -126,7 +126,23 @@ export function rewriteProjectLinks(
   newTarget: string,
 ) {
   let output = text;
-  for (const link of links(oldName, text).reverse()) {
+  // Inline links and reference definitions are collected in separate passes.
+  // Apply edits from the end so every offset still addresses the original text.
+  const edits = links(oldName, text).sort((a, b) => b.from - a.from);
+  for (const [index, link] of edits.entries()) {
+    const right = edits[index - 1];
+    if (
+      right &&
+      link.to > right.from &&
+      (oldName !== newName ||
+        link.path === oldTarget ||
+        right.path === oldTarget)
+    )
+      throw new Error(
+        "Overlapping link destinations in " +
+          oldName +
+          ". Separate the links before renaming.",
+      );
     const target = link.path === oldTarget ? newTarget : link.path;
     if (target === link.path && oldName === newName) continue;
     const relative = relativeAssetPath(newName, target);

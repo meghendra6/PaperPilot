@@ -28,7 +28,7 @@ if (shell.status !== 0)
   error("/bin/zsh is unavailable; local CLI runners cannot launch.");
 else {
   ok(shell.stdout.trim().split("\n")[0]);
-  for (const engine of ["codex", "claude"]) {
+  for (const engine of ["codex", "claude", "agy"]) {
     const lookup = probe("/bin/zsh", ["-lc", `command -v ${engine}`]);
     const executable = lookup.stdout?.trim().split("\n").at(-1);
     if (lookup.status !== 0 || !executable || !path.isAbsolute(executable)) {
@@ -43,6 +43,16 @@ else {
       continue;
     }
     ok(`${engine}: ${version.stdout.trim().split("\n")[0]}`);
+    if (engine === "agy") {
+      const models = probe(executable, ["models"]);
+      if (models.status === 0 && models.stdout.trim())
+        ok("agy models returned a catalog (inference is not tested).");
+      else
+        warn(
+          "Antigravity model list unavailable. Check agy login and agy models.",
+        );
+      continue;
+    }
     const auth = probe(
       executable,
       engine === "codex" ? ["login", "status"] : ["auth", "status", "--json"],

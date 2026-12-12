@@ -5,6 +5,7 @@ import {
   executionSettingsForMode,
 } from "../src/modules/ai/executionSettings";
 import {
+  getAllowedCodexModelCatalog,
   getAllowedCodexModels,
   getCodexReasoningEffortsForModel,
   resolveCodexModel,
@@ -17,6 +18,50 @@ import {
   restoreUnsavedSelection,
 } from "../src/modules/ui/paneHeader";
 import { summarizeCitationStances } from "../src/modules/researchWorkspace/core/citationStance/engine";
+
+test("Codex upgrades only the prior default list and preserves pinned selections", () => {
+  const previous =
+    "gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna";
+  const oldModels = previous.split(", ");
+  assert.deepEqual(getAllowedCodexModels(previous), [
+    "gpt-6.3-astra",
+    ...oldModels,
+  ]);
+  assert.equal(resolveCodexModel("", previous), "gpt-6.3-astra");
+  for (const pinned of oldModels) {
+    assert.equal(resolveCodexModel(pinned, previous), pinned);
+  }
+  for (const custom of [oldModels.slice(1), oldModels.slice().reverse()]) {
+    const value = custom.join(",");
+    assert.deepEqual(getAllowedCodexModels(value), custom);
+    assert.equal(resolveCodexModel("gpt-6.3-astra", value), custom[0]);
+  }
+});
+
+test("future GPT ids need explicit selection in the allowed list", () => {
+  const model = "gpt-99-example";
+  const allowed = `${model},gpt-6-luna,${model},retired-model,gpt-99-bad id`;
+  const catalog = getAllowedCodexModelCatalog(allowed);
+  assert.deepEqual(
+    catalog.map((entry) => entry.slug),
+    [model, "gpt-6-luna"],
+  );
+  assert.equal(catalog[0].displayName, model);
+  assert.deepEqual(catalog[0].reasoningEfforts, ["low", "medium", "high"]);
+  assert.equal(resolveCodexModel(model, ""), "gpt-6.3-astra");
+  assert.equal(resolveCodexModel(model, "gpt-6-luna"), "gpt-6-luna");
+  const prefs: Record<string, string> = {
+    codexAllowedModels: allowed,
+    codexDefaultModel: model,
+    codexReasoningEffort: "persistent",
+  };
+  const settings = captureExecutionSettings(
+    "codex_cli",
+    ((key: string) => prefs[key]) as any,
+  );
+  assert.equal(settings.model, model);
+  assert.equal(settings.reasoningEffort, "medium");
+});
 
 test("Codex allowed models determine both effective selection and picker options", () => {
   assert.deepEqual(
@@ -53,7 +98,14 @@ test("Codex allowed models determine both effective selection and picker options
       options.map((entry) => entry.value),
       ["gpt-5.6-luna"],
     );
-    const models = ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"];
+    const models = [
+      "gpt-6.3-astra",
+      "gpt-6.2-sol",
+      "gpt-6.1-terra",
+      "gpt-6-sol",
+      "gpt-6-luna",
+      "gpt-99-example",
+    ];
     allowedModels = models.join(",");
     renderModelHistory(container as any, input as any, "codex_cli");
     assert.deepEqual(
@@ -73,7 +125,7 @@ test("Codex allowed models determine both effective selection and picker options
       assert.equal(settings.model, model);
       assert.equal(
         settings.reasoningEffort,
-        model === "gpt-6-luna" ? "medium" : "ultra",
+        ["gpt-6-luna", "gpt-99-example"].includes(model) ? "medium" : "ultra",
       );
     }
     rememberRecentModel("codex_cli", "gpt-6-astra");
@@ -81,6 +133,7 @@ test("Codex allowed models determine both effective selection and picker options
     renderModelHistory(container as any, input as any, "claude_code");
     assert(!options.some((entry) => entry.value.startsWith("gpt-")));
     assert(options.some((entry) => entry.value === "claude-opus-5-5"));
+    assert(options.some((entry) => entry.value === "claude-fable-5-2"));
     renderModelHistory(container as any, input as any, "codex_cli");
     assert(!options.some((entry) => /^(sonnet|claude-)/.test(entry.value)));
   } finally {
@@ -121,6 +174,14 @@ test("Claude execution settings normalize the model and carry an explicit effort
   const settings = captureExecutionSettings("claude_code", read);
   assert.equal(settings.model, "claude-opus-5-5");
   assert.equal(settings.reasoningEffort, "high");
+
+  for (const model of ["claude-fable-5-2", "claude-fable-5-1", "fable"]) {
+    prefs.claudeDefaultModel = model;
+    prefs.claudeReasoningEffort = "max";
+    const pinned = captureExecutionSettings("claude_code", read);
+    assert.equal(pinned.model, model);
+    assert.equal(pinned.reasoningEffort, "max");
+  }
 
   prefs.claudeDefaultModel = "";
   prefs.claudeReasoningEffort = "ultra";
@@ -211,6 +272,56 @@ function withEnginePrefs(prefs: Record<string, string>, run: () => void) {
   }
 }
 
+test("AGY uses the same model ID in the picker and run, with no independent effort", () => {
+  const prefs = {
+    agyAllowedModels: "",
+    agyDefaultModel: "",
+    codexReasoningEffort: "persistent",
+  };
+  withEnginePrefs(prefs, () => {
+    const container = { style: {}, replaceChildren() {} } as any;
+    const model = makeFakeSelect();
+    const effort = makeFakeSelect();
+    const render = () => {
+      renderModelHistory(container, model as any, "agy_cli");
+      renderEffortInput(effort as any, model as any, "agy_cli");
+      const settings = captureExecutionSettings("agy_cli");
+      assert.equal(settings.model, model.value);
+      assert.equal(settings.reasoningEffort, undefined);
+      assert.equal(effort.hidden, true);
+      assert.deepEqual(effort.options, []);
+    };
+    renderModelHistory(container, model as any, "codex_cli");
+    renderEffortInput(effort as any, model as any, "codex_cli");
+    assert.equal(effort.value, "persistent");
+    render();
+    assert.equal(model.value, "gemini-4-neon-high");
+    assert(
+      model.options.some(
+        (option) => option.value === "gemini-4-hydrogen-xhigh",
+      ),
+    );
+    assert(
+      model.options.some((option) => option.value === "gemini-4-carbon-medium"),
+    );
+    prefs.agyDefaultModel = "custom-org/new-model";
+    render();
+    assert.equal(model.value, prefs.agyDefaultModel);
+    prefs.agyAllowedModels =
+      "gemini-4-carbon-high, invalid id, --help, gemini-4-carbon-high, gemini-4-neon-low";
+    render();
+    assert.deepEqual(
+      model.options.map((option) => option.value),
+      ["gemini-4-carbon-high", "gemini-4-neon-low"],
+    );
+    assert.equal(model.value, "gemini-4-carbon-high");
+    renderModelHistory(container, model as any, "codex_cli");
+    renderEffortInput(effort as any, model as any, "codex_cli");
+    assert.equal(effort.hidden, false);
+    assert.equal(effort.value, "persistent");
+  });
+});
+
 test("the Codex effort picker lists only the efforts of the picked model", () => {
   assert.deepEqual(getCodexReasoningEffortsForModel("gpt-6-luna"), [
     "low",
@@ -221,8 +332,25 @@ test("the Codex effort picker lists only the efforts of the picked model", () =>
   ]);
   assert.deepEqual(
     getCodexReasoningEffortsForModel("retired-model"),
-    getCodexReasoningEffortsForModel("gpt-6-astra"),
+    getCodexReasoningEffortsForModel("gpt-6.3-astra"),
   );
+
+  withEnginePrefs({ codexReasoningEffort: "persistent" }, () => {
+    const model = makeFakeSelect();
+    const effort = makeFakeSelect();
+    renderModelHistory(
+      { style: {}, replaceChildren() {} } as any,
+      model as any,
+      "codex_cli",
+    );
+    renderEffortInput(effort as any, model as any, "codex_cli");
+    assert.equal(model.value, "gpt-6.3-astra");
+    assert.equal(effort.value, "persistent");
+    model.value = "gpt-6-astra";
+    renderEffortInput(effort as any, model as any, "codex_cli");
+    assert.equal(effort.value, "medium");
+    assert(!effort.options.some((entry) => entry.value === "persistent"));
+  });
 
   const prefs = {
     codexDefaultModel: "gpt-6-sol",

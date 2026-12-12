@@ -13,6 +13,7 @@ import {
   getModeForItem,
   hasModeOverrideForItem,
   migrateLegacyDefaultMode,
+  resolveEngineMode,
   resolveModeSelection,
   selectModeForItem,
   setModeOverrideForItem,
@@ -21,6 +22,13 @@ import {
 test("provider registry reports only observed readiness", () => {
   const codex = getProvider("codex_cli").getDescriptor();
   const claude = getProvider("claude_code").getDescriptor();
+  const agy = getProvider("agy_cli").getDescriptor();
+  assert.equal(agy.label, "Antigravity CLI");
+  assert.equal(agy.mode, "agy_cli");
+  assert.equal(agy.discoveryCapabilities.agentWebSearch, false);
+  assert.equal(resolveEngineMode("Antigravity CLI"), "agy_cli");
+  assert.equal(resolveEngineMode("agy"), "agy_cli");
+  assert.equal(resolveEngineMode("gemini_cli"), "codex_cli");
 
   assert.deepEqual(
     { mode: codex.mode, status: codex.status, label: codex.label },

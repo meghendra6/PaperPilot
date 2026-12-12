@@ -17,8 +17,21 @@ interface CodexBuiltInModel {
 }
 
 // Codex CLI can offer different effort levels from the public API.
-// Unknown or retired saved values normalize to the default model below.
 const CODEX_BUILT_IN_MODEL_CATALOG: CodexBuiltInModel[] = [
+  {
+    slug: "gpt-6.3-astra",
+    displayName: "GPT-6.3-Astra",
+    reasoningEfforts: [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra",
+      "persistent",
+    ],
+    defaultReasoningEffort: "medium",
+  },
   {
     slug: "gpt-6.2-sol",
     displayName: "GPT-6.2-Sol",
@@ -53,7 +66,7 @@ const CODEX_BUILT_IN_MODEL_CATALOG: CodexBuiltInModel[] = [
     slug: "gpt-6-sol",
     displayName: "GPT-6-Sol",
     reasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
-    defaultReasoningEffort: "low",
+    defaultReasoningEffort: "medium",
   },
   {
     slug: "gpt-6-luna",
@@ -81,8 +94,10 @@ const CODEX_BUILT_IN_MODEL_CATALOG: CodexBuiltInModel[] = [
   },
 ];
 
-export const CODEX_DEFAULT_MODEL = "gpt-6-astra";
+export const CODEX_DEFAULT_MODEL = "gpt-6.3-astra";
 const CODEX_DEFAULT_REASONING_EFFORT = "medium";
+const PREVIOUS_CODEX_ALLOWED_MODELS =
+  "gpt-6.2-sol,gpt-6.2-astra,gpt-6.1-terra,gpt-6.1-sol,gpt-6-astra,gpt-6-sol,gpt-6-luna,gpt-5.6-sol,gpt-5.6-terra,gpt-5.6-luna";
 
 function findCodexBuiltInModel(slug: string) {
   return CODEX_BUILT_IN_MODEL_CATALOG.find((model) => model.slug === slug);
@@ -93,10 +108,8 @@ interface ClaudeBuiltInModel {
   displayName: string;
 }
 
-// Claude Code CLI aliases resolve to the newest model in each family (checked
-// against Claude Code 2.1: opus → Opus 5.5, sonnet → Sonnet 5.5,
-// haiku → Haiku 5.5, fable → Fable 5.1). Pinned ids follow so users can stay
-// on a specific version. Any other id is passed through to the CLI unchanged.
+// Claude Code resolves family aliases for the current account and provider.
+// Pinned ids follow so users can stay on a specific version.
 const CLAUDE_BUILT_IN_MODEL_CATALOG: ClaudeBuiltInModel[] = [
   { slug: "sonnet", displayName: "Sonnet (latest)" },
   { slug: "opus", displayName: "Opus (latest)" },
@@ -105,6 +118,7 @@ const CLAUDE_BUILT_IN_MODEL_CATALOG: ClaudeBuiltInModel[] = [
   { slug: "claude-opus-5-5", displayName: "Opus 5.5" },
   { slug: "claude-sonnet-5-5", displayName: "Sonnet 5.5" },
   { slug: "claude-haiku-5-5", displayName: "Haiku 5.5" },
+  { slug: "claude-fable-5-2", displayName: "Fable 5.2" },
   { slug: "claude-fable-5-1", displayName: "Fable 5.1" },
   { slug: "claude-opus-5", displayName: "Opus 5" },
   { slug: "claude-sonnet-5", displayName: "Sonnet 5" },
@@ -195,46 +209,56 @@ export function getCodexBuiltInModels() {
   return CODEX_BUILT_IN_MODEL_CATALOG.map((model) => model.slug);
 }
 
+function codexModelOption(slug: string) {
+  const model = findCodexBuiltInModel(slug);
+  if (model) return { ...model, reasoningEfforts: [...model.reasoningEfforts] };
+
+  // Avoid carrying specialized effort modes over to unlisted models.
+  return {
+    slug,
+    displayName: slug,
+    reasoningEfforts: ["low", "medium", "high"],
+    defaultReasoningEffort: CODEX_DEFAULT_REASONING_EFFORT,
+  };
+}
+
 export function getCodexBuiltInModelCatalog(): CachedCodexModel[] {
-  return CODEX_BUILT_IN_MODEL_CATALOG.map((model) => ({
-    slug: model.slug,
-    displayName: model.displayName,
-    reasoningEfforts: [...model.reasoningEfforts],
-    defaultReasoningEffort: model.defaultReasoningEffort,
-  }));
+  return getCodexBuiltInModels().map(codexModelOption);
+}
+
+// A new versioned GPT family can be explicitly enabled before the catalog
+// catches up. Selection still goes through the configured list below.
+function isCodexModelId(slug: string) {
+  return (
+    Boolean(findCodexBuiltInModel(slug)) ||
+    /^gpt-\d+(?:\.\d+)?-[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(slug)
+  );
 }
 
 export function normalizeCodexModel(model: string) {
   const normalized = model.trim();
-  return findCodexBuiltInModel(normalized) ? normalized : CODEX_DEFAULT_MODEL;
+  return isCodexModelId(normalized) ? normalized : CODEX_DEFAULT_MODEL;
 }
 
 export function normalizeCodexModelList(models: string[]) {
-  return mergeModelOptions(
-    [],
-    models.map((model) => normalizeCodexModel(model)).filter(Boolean),
-  );
+  return [
+    ...new Set(models.map((model) => model.trim()).filter(isCodexModelId)),
+  ];
 }
 
-/** Efforts one built-in Codex model accepts; unknown ids use the default's. */
 export function getCodexReasoningEffortsForModel(model: string) {
-  const catalogModel =
-    findCodexBuiltInModel(model.trim()) ??
-    findCodexBuiltInModel(CODEX_DEFAULT_MODEL)!;
-  return [...catalogModel.reasoningEfforts];
+  return codexModelOption(normalizeCodexModel(model)).reasoningEfforts;
 }
 
 export function normalizeCodexReasoningEffort(
   reasoningEffort: string,
   model?: string,
 ) {
-  const catalogModel = model ? findCodexBuiltInModel(model.trim()) : undefined;
-  const supportedEfforts = getCodexReasoningEffortsForModel(model ?? "");
+  const option = codexModelOption(normalizeCodexModel(model ?? ""));
   const normalized = reasoningEffort.trim().toLowerCase();
-  if (supportedEfforts.includes(normalized)) {
-    return normalized;
-  }
-  return catalogModel?.defaultReasoningEffort ?? CODEX_DEFAULT_REASONING_EFFORT;
+  return option.reasoningEfforts.includes(normalized)
+    ? normalized
+    : option.defaultReasoningEffort;
 }
 
 /** Every effort any built-in Codex model accepts, in catalog order. */
@@ -246,13 +270,19 @@ export function getCodexReasoningEffortOptions() {
   ];
 }
 
-// An empty/obsolete configured list uses the built-in catalog. This is a picker
-// preference, not a security boundary; unknown model IDs are never admitted.
+// Migrate the previous full default in memory. Preserve custom subsets and
+// ordering, since the first allowed entry is also the selection fallback.
 export function getAllowedCodexModels(value: string) {
-  const allowed = [...new Set(parseAllowedModels(value))].filter((slug) =>
-    Boolean(findCodexBuiltInModel(slug)),
-  );
+  const configured = parseAllowedModels(value);
+  if (configured.join(",") === PREVIOUS_CODEX_ALLOWED_MODELS) {
+    return getCodexBuiltInModels();
+  }
+  const allowed = normalizeCodexModelList(configured);
   return allowed.length ? allowed : getCodexBuiltInModels();
+}
+
+export function getAllowedCodexModelCatalog(value: string): CachedCodexModel[] {
+  return getAllowedCodexModels(value).map(codexModelOption);
 }
 
 export function resolveCodexModel(model: string, allowedValue: string) {

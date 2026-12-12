@@ -28,6 +28,8 @@ class Addon {
       number,
       import("./modules/ai/runProgress").RunProgressState
     >;
+    agyRunStates?: Map<number, import("./modules/agy/runState").AgyRunState>;
+    agyRunPollers?: Map<number, ReturnType<typeof setInterval>>;
     claudeRunStates?: Map<
       number,
       import("./modules/claude/runState").ClaudeRunState
@@ -165,6 +167,8 @@ class Addon {
       codexRunPollers: new Map(),
       pendingEngineCompletions: new Map(),
       runProgressStates: new Map(),
+      agyRunStates: new Map(),
+      agyRunPollers: new Map(),
       claudeRunStates: new Map(),
       claudeRunPollers: new Map(),
       lastEngineRequests: new Map(),

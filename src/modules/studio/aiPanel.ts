@@ -54,10 +54,13 @@ export function aiPanel(
   let canceled = false;
   let asking = false;
   let historyOpen = false;
+  let defaults: StudioAIDefaults | undefined;
   let conversation: StudioConversation | undefined;
   let archives: ConversationSummary[] = [];
   let refreshContext = () => {};
   const selected = new Set<string>();
+  // Unsubmitted review text belongs to this window, never the saved conversation.
+  const reviewDrafts = new Map<string, string>();
 
   // Header: title, the open conversation, and conversation commands.
   const heading = node("div", undefined, "panel-heading ai-heading");
@@ -312,6 +315,7 @@ export function aiPanel(
     refreshContext = renderTranscript(transcript, next, {
       documents: actions.documents,
       decide,
+      reviewDrafts,
     });
   };
 
@@ -361,7 +365,11 @@ export function aiPanel(
     if (busy) return;
     busyState(true);
     try {
-      render(await actions.request<StudioConversation>("ai.resume", { id }));
+      const resumed = await actions.request<StudioConversation>("ai.resume", {
+        id,
+      });
+      if (defaults) engine.setDefaults(defaults, resumed.turns.at(-1));
+      render(resumed);
       await loadArchives();
       showTranscript(false);
       note(
@@ -466,6 +474,7 @@ export function aiPanel(
         if (busy || !question.value.trim()) return;
         if (historyOpen) showTranscript(false);
         const asked = question.value;
+        const config = engine.config();
         canceled = false;
         busyState(true);
         // Send is hidden while running; Stop is the way out of a long run.
@@ -487,7 +496,7 @@ export function aiPanel(
           asking = true;
           render(
             await actions.request<StudioConversation>("ai.ask", {
-              config: engine.config(),
+              config,
               question: asked,
               documentIDs: [...selected],
             }),
@@ -576,14 +585,10 @@ export function aiPanel(
       renderChoices();
       if (loaded) return;
       try {
-        const defaults = await actions.request<StudioAIDefaults>("ai.defaults");
+        defaults = await actions.request<StudioAIDefaults>("ai.defaults");
         const current = await actions.request<StudioConversation>("ai.history");
         // Continue with the provider and model of the latest question.
-        const last = current.turns.at(-1);
-        engine.setDefaults(
-          defaults,
-          last ? { provider: last.provider, model: last.model } : undefined,
-        );
+        engine.setDefaults(defaults, current.turns.at(-1));
         render(current);
         await loadArchives();
         loaded = true;

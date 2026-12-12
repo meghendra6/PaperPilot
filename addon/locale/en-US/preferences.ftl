@@ -1,11 +1,12 @@
 pref-surface-title = Paper Pilot settings
-pref-surface-intro = Configure Codex CLI, Claude Code, their shared workspace, retrieval, and local session history.
+pref-surface-intro = Configure Codex CLI, Claude Code, Antigravity CLI, their shared workspace, retrieval, and local session history.
 
 pref-section-general-title = General
 pref-section-general-desc = Reader pane defaults for every paper.
 pref-general-default-mode = Default AI mode
 pref-general-default-mode-codex = Codex CLI
 pref-general-default-mode-claude = Claude Code
+pref-general-default-mode-agy = Antigravity CLI
 pref-general-default-mode-unrecognized = “{ $value }” (not recognized, uses Codex CLI)
 pref-general-response-language = Response language
 pref-general-response-language-english = English
@@ -13,7 +14,7 @@ pref-general-response-language-korean = Korean
 pref-general-response-language-chinese = Chinese
 
 pref-section-workspace-title = Workspace
-pref-section-workspace-desc = Codex CLI and Claude Code both use these settings for the local folders that each run reads and writes.
+pref-section-workspace-desc = All three CLIs use these settings for the local folders that each run reads and writes.
 pref-workspace-root = Workspace root
 pref-workspace-root-input =
     .placeholder = Optional folder path
@@ -27,6 +28,7 @@ pref-effort-high = High
 pref-effort-xhigh = Extra high (xhigh)
 pref-effort-max = Max
 pref-effort-ultra = Ultra
+pref-effort-persistent = Persistent
 
 pref-section-claude-title = Claude Code
 pref-section-claude-desc = Claude Code executable, model, effort, and permission options.
@@ -52,6 +54,18 @@ pref-claude-permission-mode-bypass-permissions = Bypass permissions
 pref-claude-permission-mode-unrecognized = “{ $value }” (not recognized, uses Default)
 pref-claude-permission-mode-help = Applies to chat runs. Other Paper Pilot workflows always use Plan mode.
 
+pref-section-agy-title = Antigravity CLI
+pref-section-agy-desc = Run agy models in a terminal to see available IDs. Each ID includes the effort when applicable. Leave the allowed list empty to use the built-in choices.
+pref-agy-executable-path = Antigravity executable path
+pref-agy-executable-path-input =
+    .placeholder = /Users/me/.local/bin/agy
+pref-agy-default-model = Antigravity default model
+pref-agy-default-model-input =
+    .placeholder = gemini-4-neon-high
+pref-agy-allowed-models = Antigravity allowed models
+pref-agy-allowed-models-input =
+    .placeholder = Comma-separated Antigravity model IDs
+
 pref-section-codex-title = Codex CLI
 pref-section-codex-desc = Codex CLI executable, model, reasoning, web search, sandbox, and approval options.
 pref-codex-executable-path = Codex executable path
@@ -59,7 +73,7 @@ pref-codex-executable-path-input =
     .placeholder = /usr/local/bin/codex
 pref-codex-default-model = Codex default model
 pref-codex-default-model-input =
-    .placeholder = gpt-6-astra
+    .placeholder = gpt-6.3-astra
 pref-codex-allowed-models = Codex allowed models
 pref-codex-allowed-models-input =
     .placeholder = Comma-separated Codex model IDs

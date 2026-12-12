@@ -3,6 +3,7 @@ import { getResearchWorkspaceProjectOwnedDirectories } from "./projectDeletionPa
 import { parseResearchWorkspaceCandidates } from "./candidates";
 import {
   latestCurrentArtifact,
+  matchesProjectReportScope,
   projectScopeFingerprint,
 } from "../operationInputs";
 import type { MasterySession } from "../core/comprehensionCheck/v2/types";
@@ -219,6 +220,43 @@ const ACTIVE_RUN_STATUSES = new Set([
 ]);
 
 const MAX_ARTIFACT_STALE_PROPAGATION_ROUNDS = 32;
+
+interface ArtifactScope {
+  type: string;
+  sourceIDs: readonly string[];
+  operation: string;
+}
+
+function sameScopeArtifacts(
+  artifacts: readonly ResearchWorkspaceArtifact[],
+  scope: ArtifactScope,
+) {
+  const key = [...scope.sourceIDs].sort().join("\n");
+  return artifacts.filter(
+    (artifact) =>
+      artifact.type === scope.type &&
+      artifact.lineage.operation === scope.operation &&
+      [...artifact.sourceIDs].sort().join("\n") === key,
+  );
+}
+
+/** A refreshed report can consume a matrix built from the earlier report. */
+function artifactAncestorIDs(
+  artifacts: readonly ResearchWorkspaceArtifact[],
+  lineage: ResearchWorkspaceArtifact["lineage"],
+) {
+  const ancestors = new Set(
+    lineage.artifactInputs?.map((entry) => entry.artifactID),
+  );
+  if (!ancestors.size) return ancestors;
+  const byID = new Map(artifacts.map((entry) => [entry.artifactID, entry]));
+  // Set iteration visits newly added IDs and only follows each ancestor once.
+  for (const id of ancestors) {
+    for (const parent of byID.get(id)?.lineage.artifactInputs ?? [])
+      ancestors.add(parent.artifactID);
+  }
+  return ancestors;
+}
 
 function artifactPropagationSignature(
   artifacts: readonly ResearchWorkspaceArtifact[],
@@ -1233,7 +1271,8 @@ export class ResearchWorkspaceProjectRepository {
     input: CreateResearchWorkspaceArtifactInput<T>,
   ) {
     const bundle = await this.getProject(projectID);
-    const sameType = await this.listSameScopeArtifacts(projectID, {
+    const { artifacts } = await this.listArtifacts(projectID);
+    const sameType = sameScopeArtifacts(artifacts, {
       type: input.type,
       sourceIDs: input.sourceIDs,
       operation: input.lineage.operation,
@@ -1241,6 +1280,10 @@ export class ResearchWorkspaceProjectRepository {
     const previous = sameType
       .filter((artifact) => artifact.status !== "superseded")
       .sort((left, right) => right.version - left.version)[0];
+    const supersede =
+      input.supersedeLatest !== false &&
+      previous &&
+      !artifactAncestorIDs(artifacts, input.lineage).has(previous.artifactID);
     const version =
       sameType.reduce(
         (maximum, artifact) => Math.max(maximum, artifact.version),
@@ -1269,9 +1312,7 @@ export class ResearchWorkspaceProjectRepository {
       createdAt: timestamp,
       updatedAt: timestamp,
       ...(input.completedAt ? { completedAt: input.completedAt } : {}),
-      ...(input.supersedeLatest !== false && previous
-        ? { supersedesArtifactID: previous.artifactID }
-        : {}),
+      ...(supersede ? { supersedesArtifactID: previous.artifactID } : {}),
     };
     if (!artifact.title) throw new Error("Artifact title is required.");
     await this.files.ensureDirectory(
@@ -1317,7 +1358,7 @@ export class ResearchWorkspaceProjectRepository {
         }
       }
     }
-    if (input.supersedeLatest !== false && previous) {
+    if (supersede) {
       const previousFile = await this.getArtifact(
         projectID,
         previous.artifactID,
@@ -1345,29 +1386,42 @@ export class ResearchWorkspaceProjectRepository {
     return created;
   }
 
-  /** Artifacts of one type, source scope, and operation, in any status. */
-  async listSameScopeArtifacts(
-    projectID: string,
-    scope: { type: string; sourceIDs: readonly string[]; operation: string },
-  ) {
-    const history = await this.listArtifacts(projectID);
-    const key = [...scope.sourceIDs].sort().join("\n");
-    return history.artifacts.filter(
-      (artifact) =>
-        artifact.type === scope.type &&
-        [...artifact.sourceIDs].sort().join("\n") === key &&
-        artifact.lineage.operation === scope.operation,
-    );
-  }
-
   /**
-   * Marks earlier versions superseded and their dependents stale, as
-   * createArtifact does by default. Incremental runs call this only after the
-   * new version finishes, so a cancelled or failed rerun keeps the old one.
+   * Coordinated runs defer replacement until the saved result passes final
+   * validation. Never supersede inputs, or a complete result for a partial one.
    */
-  async supersedeArtifacts(projectID: string, artifactIDs: readonly string[]) {
+  async finalizeArtifactVersion<T>(file: ResearchWorkspaceArtifactFile<T>) {
+    const latest = file.artifact;
+    const { projectID } = latest;
+    const { artifacts } = await this.listArtifacts(projectID);
+    const ancestors = artifactAncestorIDs(artifacts, latest.lineage);
+    const superseded = sameScopeArtifacts(artifacts, {
+      type: latest.type,
+      sourceIDs: latest.sourceIDs,
+      operation: latest.lineage.operation,
+    })
+      .filter(
+        (earlier) =>
+          earlier.version < latest.version &&
+          earlier.status !== "superseded" &&
+          (latest.status === "complete" || earlier.status !== "complete") &&
+          !ancestors.has(earlier.artifactID),
+      )
+      .sort((left, right) => right.version - left.version);
+    if (!superseded.length) return file;
+    // The revision guard also rejects a result invalidated since validation.
+    const finalized = await this.updateArtifact<T>(
+      projectID,
+      latest.artifactID,
+      file.revision,
+      (current) => ({
+        ...current,
+        supersedesArtifactID: superseded[0].artifactID,
+      }),
+      false,
+    );
     const timestamp = this.timestamp();
-    for (const artifactID of artifactIDs) {
+    for (const { artifactID } of superseded) {
       const file = await this.getArtifact(projectID, artifactID);
       if (!file || file.artifact.status === "superseded") continue;
       await this.updateArtifact(
@@ -1384,6 +1438,7 @@ export class ResearchWorkspaceProjectRepository {
       await this.markArtifactsStaleForArtifact({ projectID, artifactID });
     }
     await this.syncCatalogEntry(projectID);
+    return finalized;
   }
 
   private async pruneArtifactHistory(
@@ -1393,13 +1448,11 @@ export class ResearchWorkspaceProjectRepository {
     const limit = (await this.getPreferences()).preferences
       .artifactHistoryLimit;
     const listed = await this.listArtifacts(projectID);
-    const scope = [...latest.sourceIDs].sort().join("\n");
-    const sameHistory = listed.artifacts.filter(
-      (artifact) =>
-        artifact.type === latest.type &&
-        artifact.lineage.operation === latest.lineage.operation &&
-        [...artifact.sourceIDs].sort().join("\n") === scope,
-    );
+    const sameHistory = sameScopeArtifacts(listed.artifacts, {
+      type: latest.type,
+      sourceIDs: latest.sourceIDs,
+      operation: latest.lineage.operation,
+    });
     let excess = sameHistory.length - limit;
     if (excess <= 0) return;
     const referenced = new Set(
@@ -1551,6 +1604,7 @@ export class ResearchWorkspaceProjectRepository {
     reason: string;
     seedArtifactIDs?: readonly string[];
     directMatch?: (artifact: ResearchWorkspaceArtifact) => boolean;
+    syncCatalog?: boolean;
   }) {
     const seeds = new Set(params.seedArtifactIDs ?? []);
     const affected = new Set(seeds);
@@ -1640,7 +1694,8 @@ export class ResearchWorkspaceProjectRepository {
       }
     }
 
-    if (changed.size) await this.syncCatalogEntry(params.projectID);
+    if (changed.size && params.syncCatalog !== false)
+      await this.syncCatalogEntry(params.projectID);
     if (!converged) {
       throw new Error(
         `Artifact stale propagation for project ${params.projectID} did not converge within ${MAX_ARTIFACT_STALE_PROPAGATION_ROUNDS} rounds.`,
@@ -1740,11 +1795,12 @@ export class ResearchWorkspaceProjectRepository {
       projectID: params.projectID,
       reason,
       directMatch: (artifact) =>
-        artifact.lineage.scopeFingerprint !== undefined
+        !matchesProjectReportScope(bundle.members, artifact) ||
+        (artifact.lineage.scopeFingerprint !== undefined
           ? artifact.lineage.scopeFingerprint !==
             projectScopeFingerprint(bundle, artifact.sourceIDs)
           : artifact.lineage.membersRevision !== undefined &&
-            artifact.lineage.membersRevision !== params.membersRevision,
+            artifact.lineage.membersRevision !== params.membersRevision),
     });
   }
 
@@ -1927,6 +1983,7 @@ export class ResearchWorkspaceProjectRepository {
     const warnings: string[] = [];
     const artifactIDs: string[] = [];
     const runIDs: string[] = [];
+    let outdatedReport = false;
     const artifactPaths = (
       await this.files.listDirectory(
         joinPath(this.getProjectRoot(projectID), "artifacts"),
@@ -1948,6 +2005,11 @@ export class ResearchWorkspaceProjectRepository {
           throw new Error("artifact identity does not match its path");
         }
         artifactIDs.push(file.artifact.artifactID);
+        if (
+          file.artifact.status === "complete" &&
+          !matchesProjectReportScope(bundle.members, file.artifact)
+        )
+          outdatedReport = true;
       } catch (error) {
         const quarantined = await this.quarantineProjectFile(path, projectID);
         warnings.push(
@@ -2023,7 +2085,17 @@ export class ResearchWorkspaceProjectRepository {
         }),
       });
     }
-    return { changed, warnings };
+    // Earlier versions could leave a report current after adding a member.
+    // Catalog repair builds its own entry immediately after this scan.
+    if (outdatedReport)
+      await this.propagateArtifactStaleness({
+        projectID,
+        reason: "project-source-scope-changed",
+        directMatch: (artifact) =>
+          !matchesProjectReportScope(bundle.members, artifact),
+        syncCatalog: false,
+      });
+    return { changed: changed || outdatedReport, warnings };
   }
 
   async recoverStartup() {

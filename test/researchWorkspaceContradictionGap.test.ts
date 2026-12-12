@@ -123,7 +123,7 @@ function artifact(params: {
       operationVersion: `${params.type}-v1`,
       promptVersion: `${params.type}-prompt-v1`,
       parserVersion: `${params.type}-parser-v1`,
-      evidenceVerifierVersion: "paperpilot-evidence-v2",
+      evidenceVerifierVersion: EVIDENCE_VERIFIER_VERSION,
       providerMode: "codex_cli",
       runID: `run-${params.artifactID}`,
     },
@@ -331,6 +331,21 @@ test("dashboard admits only current, exact, individually verified evidence", () 
       (entry) => entry.scopeLabel === "current-project-snapshot",
     ),
   );
+});
+
+test("a matrix from the punctuation-insensitive verifier cannot establish contradictions", () => {
+  const details = fixture();
+  const matrix = details.artifacts.find(
+    (entry) => entry.artifactID === "artifact-matrix",
+  );
+  assert.ok(matrix);
+  matrix.lineage.evidenceVerifierVersion = "paperpilot-evidence-v2";
+  const dashboard = buildContradictionGapDashboard({
+    details,
+    generatedAt: NOW,
+  });
+  assert.equal(dashboard.coverage.admittedArtifacts, 2);
+  assert.equal(dashboard.coverage.directContradictions, 0);
 });
 
 test("dashboard IDs and ordering are stable when project arrays are reversed", () => {

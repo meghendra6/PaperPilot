@@ -12,6 +12,15 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 - [ ] The candidate `.xpi` installs successfully in Zotero
 - [ ] Java 11+ is installed if OpenDataLoader-backed structured extraction is expected
 
+### 1.0.2 CLI compatibility
+
+- [ ] In a clean profile verify that Codex offers `gpt-6.3-astra` with `medium` selected. Switch from `persistent` to a model without that level and check the saved and executed effort.
+- [ ] Upgrade with an explicit model pin and a restricted allowlist. Check the reader and Studio both retain the choices.
+- [ ] Verify that Claude Code accepts `claude-fable-5-2` when available and that the default `sonnet` alias still works.
+- [ ] Compare the Antigravity picker with `agy models`. Save an ID including effort, switch away and back, then reopen the paper. Check that no separate effort or verified discovery option is enabled.
+- [ ] Ask two questions in the same paper with Antigravity. Confirm only the second uses the previous conversation ID. Change the PDF and verify the next request starts fresh. Check cancellation, a structured analysis and the missing-CLI notice.
+- [ ] In Studio run an Antigravity proposal against a saved selection. Verify that the document changes only after review. Reopen the project and confirm the provider and model in conversation history.
+
 ## 1. Pane rendering
 
 - [ ] Open a PDF attachment in Zotero Reader
@@ -883,7 +892,7 @@ Run these in Zotero 7 and 10, in light and dark themes, with the pane about
 - [ ] Toggle Advanced retrieval from the keyboard; set overlap above half the chunk size through the Config Editor and confirm the group opens with a warning
 - [ ] Confirm each Session history choice survives a restart and maps to the same saved-history behavior as before
 - [ ] Set legacy spellings such as `acceptedits` or `workspace write` through the Config Editor; confirm settings rewrite them to the canonical value
-- [ ] Confirm the Workspace group shows the configured root and that both engines use it
+- [ ] Confirm the Workspace group shows the configured root and that all three engines use it
 
 ### Research Workspace and Critical Read
 
@@ -1086,6 +1095,20 @@ Record Zotero/OS/CLI versions and the installed XPI hash; a successful Node test
 - [ ] In a disposable profile, raise a paper's history index `storageVersion` above the supported version, both before and after its index is cached. Attempt save, rename and deletion; confirm an actionable error and unchanged index/snapshot files. Do not alter real conversation history for this check.
 
 See [the evaluation report](./chat-context-evaluation.md) for the dated synthetic model sample. Current source, persistence and project-intake contracts are in [architecture](./architecture.md#chat-request-identity-and-continuity).
+
+### Cross-workflow regression checks
+
+Use disposable documents and a test library for these checks.
+
+- [ ] Match a PDF sentence with `p > 0.05`. Check the citation tooltip, navigation and note preview. A line break can match. Changing the operator, sign, decimal point or unit case must prevent a match.
+- [ ] Attach two PDFs with different captions to one item. Start Critical Read and Paper Mastery on the second. Change tabs and reopen the session. Compare the orientation and later requests with `metadata.json` and `paper.md`. Replacing the file must stop the next request.
+- [ ] Delay PDF path lookup and press Stop. Confirm the draft and session controls recover before the lookup completes. A late result must never launch the provider.
+- [ ] With full history, generate cards, discovery and Mastery results after a chat answer, then branch at that answer. Reopen both sessions. Confirm only the original owns that work. Clear its final card in a card-only session and reopen it.
+- [ ] Alternate Quick Compare and Evidence Matrix three times, starting once with each. Keep the last result usable. Interrupt final input validation during a rerun and check that the previous complete result remains available.
+- [ ] Add or re-include a third paper after building project-wide reports. Refresh the reports and check all included sources. An independent two-paper result should remain valid.
+- [ ] Link a candidate to parent A and attempt to bind a PDF from B. Confirm the candidate and project members stay unchanged. Explicitly change the parent to B before binding its PDF.
+- [ ] In Studio, put a Markdown reference definition above an inline image using the same file. Rename the image to a longer path and back. Check the surrounding prose and both destinations.
+- [ ] Submit a fixture with contradictory document ID and filename. Check that both files remain intact. Check both paths on a rename card. Edit proposal B, apply or reject A, then switch conversations and back. B should retain the edit in the same window.
 
 ### Native chat regression checks
 

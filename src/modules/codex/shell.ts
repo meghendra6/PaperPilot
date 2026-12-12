@@ -35,6 +35,17 @@ export function exitCodeWriter(exitCodePath: string) {
   return `pp_status=$?; rm -f -- ${path}; set -C; printf '%s' "$pp_status" > ${path}`;
 }
 
+/**
+ * Group the launch so & applies only to the worker. Otherwise Bash backgrounds
+ * the entire preceding && list, and setup can remove the newly recorded PID.
+ */
+export function backgroundJobWithPid(
+  command: string,
+  paths: { exitCodePath: string; pidPath: string },
+) {
+  return `{ (${command}; ${exitCodeWriter(paths.exitCodePath)}) & echo $! > ${shellEscape(paths.pidPath)}; }`;
+}
+
 export function buildBackgroundCodexShellScript(params: {
   promptPath: string;
   outputPath: string;
@@ -50,9 +61,9 @@ export function buildBackgroundCodexShellScript(params: {
     `mkdir -p ${shellEscape(outputDir)}`,
     `rm -f ${shellEscape(params.outputPath)} ${shellEscape(params.stderrPath)} ${shellEscape(params.exitCodePath)} ${shellEscape(params.pidPath)}`,
     ...buildShellEnvironmentExports(params.environment),
-    `(` +
-      `cat ${shellEscape(params.promptPath)} | ${command} > ${shellEscape(params.outputPath)} 2> ${shellEscape(params.stderrPath)}; ` +
-      exitCodeWriter(params.exitCodePath) +
-      `) & echo $! > ${shellEscape(params.pidPath)}`,
+    backgroundJobWithPid(
+      `cat ${shellEscape(params.promptPath)} | ${command} > ${shellEscape(params.outputPath)} 2> ${shellEscape(params.stderrPath)}`,
+      params,
+    ),
   ].join(" && ");
 }

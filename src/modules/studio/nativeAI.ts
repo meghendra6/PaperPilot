@@ -1,7 +1,8 @@
 import { getPref } from "../../utils/prefs";
 import { buildCliCommandEnvironment } from "../ai/cliEnvironment";
+import { AGY_REQUIRED_FLAGS } from "../agy/protocol";
 import { captureExecutionSettings } from "../ai/executionSettings";
-import { cliSupportsFlag } from "../ai/structuredOutput";
+import { helpSupportsFlag, probeCliHelp } from "../ai/structuredOutput";
 import { launchDetachedShellScript } from "../ai/launchScript";
 import { resolveCodexExecutablePath } from "../codex/executable";
 import { buildBackgroundCodexShellScript, shellEscape } from "../codex/shell";
@@ -27,8 +28,10 @@ export function studioAIDefaults(projectEngineMode?: string) {
     engineMode: projectEngineMode ?? String(getPref("defaultMode") || ""),
     codexModel: captureExecutionSettings("codex_cli").model,
     claudeModel: captureExecutionSettings("claude_code").model,
+    agyModel: captureExecutionSettings("agy_cli").model,
     codexAllowed: String(getPref("codexAllowedModels") || ""),
     claudeAllowed: String(getPref("claudeAllowedModels") || ""),
+    agyAllowed: String(getPref("agyAllowedModels") || ""),
   });
 }
 
@@ -98,20 +101,26 @@ export function nativeAI(
             const executable =
               provider === "codex"
                 ? await resolveCodexExecutablePath()
-                : String(getPref("claudeExecutablePath") || "claude");
+                : provider === "agy"
+                  ? String(getPref("agyExecutablePath") || "").trim() || "agy"
+                  : String(getPref("claudeExecutablePath") || "claude");
             const environment = buildCliCommandEnvironment(executable);
-            for (const flag of provider === "codex"
-              ? ["--ignore-user-config", "--ephemeral", "--output-schema"]
-              : ["--safe-mode", "--tools", "--json-schema"]) {
-              if (
-                !(await cliSupportsFlag({
-                  executablePath: executable,
-                  helpArgs:
-                    provider === "codex" ? ["exec", "--help"] : ["--help"],
-                  flag,
-                  environment,
-                }))
-              )
+            const required = {
+              codex: ["--ignore-user-config", "--ephemeral", "--output-schema"],
+              claude: ["--safe-mode", "--tools", "--json-schema"],
+              agy: [...AGY_REQUIRED_FLAGS, "--json-schema"],
+            };
+            const help = await probeCliHelp({
+              executablePath: executable,
+              helpArgs: provider === "codex" ? ["exec", "--help"] : ["--help"],
+              environment,
+            });
+            if (!help)
+              throw new Error(
+                "Could not check the selected CLI. Verify its executable path in Paper Pilot settings.",
+              );
+            for (const flag of required[provider]) {
+              if (!helpSupportsFlag(help, flag))
                 throw new Error(
                   `Update ${provider}: project AI requires ${flag}.`,
                 );

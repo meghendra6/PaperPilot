@@ -15,6 +15,7 @@ import {
 } from "../src/modules/studio/aiContracts";
 import { nativeStructuredOutputSchemaIssue } from "../src/modules/ai/structuredOutput";
 import { documentText } from "../src/modules/studio/documentText";
+import { portableConversation } from "../src/modules/studio/projectBundle";
 import {
   runStudioAI,
   cleanupStudioRunnerScope,
@@ -163,6 +164,88 @@ test("Studio proposals require unique exact evidence, captured revisions, and st
         () => "change",
       ),
     /combined/,
+  );
+});
+
+test("only create and rename use a model-supplied filename", () => {
+  const context = [{ id: "a", name: "a.md", revision: 1, text: "old claim" }];
+  for (const kind of ["replace", "append", "archive", "rename", "create"]) {
+    const change = {
+      ...proposal(kind === "create" ? "" : "a", kind === "create" ? 0 : 1),
+      kind,
+      name: "b.md",
+    };
+    const parse = () =>
+      parseStudioResponse(
+        JSON.stringify({ reply: "", changes: [change] }),
+        context,
+        () => "change",
+      );
+    if (kind !== "create" && kind !== "rename") {
+      assert.throws(parse, /filename conflicts/);
+      change.name = "a.md";
+    }
+    assert.equal(
+      parse().changes[0].name,
+      kind === "rename" || kind === "create" ? "b.md" : "",
+    );
+  }
+});
+
+test("saved proposals require a matching capture and current document before applying", async () => {
+  let docID = "";
+  const { service, repository, disk } = fixture(async () =>
+    JSON.stringify({ reply: "", changes: [proposal(docID)] }),
+  );
+  const a = await repository.create(
+    "project",
+    "a.md",
+    encode("old claim"),
+    "You",
+  );
+  const b = await repository.create(
+    "project",
+    "b.md",
+    encode("old claim"),
+    "You",
+  );
+  docID = a.id;
+  const history = await service.ask(config, "Edit.", [a.id]);
+  const turn = history.turns[0];
+  const change = turn.changes[0];
+  const path = [...disk.keys()].find((entry) =>
+    entry.endsWith("studio-conversation-v1.json"),
+  );
+  assert.ok(path);
+  const [captured] = turn.context;
+  change.name = b.name; // Legacy responses could include an unrelated name.
+  for (const context of [
+    [],
+    [{ ...captured, id: b.id }],
+    [{ ...captured, revision: 2 }],
+    [{ ...captured, name: b.name }],
+    [captured, { ...captured, name: b.name }],
+  ]) {
+    turn.context = context;
+    const stored = JSON.stringify(history);
+    disk.set(path, stored);
+    await assert.rejects(
+      service.decide(change.id, "apply", undefined, "user edit"),
+      /captured document/,
+    );
+    assert.equal(disk.get(path), stored);
+    assert.equal((await repository.read("project", a.id)).document.revision, 1);
+  }
+  turn.context = [captured];
+  disk.set(path, JSON.stringify(history));
+  await service.decide(change.id, "apply");
+  assert.equal(
+    (await repository.read("project", a.id)).base64,
+    encode(change.after),
+  );
+  assert.equal(
+    (await repository.read("project", b.id)).base64,
+    encode("old claim"),
   );
 });
 
@@ -373,6 +456,103 @@ test("CLI commands keep project work read-only or tool-free and isolate customiz
   assert.equal(claude[claude.indexOf("--tools") + 1], "");
   assert.ok(claude.includes("--safe-mode"));
   assert.ok(!claude.includes("--bare"));
+});
+
+test("Antigravity uses one isolated input, honors its selected model and returns a reviewed proposal", async () => {
+  const cli = { provider: "agy" as const, model: "gemini-4-neon-xhigh" };
+  const directory = "/owned/agy-project/ai/job";
+  const disk = new Map<string, string>();
+  let docID = "";
+  let failed = false;
+  const ports: StudioRunnerPorts = {
+    scope: "/owned/agy-project/ai",
+    prepare: async (provider) => {
+      assert.equal(provider, "agy");
+      return { directory, executable: "agy" };
+    },
+    write: async (path, text) => {
+      disk.set(path, text);
+    },
+    read: async (path) => disk.get(path),
+    launch: async (_, command) => {
+      const flag = (name: string) => command[command.indexOf(name) + 1];
+      assert.equal(command[0], "agy");
+      assert.equal(flag("--model"), cli.model);
+      assert.equal(flag("--input-format"), "stream-json");
+      assert.equal(flag("--output-format"), "stream-json");
+      assert.equal(flag("--json-schema"), directory + "/schema.json");
+      assert.equal(
+        disk.get(directory + "/schema.json"),
+        JSON.stringify(STUDIO_AI_SCHEMA),
+      );
+      assert.ok(command.includes("--sandbox"));
+      assert.ok(command.includes("--disable-slash-commands"));
+      assert.ok(!command.includes("--conversation"));
+      const settings = JSON.parse(flag("--settings"));
+      assert.equal(settings.toolPermission, "strict");
+      assert.equal(settings.allowNonWorkspaceAccess, false);
+      for (const action of [
+        "read_file",
+        "write_file",
+        "command",
+        "mcp",
+        "read_url",
+        "execute_url",
+        "unsandboxed",
+      ])
+        assert.ok(settings.permissions.deny.includes(action + "(*)"));
+      const input = disk.get(directory + "/prompt.txt") ?? "";
+      assert.equal(input.trim().split("\n").length, 1);
+      const event = JSON.parse(input);
+      assert.equal(event.event, "user");
+      assert.match(event.message.content, /old claim/);
+      assert.doesNotMatch(event.message.content, /unselected content/);
+      disk.set(directory + "/exit-code", "0");
+      disk.set(
+        directory + "/stdout.txt",
+        JSON.stringify({
+          event: "result",
+          result: failed
+            ? { status: "ERROR", error: "Model unavailable" }
+            : {
+                status: "SUCCESS",
+                structured_output: {
+                  reply: "Review",
+                  changes: [proposal(docID)],
+                },
+              },
+        }),
+      );
+    },
+    delay: async () => assert.fail("Immediate fixture completion expected"),
+    stop: async () => {},
+    fetch: async () => assert.fail("No local model fallback"),
+  };
+  const { service, repository } = fixture((config, prompt, signal) =>
+    runStudioAI(config, prompt, ports, signal),
+  );
+  docID = (
+    await repository.create("project", "draft.md", encode("old claim"), "You")
+  ).id;
+  await repository.create(
+    "project",
+    "notes.md",
+    encode("unselected content"),
+    "You",
+  );
+  await assert.rejects(
+    service.ask({ ...cli, model: "Gemini 4 Neon (XHigh)" }, "Edit.", [docID]),
+    /Antigravity model ID/,
+  );
+  assert.equal(disk.size, 0);
+  const result = await service.ask(cli, "Edit.\nCheck wording.", [docID]);
+  const [turn] = portableConversation(result, "project").turns;
+  assert.equal(turn.provider, "agy");
+  assert.equal(turn.model, cli.model);
+  assert.equal(turn.changes[0].decision, "pending");
+  assert.equal((await repository.read("project", docID)).document.revision, 1);
+  failed = true;
+  await assert.rejects(service.ask(cli, "Retry", [docID]), /Model unavailable/);
 });
 
 test("network requests do not follow redirects or silently retry and reject truncated completions", async () => {

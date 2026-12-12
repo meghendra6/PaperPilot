@@ -1,10 +1,8 @@
 import type { EngineMode } from "../ai/types";
-
-function getEngineLabel(mode: EngineMode) {
-  return mode === "claude_code" ? "Claude Code" : "Codex CLI";
-}
+import { getEngineLabel } from "../ai/runFailure";
 
 export interface EngineSelectionPresentation {
+  agyPressed: boolean;
   claudePressed: boolean;
   codexPressed: boolean;
   resetLabel: string;
@@ -20,6 +18,7 @@ export function getEngineSelectionPresentation(params: {
 }): EngineSelectionPresentation {
   const defaultLabel = getEngineLabel(params.defaultMode);
   return {
+    agyPressed: params.mode === "agy_cli",
     claudePressed: params.mode === "claude_code",
     codexPressed: params.mode === "codex_cli",
     resetLabel: `Use default (${defaultLabel})`,

@@ -9,6 +9,7 @@ import {
   normalizeResponseLanguage,
   type SupportedResponseLanguage,
 } from "../translation/responseLanguage";
+import { resolveAgyModel } from "../agy/modelOptions";
 import type { EngineMode } from "./types";
 
 export interface ExecutionSettings {
@@ -24,6 +25,16 @@ export function captureExecutionSettings(
   read: typeof getPref = getPref,
 ): ExecutionSettings {
   const responseLanguage = normalizeResponseLanguage(read("responseLanguage"));
+  if (mode === "agy_cli") {
+    return Object.freeze({
+      mode,
+      responseLanguage,
+      model: resolveAgyModel(
+        String(read("agyDefaultModel") || ""),
+        String(read("agyAllowedModels") || ""),
+      ),
+    });
+  }
   if (mode === "claude_code") {
     const reasoningEffort = normalizeClaudeReasoningEffort(
       String(read("claudeReasoningEffort") || ""),

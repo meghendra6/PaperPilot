@@ -1,3 +1,5 @@
+import { isAgyRunActiveForItem } from "../agy/runState";
+import { getEngineLabel } from "./runFailure";
 import { isClaudeRunActiveForItem } from "../claude/runState";
 import { isCodexRunActiveForItem } from "../codex/runState";
 import { cleanupWorkspaceIfEnabled } from "../workspace/cleanup";
@@ -134,10 +136,7 @@ export function resolveRunAnswer(params: {
 }
 
 export function getWorkspaceEngineLabel(mode: EngineMode) {
-  if (mode === "claude_code") {
-    return "Claude Code";
-  }
-  return "Codex CLI";
+  return getEngineLabel(mode);
 }
 
 export function getWorkspaceEngineActiveMessage(
@@ -157,6 +156,7 @@ export function isWorkspaceRunActiveForItem(mode: EngineMode, itemID: number) {
   if (mode === "claude_code") {
     return isClaudeRunActiveForItem(itemID);
   }
+  if (mode === "agy_cli") return isAgyRunActiveForItem(itemID);
   return isCodexRunActiveForItem(itemID);
 }
 
@@ -274,9 +274,12 @@ export async function startWorkspaceTextRun(params: {
       : Promise.resolve(false);
   const prepare = async () => {
     let result: WorkspaceRunResult | FailedWorkspaceRun;
-    if (params.mode === "claude_code") {
-      const { startClaudeRunForQuestion } = await import("../claude/runner");
-      result = await startClaudeRunForQuestion({
+    if (params.mode === "claude_code" || params.mode === "agy_cli") {
+      const start =
+        params.mode === "agy_cli"
+          ? (await import("../agy/runner")).startAgyRunForQuestion
+          : (await import("../claude/runner")).startClaudeRunForQuestion;
+      result = await start({
         itemID: params.itemID,
         title: params.title,
         sessionId: params.sessionId,
@@ -412,7 +415,10 @@ export async function readWorkspaceRunProgress(
   },
 ): Promise<WorkspaceRunProgress> {
   let progress: WorkspaceRunProgress;
-  if (mode === "claude_code") {
+  if (mode === "agy_cli") {
+    const { readAgyRunProgress } = await import("../agy/runner");
+    progress = await readAgyRunProgress(paths);
+  } else if (mode === "claude_code") {
     const { readClaudeRunProgress } = await import("../claude/runner");
     progress = await readClaudeRunProgress(paths);
   } else {

@@ -1,22 +1,25 @@
 import { getPref } from "../../utils/prefs";
 import { getStatusLabel } from "../ai/statusLabels";
 import type { EngineMode } from "../ai/types";
+import {
+  getAllowedAgyModels,
+  getAgyModelLabel,
+  normalizeAgyModel,
+  resolveAgyModel,
+} from "../agy/modelOptions";
 import { getRecentModels } from "../codex/modelHistory";
 import {
   CODEX_DEFAULT_MODEL,
-  getAllowedCodexModels,
+  getAllowedCodexModelCatalog,
   getClaudeBuiltInModels,
   getClaudeModelLabel,
   getClaudeReasoningEfforts,
-  getCodexBuiltInModelCatalog,
-  getCodexBuiltInModels,
   getCodexReasoningEffortsForModel,
   mergeModelOptions,
   normalizeClaudeModel,
   normalizeClaudeModelList,
   normalizeClaudeReasoningEffort,
   normalizeCodexModel,
-  normalizeCodexModelList,
   normalizeCodexReasoningEffort,
   parseAllowedModels,
   resolveCodexModel,
@@ -37,6 +40,7 @@ export interface PaneHeaderHandle {
   trigger: HTMLButtonElement;
   modeChip: HTMLElement;
   modeStatus: HTMLElement;
+  modeAgyButton: HTMLButtonElement;
   modeClaudeButton: HTMLButtonElement;
   modeCodexButton: HTMLButtonElement;
   modeResetButton: HTMLButtonElement;
@@ -211,12 +215,20 @@ export function createPaneHeader(params: {
   modeActions.className = "pp-pane-header__mode-actions";
   modeActions.setAttribute("role", "group");
   modeActions.setAttribute("aria-labelledby", engineLabel.id);
+  const modeAgyButton = makeButton(doc, "chat-mode-agy", "AGY");
+  modeAgyButton.title = "Antigravity CLI";
+  modeAgyButton.setAttribute("aria-pressed", "false");
   const modeClaudeButton = makeButton(doc, "chat-mode-claude", "Claude Code");
   const modeCodexButton = makeButton(doc, "chat-mode-codex", "Codex CLI");
   modeClaudeButton.setAttribute("aria-pressed", "false");
   modeCodexButton.setAttribute("aria-pressed", "false");
   const modeResetButton = makeButton(doc, "chat-mode-reset", "Use default");
-  modeActions.append(modeClaudeButton, modeCodexButton, modeResetButton);
+  modeActions.append(
+    modeClaudeButton,
+    modeCodexButton,
+    modeAgyButton,
+    modeResetButton,
+  );
 
   const modelRow = doc.createElement("div");
   modelRow.id = "paper-pilot-model-row";
@@ -390,6 +402,7 @@ export function createPaneHeader(params: {
     trigger,
     modeChip,
     modeStatus,
+    modeAgyButton,
     modeClaudeButton,
     modeCodexButton,
     modeResetButton,
@@ -480,6 +493,9 @@ export function renderEngineSelection(
   if (!root) return;
   const presentation = getEngineSelectionPresentation(state);
   root
+    .querySelector("#chat-mode-agy")
+    ?.setAttribute("aria-pressed", String(presentation.agyPressed));
+  root
     .querySelector("#chat-mode-claude")
     ?.setAttribute("aria-pressed", String(presentation.claudePressed));
   root
@@ -511,6 +527,7 @@ export function renderCodexAuthActions(
 }
 
 function getModeShortLabel(label: string) {
+  if (label.includes("Antigravity")) return "AGY";
   if (label.includes("Claude")) return "Claude";
   return "Codex";
 }
@@ -527,7 +544,7 @@ export function renderModeHeader(
   chip: HTMLElement,
   status: HTMLElement,
   label: string,
-  providerStatus: string,
+  providerStatus?: string,
 ) {
   const root = chip.closest(".pp-pane-header") as HTMLElement | null;
   const modelInput = root?.querySelector(
@@ -550,8 +567,10 @@ export function renderModeHeader(
   chip.textContent = [getModeShortLabel(label), modelLabel, effortLabel]
     .filter(Boolean)
     .join(" · ");
-  status.textContent = `Status: ${getStatusLabel(providerStatus)}`;
-  root?.setAttribute("data-status", providerStatus);
+  if (providerStatus !== undefined) {
+    status.textContent = `Status: ${getStatusLabel(providerStatus)}`;
+    root?.setAttribute("data-status", providerStatus);
+  }
   const trigger = root?.querySelector(
     "#paper-pilot-engine-trigger",
   ) as HTMLButtonElement | null;
@@ -584,34 +603,10 @@ export function renderCodexOptionsRow(
   codexWebSearchToggle.checked = Boolean(getPref("codexEnableWebSearch"));
 }
 
-function getDefaultModelPrefForMode(mode: EngineMode) {
-  if (mode === "claude_code") return "claudeDefaultModel";
-  return "codexDefaultModel";
-}
-
-function getAllowedModelsPrefForMode(mode: EngineMode) {
-  if (mode === "claude_code") return "claudeAllowedModels";
-  return "codexAllowedModels";
-}
-
-function getFallbackModelForMode(mode: EngineMode) {
-  if (mode === "claude_code") return getClaudeBuiltInModels()[0];
-  return CODEX_DEFAULT_MODEL;
-}
-
-function getBuiltInModelsForMode(mode: EngineMode) {
-  if (mode === "claude_code") return getClaudeBuiltInModels();
-  return getCodexBuiltInModels();
-}
-
 export function normalizeModelForMode(mode: EngineMode, model: string) {
+  if (mode === "agy_cli") return normalizeAgyModel(model);
   if (mode === "claude_code") return normalizeClaudeModel(model);
   return normalizeCodexModel(model);
-}
-
-function normalizeModelListForMode(mode: EngineMode, models: string[]) {
-  if (mode === "claude_code") return normalizeClaudeModelList(models);
-  return normalizeCodexModelList(models);
 }
 
 export function renderModelHistory(
@@ -620,42 +615,43 @@ export function renderModelHistory(
   mode: EngineMode,
 ) {
   const pending = takeUnsavedSelection(modelInput, mode);
-  const recentModels = normalizeModelListForMode(mode, getRecentModels(mode));
-  const allowedModels = normalizeModelListForMode(
-    mode,
-    parseAllowedModels(
-      String(getPref(getAllowedModelsPrefForMode(mode)) || ""),
-    ),
-  );
-  const options = mergeModelOptions(
-    recentModels,
-    mergeModelOptions(allowedModels, getBuiltInModelsForMode(mode)),
-  );
-  const currentValue = String(
-    getPref(getDefaultModelPrefForMode(mode)) || getFallbackModelForMode(mode),
-  );
-  const selectedValue =
-    mode === "codex_cli"
-      ? resolveCodexModel(
-          currentValue,
-          String(getPref("codexAllowedModels") || ""),
-        )
-      : normalizeModelForMode(mode, currentValue);
   const optionMap = new Map<string, string>();
-
+  let selectedValue: string;
   if (mode === "codex_cli") {
-    const allowed = getAllowedCodexModels(
-      String(getPref("codexAllowedModels") || ""),
+    const allowed = String(getPref("codexAllowedModels") || "");
+    selectedValue = resolveCodexModel(
+      String(getPref("codexDefaultModel") || CODEX_DEFAULT_MODEL),
+      allowed,
     );
-    for (const model of getCodexBuiltInModelCatalog().filter((entry) =>
-      allowed.includes(entry.slug),
-    )) {
+    for (const model of getAllowedCodexModelCatalog(allowed)) {
       optionMap.set(model.slug, model.displayName);
     }
+  } else if (mode === "agy_cli") {
+    const allowed = String(getPref("agyAllowedModels") || "");
+    selectedValue = resolveAgyModel(
+      String(getPref("agyDefaultModel") || ""),
+      allowed,
+    );
+    for (const model of getAllowedAgyModels(allowed)) {
+      optionMap.set(model, getAgyModelLabel(model));
+    }
+    optionMap.set(selectedValue, getAgyModelLabel(selectedValue));
   } else {
+    const builtIn = getClaudeBuiltInModels();
+    selectedValue = normalizeClaudeModel(
+      String(getPref("claudeDefaultModel") || builtIn[0]),
+    );
+    const configured = normalizeClaudeModelList(
+      parseAllowedModels(String(getPref("claudeAllowedModels") || "")),
+    );
+    const options = mergeModelOptions(
+      normalizeClaudeModelList(getRecentModels(mode)),
+      mergeModelOptions(configured, builtIn),
+    );
     for (const model of options) {
       optionMap.set(model, getClaudeModelLabel(model));
     }
+    optionMap.set(selectedValue, getClaudeModelLabel(selectedValue));
   }
 
   const doc = modelInput.ownerDocument;
@@ -668,14 +664,6 @@ export function renderModelHistory(
       return option;
     }),
   );
-  if (!optionMap.has(selectedValue)) {
-    const fallback = doc.createElement("option");
-    fallback.value = selectedValue;
-    fallback.textContent =
-      mode === "codex_cli" ? selectedValue : getClaudeModelLabel(selectedValue);
-    fallback.selected = true;
-    modelInput.appendChild(fallback);
-  }
   setSavedSelectValue(modelInput, selectedValue);
   restoreUnsavedSelection(modelInput, pending);
   syncModelSaveState(modelInput);
@@ -684,7 +672,7 @@ export function renderModelHistory(
 }
 
 /**
- * Both engines pick an effort next to the model. Claude lists its CLI levels
+ * Antigravity folds effort into its model ID. Claude lists its CLI levels
  * plus the CLI default; Codex lists the levels the picked model supports.
  * Render the model picker first: Codex reads its current value.
  */
@@ -694,6 +682,13 @@ export function renderEffortInput(
   mode: EngineMode,
 ) {
   const pending = takeUnsavedSelection(effortInput, mode);
+  if (mode === "agy_cli") {
+    effortInput.replaceChildren();
+    effortInput.hidden = true;
+    setSavedSelectValue(effortInput, "");
+    syncModelSaveState(effortInput);
+    return;
+  }
   if (mode === "claude_code") {
     const saved = normalizeClaudeReasoningEffort(
       String(getPref("claudeReasoningEffort") || ""),

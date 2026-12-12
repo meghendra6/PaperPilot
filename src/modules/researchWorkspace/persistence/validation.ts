@@ -1,3 +1,4 @@
+import { ENGINE_MODES as CURRENT_ENGINE_MODES } from "../../ai/types";
 import { parseZoteroSourceID } from "../sourceIdentity";
 import {
   RESEARCH_WORKSPACE_ARTIFACT_SCHEMA_VERSION,
@@ -194,7 +195,7 @@ function validateProjectScope(value: unknown) {
 }
 
 // Includes the removed Gemini engine so historical lineage stays readable.
-const ENGINE_MODES = ["codex_cli", "claude_code", "gemini_cli"] as const;
+const ENGINE_MODES = [...CURRENT_ENGINE_MODES, "gemini_cli"] as const;
 const MEMBER_ROLES = [
   "seed",
   "candidate",

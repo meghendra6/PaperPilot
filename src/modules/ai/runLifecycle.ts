@@ -1,4 +1,5 @@
 import { sessionHistoryService } from "../session/sessionHistoryService";
+import { createPDFReadController } from "../tools/pdfReadDeadline";
 import {
   classifyRunFailure,
   getEngineLabel,
@@ -75,6 +76,7 @@ export interface ReaderLifecycleClaim {
   mode?: EngineMode;
   processId?: string;
   cancelRequested?: boolean;
+  preparationController?: AbortController;
 }
 
 function readerLifecycleClaims(): Map<number, ReaderLifecycleClaim> {
@@ -121,10 +123,21 @@ export function releaseChatEngineRequest(itemID: number, token: symbol): void {
   notifyReaderPaneStateChanged(itemID);
 }
 
+/** Only read-only lookups may be abandoned. Admitted writes must still settle. */
+export function chatPreparationSignal(itemID: number, token: symbol) {
+  const claim = readerLifecycleClaims().get(itemID);
+  if (claim?.kind !== "chat_admission" || claim.token !== token)
+    throw new Error("Chat preparation is no longer current.");
+  claim.preparationController ??= createPDFReadController();
+  if (claim.cancelRequested) claim.preparationController.abort();
+  return claim.preparationController.signal;
+}
+
 export function requestChatPreparationCancellation(itemID: number): boolean {
   const claim = readerLifecycleClaims().get(itemID);
   if (claim?.kind !== "chat_admission") return false;
   claim.cancelRequested = true;
+  claim.preparationController?.abort();
   notifyReaderPaneStateChanged(itemID);
   return true;
 }

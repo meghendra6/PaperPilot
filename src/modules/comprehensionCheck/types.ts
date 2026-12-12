@@ -52,13 +52,8 @@ export interface MasterySummary {
   nextReviewAt?: string;
 }
 
-export interface MasterySourceSnapshot {
-  itemID: number;
-  libraryID?: number;
-  itemKey?: string;
-  attachmentKey?: string;
-  contentFingerprint?: string;
-}
+export type MasterySourceSnapshot =
+  import("../context/workflowSource").ReaderWorkflowSource;
 
 export interface ComprehensionCheckState {
   schemaVersion?: 2;
