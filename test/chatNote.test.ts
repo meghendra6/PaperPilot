@@ -23,6 +23,15 @@ test("note preview and saved content retain question, answer, source and local c
         pageIndex: 2,
         sourceFingerprint: "fingerprint",
         status: "verified",
+        reference: {
+          schemaVersion: 2,
+          sourceID: "zotero:2:PAPER:PDF",
+          libraryID: 2,
+          attachmentKey: "PDF",
+          pageIndex: 2,
+          exactQuote: "A locally located passage.",
+          verification: { status: "verified", method: "pdf-exact-quote" },
+        },
       },
     ],
   };

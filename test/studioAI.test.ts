@@ -166,6 +166,88 @@ test("Studio proposals require unique exact evidence, captured revisions, and st
   );
 });
 
+test("only create and rename use a model-supplied filename", () => {
+  const context = [{ id: "a", name: "a.md", revision: 1, text: "old claim" }];
+  for (const kind of ["replace", "append", "archive", "rename", "create"]) {
+    const change = {
+      ...proposal(kind === "create" ? "" : "a", kind === "create" ? 0 : 1),
+      kind,
+      name: "b.md",
+    };
+    const parse = () =>
+      parseStudioResponse(
+        JSON.stringify({ reply: "", changes: [change] }),
+        context,
+        () => "change",
+      );
+    if (kind !== "create" && kind !== "rename") {
+      assert.throws(parse, /filename conflicts/);
+      change.name = "a.md";
+    }
+    assert.equal(
+      parse().changes[0].name,
+      kind === "rename" || kind === "create" ? "b.md" : "",
+    );
+  }
+});
+
+test("saved proposals require a matching capture and current document before applying", async () => {
+  let docID = "";
+  const { service, repository, disk } = fixture(async () =>
+    JSON.stringify({ reply: "", changes: [proposal(docID)] }),
+  );
+  const a = await repository.create(
+    "project",
+    "a.md",
+    encode("old claim"),
+    "You",
+  );
+  const b = await repository.create(
+    "project",
+    "b.md",
+    encode("old claim"),
+    "You",
+  );
+  docID = a.id;
+  const history = await service.ask(config, "Edit.", [a.id]);
+  const turn = history.turns[0];
+  const change = turn.changes[0];
+  const path = [...disk.keys()].find((entry) =>
+    entry.endsWith("studio-conversation-v1.json"),
+  );
+  assert.ok(path);
+  const [captured] = turn.context;
+  change.name = b.name; // Legacy responses could include an unrelated name.
+  for (const context of [
+    [],
+    [{ ...captured, id: b.id }],
+    [{ ...captured, revision: 2 }],
+    [{ ...captured, name: b.name }],
+    [captured, { ...captured, name: b.name }],
+  ]) {
+    turn.context = context;
+    const stored = JSON.stringify(history);
+    disk.set(path, stored);
+    await assert.rejects(
+      service.decide(change.id, "apply", undefined, "user edit"),
+      /captured document/,
+    );
+    assert.equal(disk.get(path), stored);
+    assert.equal((await repository.read("project", a.id)).document.revision, 1);
+  }
+  turn.context = [captured];
+  disk.set(path, JSON.stringify(history));
+  await service.decide(change.id, "apply");
+  assert.equal(
+    (await repository.read("project", a.id)).base64,
+    encode(change.after),
+  );
+  assert.equal(
+    (await repository.read("project", b.id)).base64,
+    encode("old claim"),
+  );
+});
+
 test("AI runs preserve originals until reviewed; applied changes are versioned and idempotent", async () => {
   let docID = "";
   const { service, repository, disk } = fixture(async (_config, prompt) => {

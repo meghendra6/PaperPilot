@@ -124,6 +124,14 @@ export function normalizeQuoteText(text: string) {
     .trim();
 }
 
+// PDF.js can split "p > 0.05" into several runs. Ignore layout spacing and
+// discretionary hyphens, but retain signs, unit case, exponents and brackets.
+export function evidenceQuoteKey(text: string) {
+  return text.normalize("NFC").replace(/[\s\u00ad]/gu, "");
+}
+
+type QuoteMode = "highlight" | "evidence";
+
 export function isSafeHighlightQuote(quote: string) {
   const normalizedLength = Array.from(normalizeQuoteText(quote)).length;
   const sourceLength = Array.from(
@@ -197,7 +205,7 @@ function buildSpansFromTextContent(
       const text = typeof item.str === "string" ? item.str : "";
       const rect = toRect(item);
       const normalizedText = normalizeQuoteText(text);
-      if (!text.trim() || !rect || !normalizedText) {
+      if (!text.trim() || !rect) {
         return undefined;
       }
       return {
@@ -416,17 +424,17 @@ export function buildNormalizedToOriginalMap(original: string): number[] {
   return map;
 }
 
-function buildPageIndex(page: PDFPageText) {
+function buildPageIndex(page: PDFPageText, mode: QuoteMode) {
   let combined = "";
   const charToSpanIndex: number[] = [];
   const spanStartOffsets: number[] = [];
 
   page.spans.forEach((span, spanIndex) => {
     spanStartOffsets.push(combined.length);
-    combined += span.normalizedText;
-    charToSpanIndex.push(
-      ...new Array(span.normalizedText.length).fill(spanIndex),
-    );
+    const key =
+      mode === "evidence" ? evidenceQuoteKey(span.text) : span.normalizedText;
+    combined += key;
+    for (let i = 0; i < key.length; i++) charToSpanIndex.push(spanIndex);
   });
 
   return { combined, charToSpanIndex, spanStartOffsets };
@@ -534,19 +542,6 @@ async function extractPdfTextPagesViaSubprocess(
   const nodeScript = `
 import fs from "node:fs";
 
-function normalizeQuoteText(text) {
-  return text
-    .normalize("NFKC")
-    .replace(/\\[[^\\]]*\\]/g, "")
-    .replace(/[\\u2018\\u2019\\u201A\\u201B]/g, "'")
-    .replace(/[\\u201C\\u201D\\u201E\\u201F]/g, '"')
-    .replace(/[\\u2010-\\u2015]/g, "-")
-    .replace(/\\u00ad/g, "")
-    .replace(/[^\\p{L}\\p{N}]+/gu, "")
-    .toLowerCase()
-    .trim();
-}
-
 function toRect(item) {
   if (!Array.isArray(item.transform) || typeof item.str !== "string") return undefined;
   const transform = item.transform;
@@ -574,8 +569,7 @@ try {
       .map((item) => {
         const text = typeof item.str === "string" ? item.str : "";
         const rect = toRect(item);
-        const normalizedText = normalizeQuoteText(text);
-        if (!text.trim() || !rect || !normalizedText) return undefined;
+        if (!text.trim() || !rect) return undefined;
         return { text, rect };
       })
       .filter(Boolean);
@@ -665,7 +659,7 @@ export function parsePdfExtractionSubprocessOutput(
         ...span,
         normalizedText: normalizeQuoteText(span.text),
       }))
-      .filter((span) => span.text.trim() && span.normalizedText),
+      .filter((span) => span.text.trim()),
   }));
 }
 
@@ -776,12 +770,14 @@ export function countQuoteOccurrences(
   quote: string,
   pages: PDFPageText[],
   limit = 2,
+  mode: QuoteMode = "highlight",
 ): number {
-  const normalizedQuote = normalizeQuoteText(quote);
+  const normalizedQuote =
+    mode === "evidence" ? evidenceQuoteKey(quote) : normalizeQuoteText(quote);
   if (!normalizedQuote) return 0;
   let count = 0;
   for (const page of pages) {
-    const combined = buildPageIndex(page).combined;
+    const combined = buildPageIndex(page, mode).combined;
     let start = combined.indexOf(normalizedQuote);
     while (start >= 0) {
       count += 1;
@@ -795,8 +791,12 @@ export function countQuoteOccurrences(
 export function matchQuoteInPages(
   quote: string,
   pages: PDFPageText[],
+  mode: QuoteMode = "highlight",
 ): MatchedHighlight | undefined {
-  const normalizedQuote = normalizeQuoteText(quote);
+  const evidence = mode === "evidence";
+  const normalizedQuote = evidence
+    ? evidenceQuoteKey(quote)
+    : normalizeQuoteText(quote);
   if (!normalizedQuote || !isSafeHighlightQuote(quote)) {
     return undefined;
   }
@@ -807,7 +807,7 @@ export function matchQuoteInPages(
     start: number;
   }> = [];
   for (const page of pages) {
-    const indexed = buildPageIndex(page);
+    const indexed = buildPageIndex(page, mode);
     let start = indexed.combined.indexOf(normalizedQuote);
     while (start >= 0) {
       matches.push({ page, indexed, start });
@@ -823,6 +823,18 @@ export function matchQuoteInPages(
 
   const { page, indexed, start } = matches[0];
   const end = start + normalizedQuote.length;
+  // A substring of a signed number or the prefix of a longer value is
+  // insufficient even if the letters and digits are otherwise identical.
+  if (
+    evidence &&
+    ((/^\d/.test(normalizedQuote) &&
+      /[+\-−\d.]$/.test(
+        indexed.combined.slice(Math.max(0, start - 1), start),
+      )) ||
+      (/\d$/.test(normalizedQuote) &&
+        /^(?:\d|[.,]\d|[%‰])/.test(indexed.combined.slice(end, end + 2))))
+  )
+    return undefined;
 
   const spanMatchRanges = new Map<
     number,
@@ -847,6 +859,8 @@ export function matchQuoteInPages(
 
   const rawRects: number[][] = [];
   const matchedTextParts: string[] = [];
+  const firstSpanIndex = Math.min(...spanMatchRanges.keys());
+  let startInFirstSpan = 0;
   for (const [spanIndex, range] of [...spanMatchRanges].sort(
     ([a], [b]) => a - b,
   )) {
@@ -854,7 +868,9 @@ export function matchQuoteInPages(
     if (!span?.rect || span.rect.length !== 4) {
       continue;
     }
-    const totalChars = span.normalizedText.length;
+    const totalChars = evidence
+      ? evidenceQuoteKey(span.text).length
+      : span.normalizedText.length;
     if (totalChars <= 0) {
       continue;
     }
@@ -871,24 +887,29 @@ export function matchQuoteInPages(
       rawRects.push([x1, y1, x2, y2]);
       matchedTextParts.push(span.text);
     } else {
-      const n2oMap = buildNormalizedToOriginalMap(span.text);
-      const origLen = span.text.normalize("NFKC").length;
+      const original = span.text.normalize(evidence ? "NFC" : "NFKC");
+      const n2oMap = evidence
+        ? Array.from(original.matchAll(/[^\s\u00ad]/g), (match) => match.index)
+        : buildNormalizedToOriginalMap(original);
+      const origLen = original.length;
       const origStart =
         range.startInSpan < n2oMap.length
           ? n2oMap[range.startInSpan]
           : n2oMap.length
             ? n2oMap[n2oMap.length - 1]
             : 0;
-      const origEnd =
-        range.endInSpan < n2oMap.length ? n2oMap[range.endInSpan] : origLen;
+      if (spanIndex === firstSpanIndex) startInFirstSpan = origStart;
+      const origEnd = evidence
+        ? n2oMap[range.endInSpan - 1] + 1
+        : range.endInSpan < n2oMap.length
+          ? n2oMap[range.endInSpan]
+          : origLen;
       const startFraction = origLen > 0 ? origStart / origLen : 0;
       const endFraction = origLen > 0 ? origEnd / origLen : 1;
       const newX1 = x1 + startFraction * spanWidth;
       const newX2 = x1 + endFraction * spanWidth;
       rawRects.push([newX1, y1, newX2, y2]);
-      matchedTextParts.push(
-        span.text.normalize("NFKC").slice(origStart, origEnd),
-      );
+      matchedTextParts.push(original.slice(origStart, origEnd));
     }
   }
 
@@ -899,20 +920,16 @@ export function matchQuoteInPages(
   }
 
   // Raw character offset of the match start within the page's span order.
-  const firstSpanIndex = Math.min(...spanMatchRanges.keys());
-  const firstSpan = page.spans[firstSpanIndex];
-  const startInFirstSpan = firstSpan
-    ? (buildNormalizedToOriginalMap(firstSpan.text)[
-        spanMatchRanges.get(firstSpanIndex)?.startInSpan ?? 0
-      ] ?? 0)
-    : 0;
   const charOffset =
     page.spans
       .slice(0, firstSpanIndex)
       .reduce((total, span) => total + span.text.length, 0) + startInFirstSpan;
 
+  const localText = matchedTextParts.join(" ").replace(/\s+/g, " ").trim();
+  if (evidence && evidenceQuoteKey(localText) !== normalizedQuote)
+    return undefined;
   return {
-    quote: matchedTextParts.join(" ").replace(/\s+/g, " ").trim() || quote,
+    quote: localText || quote,
     normalizedQuote,
     pageIndex: page.pageIndex,
     pageLabel: page.pageLabel,

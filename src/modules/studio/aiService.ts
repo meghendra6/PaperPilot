@@ -3,6 +3,7 @@ import { researchProjectDirectory } from "../researchWorkspace/persistence/paths
 import type { ResearchWorkspaceFileOps } from "../researchWorkspace/persistence/contracts";
 import { assertStudioID } from "./contracts";
 import {
+  capturedChangeTarget,
   parseStudioResponse,
   replaceOnce,
   studioPrompt,
@@ -343,11 +344,28 @@ export class StudioAIService {
     this.reserve();
     try {
       const data = await this.history();
-      const change = data.turns
-        .flatMap((turn) => turn.changes)
-        .find((change) => change.id === changeID);
-      if (!change) throw new Error("Change proposal was not found.");
+      const turn = data.turns.find((entry) =>
+        entry.changes.some((change) => change.id === changeID),
+      );
+      const change = turn?.changes.find((entry) => entry.id === changeID);
+      if (!turn || !change) throw new Error("Change proposal was not found.");
       if (change.decision !== "pending") return data;
+      const target = capturedChangeTarget(turn, change);
+      if (decision === "apply" && change.kind !== "create") {
+        const current = (
+          await this.repository.list(this.projectID)
+        ).documents.find((doc) => doc.id === change.documentID);
+        if (
+          !target ||
+          !current ||
+          current.archived ||
+          current.name !== target.name ||
+          current.revision !== target.revision
+        )
+          throw new Error(
+            "The target does not match the captured document and revision. Ask for a fresh proposal.",
+          );
+      }
       if (editedAfter !== undefined && decision === "apply") {
         if (
           typeof editedAfter !== "string" ||
@@ -355,17 +373,12 @@ export class StudioAIService {
           !["replace", "append", "draft", "create"].includes(change.kind)
         )
           throw new Error("Invalid edited proposal.");
-        if (change.kind === "replace") {
-          const target = await this.repository.read(
-            this.projectID,
-            change.documentID,
-          );
-          if (
-            /\.docx$/i.test(target.document.name) &&
-            /[\r\n]/.test(editedAfter)
-          )
-            throw new Error("DOCX proposals must stay within one paragraph.");
-        }
+        if (
+          change.kind === "replace" &&
+          /\.docx$/i.test(target?.name ?? "") &&
+          /[\r\n]/.test(editedAfter)
+        )
+          throw new Error("DOCX proposals must stay within one paragraph.");
         if (change.kind === "draft") academicDraft(editedAfter);
         if (editedAfter !== change.after) {
           change.proposedAfter ??= change.after;

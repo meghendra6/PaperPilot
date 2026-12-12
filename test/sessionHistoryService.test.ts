@@ -107,7 +107,7 @@ function installGlobals(prefs: Record<string, unknown>) {
   const previousZotero = (globalThis as { Zotero?: unknown }).Zotero;
   const prefWrites = new Map<string, unknown>();
 
-  (globalThis as { addon?: unknown }).addon = {
+  const runtime = {
     data: {
       currentSessionId: undefined,
       modeOverrides: new Map<number, "claude_code" | "codex_cli">(),
@@ -118,6 +118,7 @@ function installGlobals(prefs: Record<string, unknown>) {
       recentCodexModels: [],
     },
   };
+  (globalThis as { addon?: unknown }).addon = runtime;
 
   (globalThis as { Zotero?: unknown }).Zotero = {
     Prefs: {
@@ -138,6 +139,7 @@ function installGlobals(prefs: Record<string, unknown>) {
   };
 
   return {
+    data: runtime.data,
     prefWrites,
     restore() {
       (globalThis as { addon?: unknown }).addon = previousAddon;
@@ -661,7 +663,9 @@ test("composer storage rejection restores the same request and resend creates on
 });
 
 test("answer and edit forks preserve exact prefixes and never copy provider bindings or later state", async () => {
-  const { service, globals } = createService({ privacySavePromptsOnly: false });
+  const { service, globals, repository } = createService({
+    privacySavePromptsOnly: false,
+  });
   const itemID = 8103;
   try {
     const original = await service.persistUserMessage({
@@ -712,6 +716,36 @@ test("answer and edit forks preserve exact prefixes and never copy provider bind
       sourceFingerprint: "pdf-v1",
       paperTitle: "Paper",
     });
+    const { data } = globals;
+    const later = buildSavedSnapshot(itemID);
+    const addLaterWork = (sessionID: string) => {
+      data.paperArtifactStates.set(itemID, later.paperArtifacts);
+      data.relatedRecommendationStates.set(
+        itemID,
+        later.relatedRecommendations,
+      );
+      data.comprehensionCheckStates.set(itemID, {
+        ...buildMasteryState(),
+        sessionID,
+      });
+      data.criticalReadStates.set(itemID, later.criticalRead);
+    };
+    const checkBranch = async (sessionId: string) => {
+      for (const states of [
+        data.paperArtifactStates,
+        data.relatedRecommendationStates,
+        data.comprehensionCheckStates,
+        data.criticalReadStates,
+      ])
+        assert.equal(states.has(itemID), false);
+      const saved = await repository.readSessionSnapshot(itemID, sessionId);
+      assert.ok(saved);
+      assert.equal(saved.paperArtifacts, undefined);
+      assert.equal(saved.relatedRecommendations, undefined);
+      assert.equal(saved.mastery, undefined);
+      assert.equal(saved.criticalRead, undefined);
+    };
+    addLaterWork(original.sessionId);
     const branch = await service.forkSession({
       itemID,
       sessionId: original.sessionId,
@@ -720,6 +754,15 @@ test("answer and edit forks preserve exact prefixes and never copy provider bind
       paperTitle: "Paper",
     });
     assert.notEqual(branch.sessionId, original.sessionId);
+    await checkBranch(branch.sessionId);
+    const savedParent = await repository.readSessionSnapshot(
+      itemID,
+      original.sessionId,
+    );
+    assert.ok(savedParent?.paperArtifacts);
+    assert.ok(savedParent.relatedRecommendations);
+    assert.ok(savedParent.mastery);
+    assert.ok(savedParent.criticalRead);
     assert.deepEqual(
       messageStore.listRaw(branch.sessionId).map((message) => message.id),
       firstPair.map((message) => message.id),
@@ -732,6 +775,7 @@ test("answer and edit forks preserve exact prefixes and never copy provider bind
       [firstPair[0].id],
     );
     assert.equal(messageStore.listRaw(original.sessionId).length, 4);
+    addLaterWork(branch.sessionId);
     const edit = await service.forkSession({
       itemID,
       sessionId: original.sessionId,
@@ -739,11 +783,86 @@ test("answer and edit forks preserve exact prefixes and never copy provider bind
       kind: "edit",
       paperTitle: "Paper",
     });
+    await checkBranch(edit.sessionId);
     assert.deepEqual(
       messageStore.listRaw(edit.sessionId).map((message) => message.id),
       firstPair.map((message) => message.id),
     );
     assert.equal(edit.branch?.kind, "edit");
+  } finally {
+    sessionStore.reset(itemID);
+    globals.restore();
+  }
+});
+
+test("a failed branch save leaves the parent and its work active", async () => {
+  const itemID = 8152;
+  const { service, repository, globals } = createService({
+    privacySavePromptsOnly: false,
+  });
+  const snapshot = buildSavedSnapshot(itemID);
+  const { sessionId } = snapshot;
+  try {
+    await repository.saveSessionSnapshot({
+      paperItemID: itemID,
+      paperTitle: "Paper",
+      snapshot,
+    });
+    await service.openSavedSession({ itemID, sessionId });
+    const save = repository.saveSessionSnapshot.bind(repository);
+    repository.saveSessionSnapshot = async (params) => {
+      if (params.snapshot.branch) throw new Error("Branch write failed");
+      return save(params);
+    };
+    await assert.rejects(
+      service.forkSession({
+        itemID,
+        sessionId,
+        messageId: "message-2",
+        kind: "answer",
+        paperTitle: "Paper",
+      }),
+      /Branch write failed/,
+    );
+    assert.equal(sessionStore.get(itemID)?.sessionId, sessionId);
+    assert.equal(globals.data.currentSessionId, sessionId);
+    assert.deepEqual(
+      globals.data.paperArtifactStates.get(itemID),
+      snapshot.paperArtifacts,
+    );
+    assert.ok(globals.data.comprehensionCheckStates.get(itemID));
+  } finally {
+    messageStore.clear(sessionId);
+    sessionStore.reset(itemID);
+    globals.restore();
+  }
+});
+
+test("clearing the only Workbench card updates the saved session and index without saving blank drafts", async () => {
+  const itemID = 8151;
+  const params = { itemID, mode: "codex_cli" as const, paperTitle: "Paper" };
+  const { service, repository, globals } = createService({
+    privacySavePromptsOnly: false,
+  });
+  const cards = globals.data.paperArtifactStates;
+  const empty = { running: false, status: "Cleared 1 card", cards: [] };
+  try {
+    const { sessionId } = service.ensureDraftSession(params);
+    cards.set(itemID, empty);
+    await service.persistActiveSession(params);
+    assert.deepEqual(await repository.listSessions(itemID), []);
+    cards.set(itemID, buildSavedSnapshot(itemID).paperArtifacts);
+    await service.persistActiveSession(params);
+    assert.equal((await repository.listSessions(itemID))[0].hasArtifacts, true);
+    cards.set(itemID, empty);
+    await service.persistActiveSession(params);
+    await service.startNewSessionDraft(params);
+    const [entry] = await repository.listSessions(itemID);
+    assert.equal(entry.sessionId, sessionId);
+    assert.equal(entry.hasArtifacts, false);
+    assert.equal(entry.messageCount, 0);
+    assert.ok(await service.openSavedSession({ itemID, sessionId }));
+    assert.equal(cards.has(itemID), false);
   } finally {
     sessionStore.reset(itemID);
     globals.restore();
@@ -1289,7 +1408,7 @@ test("a save during a Workbench refresh keeps the completed cards", async () => 
   }
 });
 
-test("a session snapshot never saves another session's Critical Read", async () => {
+test("a session snapshot never saves workflows owned by another session", async () => {
   const { globals, service } = createService({
     saveDocumentSessions: true,
     privacyStoreLocalHistory: true,
@@ -1319,6 +1438,19 @@ test("a session snapshot never saves another session's Critical Read", async () 
         addon?: { data?: { criticalReadStates?: Map<number, unknown> } };
       }
     ).addon?.data?.criticalReadStates?.set(503, stale);
+    const prior = buildSavedSnapshot(503);
+    assert.ok(
+      prior.relatedRecommendations &&
+        typeof prior.relatedRecommendations === "object",
+    );
+    globals.data.comprehensionCheckStates.set(503, {
+      ...buildMasteryState(),
+      sessionID: stale.sessionID,
+    });
+    globals.data.relatedRecommendationStates.set(503, {
+      ...prior.relatedRecommendations,
+      sessionID: stale.sessionID,
+    });
 
     const persisted = await service.persistActiveSession({
       itemID: 503,
@@ -1326,6 +1458,8 @@ test("a session snapshot never saves another session's Critical Read", async () 
     });
     assert.ok(persisted);
     assert.equal(persisted?.criticalRead, undefined);
+    assert.equal(persisted?.mastery, undefined);
+    assert.equal(persisted?.relatedRecommendations, undefined);
 
     messageStore.clear(session.sessionId);
     sessionStore.reset(503, "codex_cli");
@@ -1541,6 +1675,15 @@ test("SessionHistoryService opens a saved snapshot into the in-memory stores", a
 
   try {
     const snapshot = buildSavedSnapshot(504);
+    const sourceSnapshot = {
+      itemID: 504,
+      attachmentID: 22,
+      libraryID: 1,
+      itemKey: "PAPER",
+      attachmentKey: "PDF_B",
+      contentFingerprint: "version:3",
+    };
+    Object.assign(snapshot.criticalRead as object, { sourceSnapshot });
     await repository.saveSessionSnapshot({
       paperItemID: 504,
       paperTitle: "Saved paper",
@@ -1588,6 +1731,7 @@ test("SessionHistoryService opens a saved snapshot into the in-memory stores", a
         };
       }
     ).addon?.data?.criticalReadStates?.get(504);
+    assert.deepEqual(restoredCriticalRead?.sourceSnapshot, sourceSnapshot);
     assert.equal(restoredCriticalRead?.phase, "active");
     assert.equal(restoredCriticalRead?.running, false);
     assert.equal(restoredCriticalRead?.currentStep, 1);

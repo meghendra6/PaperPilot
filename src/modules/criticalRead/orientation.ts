@@ -8,10 +8,14 @@ function lines(value: string) {
 }
 
 export function extractCaptionIndex(text: string) {
-  return lines(text)
-    .filter((line) => /^(figure|fig\.?|table)\s*[A-Z0-9]+[.:\s-]/i.test(line))
-    .filter((line) => line.length >= 12)
-    .slice(0, 24);
+  return (
+    lines(text)
+      // OpenDataLoader may classify a short caption as a Markdown heading.
+      .map((line) => line.replace(/^#{1,6}\s+/, ""))
+      .filter((line) => /^(figure|fig\.?|table)\s*[A-Z0-9]+[.:\s-]/i.test(line))
+      .filter((line) => line.length >= 12)
+      .slice(0, 24)
+  );
 }
 
 function extractSectionLocations(text: string, pattern: RegExp) {
@@ -40,7 +44,7 @@ export function buildCriticalReadOrientations(params: {
     : "Degraded extraction: no structured figure/table captions were found. The figure pixels were not visually inspected; use the open PDF directly.";
   const methodLocations = extractSectionLocations(
     text,
-    /^(#+\s*)?(method|methodology|approach|experimental setup|materials and methods)\b/i,
+    /^(#+\s*)?(methods?|methodology|approach|experimental setup|materials and methods)\b/i,
   );
   const resultLocations = extractSectionLocations(
     text,

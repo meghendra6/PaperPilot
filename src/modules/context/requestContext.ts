@@ -3,8 +3,10 @@ import { WorkspacePreparationError } from "../workspace/preparationError";
 import {
   buildPaperContentFingerprint,
   paperWorkspaceContentCache,
+  PDF_READ_TIMEOUTS,
   type PaperWorkspaceContentSource,
 } from "../tools/paperWorkspaceContent";
+import { waitForPDFRead } from "../tools/pdfReadDeadline";
 import type { WorkspaceSupplementalFiles } from "../workspace/supplementalFiles";
 
 declare const Zotero: any;
@@ -96,14 +98,37 @@ function parsePosition(value: unknown): any {
   }
 }
 
-async function availableAttachmentPath(attachment: any): Promise<string> {
-  const filePath = await attachment.getFilePathAsync?.();
+function readSourceItem(id: number, signal?: AbortSignal) {
+  return waitForPDFRead<any>(() => Zotero.Items.getAsync(id), {
+    signal,
+    timeoutMs: PDF_READ_TIMEOUTS.stageMs,
+    stage: "Finding the selected Zotero item",
+  });
+}
+
+async function availableAttachmentPath(
+  attachment: any,
+  signal?: AbortSignal,
+): Promise<string> {
+  const filePath = await waitForPDFRead<string | undefined>(
+    () => attachment.getFilePathAsync?.(),
+    { signal, timeoutMs: PDF_READ_TIMEOUTS.stageMs, stage: "Locating the PDF" },
+  );
   const io = (
     globalThis as typeof globalThis & {
       IOUtils?: { exists?: (path: string) => Promise<boolean> };
     }
   ).IOUtils;
-  if (!filePath || (io?.exists && !(await io.exists(filePath))))
+  const exists = io?.exists?.bind(io);
+  if (
+    !filePath ||
+    (exists &&
+      !(await waitForPDFRead(() => exists(filePath), {
+        signal,
+        timeoutMs: PDF_READ_TIMEOUTS.stageMs,
+        stage: "Checking PDF availability",
+      })))
+  )
     throw new Error(
       "The original PDF file is unavailable. Restore or select the PDF before continuing.",
     );
@@ -119,6 +144,7 @@ export async function captureRequestContext(params: {
   pageIndex?: number;
   pageLabel?: string;
   annotationIDs?: readonly string[];
+  signal?: AbortSignal;
 }): Promise<RequestContextSnapshot> {
   // Read UI values synchronously before source/fingerprint awaits. A later reader
   // selection must not silently replace the context the user just submitted.
@@ -142,14 +168,14 @@ export async function captureRequestContext(params: {
   const capturedPageLabel = String(
     params.pageLabel ?? selection?.pageLabel ?? stats?.pageLabel ?? "",
   );
-  const requested = await Zotero.Items.getAsync(params.itemID);
+  const requested = await readSourceItem(params.itemID, params.signal);
   if (!requested)
     throw new Error("The requested paper is no longer available.");
   const explicitID =
     params.attachmentID ??
     (Number.isInteger(readerAttachmentID) ? readerAttachmentID : undefined);
   let attachment = explicitID
-    ? await Zotero.Items.getAsync(explicitID)
+    ? await readSourceItem(explicitID, params.signal)
     : undefined;
   if (explicitID !== undefined && !attachment)
     throw new Error(
@@ -179,7 +205,7 @@ export async function captureRequestContext(params: {
   const item =
     parentID === Number(attachment.id)
       ? attachment
-      : await Zotero.Items.getAsync(parentID);
+      : await readSourceItem(parentID, params.signal);
   if (!item) throw new Error("The selected PDF's paper is unavailable.");
   const source: PaperWorkspaceContentSource = {
     libraryID: Number(attachment.libraryID),
@@ -197,12 +223,17 @@ export async function captureRequestContext(params: {
   const sourceID = `zotero:${source.libraryID}:${source.itemKey}:${source.attachmentKey}`;
   const fingerprint = await buildPaperContentFingerprint(
     attachment,
-    await availableAttachmentPath(attachment),
+    await availableAttachmentPath(attachment, params.signal),
+    { signal: params.signal },
   );
   const annotations: RequestAnnotationSnapshot[] = [];
   const warnings: string[] = [];
   const available = params.annotationIDs?.length
-    ? await Promise.resolve(attachment.getAnnotations?.() ?? [])
+    ? await waitForPDFRead<any[]>(() => attachment.getAnnotations?.() ?? [], {
+        signal: params.signal,
+        timeoutMs: PDF_READ_TIMEOUTS.stageMs,
+        stage: "Reading the selected annotations",
+      })
     : [];
   for (const id of params.annotationIDs ?? []) {
     const annotation = available.find(
@@ -261,8 +292,8 @@ async function resolveSnapshotItems(snapshot: RequestContextSnapshot) {
     `zotero:${snapshot.source.libraryID}:${snapshot.source.itemKey}:${snapshot.source.attachmentKey}`
   )
     throw new Error("The saved source identity is inconsistent.");
-  const attachment = await Zotero.Items.getAsync(snapshot.attachmentID);
-  const item = await Zotero.Items.getAsync(snapshot.itemID);
+  const attachment = await readSourceItem(snapshot.attachmentID);
+  const item = await readSourceItem(snapshot.itemID);
   if (
     !isPDF(attachment) ||
     !item ||

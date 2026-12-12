@@ -70,7 +70,15 @@ export function buildResearchWorkspaceProjectWorkspace(params: {
   );
   const files: Record<string, string> = {};
   const sourcePaths: string[] = [];
-  const priorArtifacts = admittedProjectArtifacts(params.details, params.papers)
+  // A continued Mastery session explicitly uses and retains its predecessor.
+  const continuesOperation = params.consumedArtifacts?.some(
+    (input) => input.lineage.operation === params.descriptor.operation,
+  );
+  const priorArtifacts = admittedProjectArtifacts(
+    params.details,
+    params.papers,
+    continuesOperation ? undefined : params.descriptor.operation,
+  )
     .filter(
       (artifact) =>
         artifact.lineage.operation !== params.descriptor.operation ||

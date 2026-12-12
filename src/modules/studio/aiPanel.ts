@@ -58,6 +58,8 @@ export function aiPanel(
   let archives: ConversationSummary[] = [];
   let refreshContext = () => {};
   const selected = new Set<string>();
+  // Unsubmitted review text belongs to this window, never the saved conversation.
+  const reviewDrafts = new Map<string, string>();
 
   // Header: title, the open conversation, and conversation commands.
   const heading = node("div", undefined, "panel-heading ai-heading");
@@ -312,6 +314,7 @@ export function aiPanel(
     refreshContext = renderTranscript(transcript, next, {
       documents: actions.documents,
       decide,
+      reviewDrafts,
     });
   };
 

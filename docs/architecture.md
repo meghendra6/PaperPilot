@@ -367,8 +367,13 @@ XPI.
 Model-produced evidence is treated as a candidate locator. Before an artifact
 is persisted, `researchWorkspace/evidenceVerification.ts` resolves only its
 admitted library-scoped source and reuses the auto-highlight PDF matcher for an
-exact local quote match. Page geometry is derived from that local match; model
-bounding boxes are never promoted. Verified references are navigable through
+exact local quote match. Evidence matching uses Unicode NFC and ignores spacing
+and soft hyphens. It preserves punctuation, inequality signs, exponents and
+unit case, including symbols extracted as individual PDF spans. The verifier
+marker is `paperpilot-evidence-v3`. Earlier results remain in history, but
+older partial rows cannot supply a new checkpoint and contradiction dashboards
+require inputs verified by the current generation. Page geometry comes from
+the local match. Model bounding boxes are never promoted. Verified references are navigable through
 `evidenceNavigation.ts`, which performs one `libraryID + attachmentKey` lookup
 and never scans other libraries. Unverified, not-found, and unavailable-source
 references remain labelled but have no Open in PDF action.
@@ -905,6 +910,12 @@ workflows pass `suppressChatMessages`, but sessions saved before that existed
 still contain the JSON, so the filter detects it heuristically at replay time.
 It ignores fenced code blocks so legitimate JSON in chat stays visible.
 
+Branches and question edits copy the eligible chat turns and their pins.
+Tool state has no per-turn history, so a new branch starts without Workbench
+cards, discovery, Critical Read or Mastery. Full history preserves those in
+the original session. Clearing the only card in a saved session updates the
+snapshot and index while retaining its title. Blank new drafts stay unsaved.
+
 Snapshots also retain the inferred discovery scope, optional user concern,
 three result lanes, evidence links, and Critical Read step/report state. A live
 Critical Read run is serialized as resumable, non-running state so reopening
@@ -1081,6 +1092,18 @@ memory per paper, session, and step, so every rebuild restores them.
 
 Ordinary chat captures one `RequestContextSnapshot` before persistence. It records the exact library, parent item, PDF attachment, fingerprint, selection, page and resolved annotation quote/comment. Both engines read that snapshot through `context/requestContext.ts`; a removed/replaced source fails closed. Project operations use an admitted `PrebuiltWorkspaceInput` with explicit source IDs and never recover a parent paper as hidden fallback input.
 
+During chat preparation, Stop interrupts pending reader, item, file and
+annotation lookups. Each lookup has a stage deadline. Once a session write
+starts, cancellation waits for that write so the recorded attempt can settle.
+
+Critical Read and Paper Mastery use `context/workflowSource.ts` to capture
+one PDF at start. Orientation, discovery, grading and follow-up requests
+use the saved attachment ID, library and item keys, and content fingerprint,
+independent of later chat selections or tab switches. Legacy sessions without
+an attachment ID require a unique PDF and must match any saved source fields.
+When the source is ambiguous or has changed, start a new session with the
+intended PDF open.
+
 A chat workspace is keyed by item and PaperPilot session identity, independently of the editable thread title. Non-chat runs have unique directories. `workspace/supplementalFiles.ts` records and replaces owned inputs with a manifest. Only previously owned input files are removed; unknown legacy/user files are not broadly deleted. Full paper files remain available; the [retrieval evaluation](./chat-context-evaluation.md) did not justify narrowing the default context.
 
 Before replacing inputs, the writer checks every planned input and runtime path.
@@ -1101,11 +1124,19 @@ The existing history preference controls the expanded records. Full history can 
 
 ## Durable project intake and run validity
 
-Projects can reopen and choose a batch from their saved members without a current library selection. Home/catalog rendering precedes optional extraction. Candidate metadata is stored separately from included paper sources in `candidates-v1.json`: discovery/manual intake does not invent a PDF identity. Linking an existing bibliographic item and binding a specific PDF are separate explicit steps. The candidate lifecycle includes recoverable writes, export and project deletion.
+Projects can reopen and choose a batch from their saved members without a current library selection. Home/catalog rendering precedes optional extraction. Candidate metadata is stored separately from included paper sources in `candidates-v1.json`: discovery/manual intake does not invent a PDF identity. Linking an existing bibliographic item and binding a specific PDF are separate explicit steps. In either order the library and parent item key must agree. Before binding a PDF, use **Link selected Zotero item** to change an earlier parent selection. The candidate lifecycle includes recoverable writes, export and project deletion.
 
 Screening decisions, reading progress and understanding are independent. Screening events remain immutable; legacy states are preserved without inventing reading progress. Shared admission helpers exclude screened-out members across model and derived operations.
 
 Run reuse includes an operation-input fingerprint over the question, columns, screening protocol, scope, schema/parser version and supplied upstream artifacts. Every supplied artifact participates in lineage. A semantic change invalidates reuse; reading progress alone does not. Membership and source fingerprints are checked at admission and before saving current results. Context coverage reports source characters separately from serialization overhead and redistributes spare quota from short papers.
+
+Automatic project inputs exclude results that depend on a version the new run
+will replace. The coordinator validates the saved result before superseding
+older versions. Required ancestors stay available for explicitly dependent
+operations. Contradictions & Evidence Gaps and Citation & Reference Health
+cover every included member. A change to that set invalidates these reports
+and their dependents, including during startup repair. Selected-paper analyses
+retain their own scope.
 
 Research Studio's MyST build cache points to the template directory of the last
 successful immutable build for that project. A fresh build copies only those
@@ -1120,6 +1151,10 @@ claiming to capture arbitrary host dependencies. A restored original output
 retains its origin; a manual output edit does not inherit an execution claim.
 
 Studio rename commits include new versions for affected literal text links.
+Replacements run from the last source offset to the first. Ambiguous overlapping
+destinations block the rename. Review cards resolve existing files from the
+captured document ID and revision. Unapplied edits stay in memory per conversation,
+turn and proposal until the decision or window close.
 `projectLinks.ts` bounds supported Markdown/TeX/Typst path syntax and
 `projectGraph.ts` combines those references with board and output relationships.
 Stable document IDs remain the target for cards and recorded execution sources.

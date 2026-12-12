@@ -1,6 +1,8 @@
 import {
   captureSessionSnapshot,
   applySessionSnapshot,
+  clearSessionWorkflowState,
+  hasEmptyWorkbench,
 } from "./sessionSnapshot";
 import {
   sessionHistoryRepository,
@@ -208,11 +210,15 @@ export class SessionHistoryService {
       return undefined;
     }
 
-    const capturedSnapshot = captureSessionSnapshot({
+    let capturedSnapshot = captureSessionSnapshot({
       session,
       now: this.now(),
     });
-    if (!capturedSnapshot) {
+    if (
+      !capturedSnapshot &&
+      (!resolveSessionHistoryPrefs().persistAssistantDerivedState ||
+        !hasEmptyWorkbench(params.itemID))
+    ) {
       return undefined;
     }
 
@@ -220,6 +226,16 @@ export class SessionHistoryService {
       params.itemID,
       session.sessionId,
     );
+    if (!capturedSnapshot) {
+      // A card-only session becomes empty on Clear cards. Keep the existing
+      // session and its title, but never create a saved entry for a blank draft.
+      if (!existingSnapshot?.paperArtifacts) return undefined;
+      capturedSnapshot = {
+        ...existingSnapshot,
+        paperArtifacts: undefined,
+        updatedAt: this.now().toISOString(),
+      };
+    }
 
     const snapshot = shouldPreserveSessionTitle(
       session.threadTitle,
@@ -677,12 +693,11 @@ export class SessionHistoryService {
           messageId: message.id,
         },
       }));
-    sessionStore.reset(params.itemID);
-    const branch = this.ensureDraftSession({
-      itemID: params.itemID,
-      mode: original.mode,
-      title: `${original.threadTitle} (branch)`,
-    });
+    const branch = sessionStore.createDetached(
+      params.itemID,
+      original.mode,
+      `${original.threadTitle} (branch)`,
+    );
     branch.branch = {
       parentSessionId: params.sessionId,
       branchPointMessageId: allMessages[index].id,
@@ -697,11 +712,31 @@ export class SessionHistoryService {
       ),
     );
     messageStore.replace(branch.sessionId, branchMessages);
-    await this.persistActiveSessionNow({
-      itemID: params.itemID,
-      paperTitle: params.paperTitle,
-    });
-    return sessionStore.get(params.itemID) || branch;
+    // Workbench, discovery, Mastery and Critical Read are item-scoped in
+    // memory and have no historical state at the selected message.
+    try {
+      const initial = captureSessionSnapshot({
+        session: branch,
+        now: this.now(),
+        chatOnly: true,
+      });
+      if (initial) {
+        await this.repository.saveSessionSnapshot({
+          paperItemID: params.itemID,
+          paperTitle: params.paperTitle,
+          snapshot: initial,
+        });
+        branch.updatedAt = initial.updatedAt;
+      }
+    } catch (error) {
+      messageStore.clear(branch.sessionId);
+      throw error;
+    }
+    clearSessionWorkflowState(params.itemID);
+    sessionStore.set(branch);
+    const data = getAddonData();
+    if (data) data.currentSessionId = branch.sessionId;
+    return branch;
   }
 
   async togglePin(params: {

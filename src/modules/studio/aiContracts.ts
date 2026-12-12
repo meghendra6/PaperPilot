@@ -70,6 +70,15 @@ export interface StudioConversation {
   turns: StudioTurn[];
 }
 
+/** Saved and imported changes must identify one captured revision unambiguously. */
+export function capturedChangeTarget(turn: StudioTurn, change: StudioChange) {
+  const matches = turn.context.filter((doc) => doc.id === change.documentID);
+  const [target] = matches;
+  return matches.length === 1 && target.revision === change.expectedRevision
+    ? target
+    : undefined;
+}
+
 export const TEXT_DOCUMENT =
   /\.(md|markdown|myst|txt|tex|typ|bib|csv|tsv|jsonl|json|ipynb|kanban|py|r|yaml|yml)$/i;
 const fields = {
@@ -173,6 +182,15 @@ export function parseStudioResponse(
           throw new Error(
             "AI proposed a change outside the selected document revisions.",
           );
+        // A redundant echo of the captured name is safe. A different name
+        // leaves the intended target ambiguous, even with a valid ID.
+        if (["replace", "append", "archive"].includes(change.kind)) {
+          if (change.name && change.name !== doc.name)
+            throw new Error(
+              "The proposed filename conflicts with the captured document.",
+            );
+          change.name = "";
+        }
         if (change.kind === "rename") assertDocumentName(change.name);
         if (change.kind === "replace") {
           if (!TEXT_DOCUMENT.test(doc.name) && !/\.docx$/i.test(doc.name))

@@ -6,6 +6,54 @@ import {
 } from "../src/modules/studio/projectLinks";
 import { figureMarkup } from "../src/modules/studio/draftAssets";
 
+test("changing path lengths preserves prose between interleaved links and definitions", () => {
+  const draft = [
+    "[ref]: a.png",
+    "",
+    "See [Figure](a.png) for details.",
+    "[alt]: <a.png#panel>",
+    "",
+    "![Plot](a.png) and [untouched](b.png).",
+  ].join("\n");
+  const moved = "results/longer.png";
+  const renamed = rewriteProjectLinks(
+    draft,
+    "paper.md",
+    "paper.md",
+    "a.png",
+    moved,
+  );
+  assert.equal(renamed, draft.replace(/a\.png/g, moved));
+  assert.equal(
+    rewriteProjectLinks(renamed, "paper.md", "paper.md", moved, "a.png"),
+    draft,
+  );
+  assert.equal(
+    rewriteProjectLinks(
+      draft,
+      "paper.md",
+      "notes/paper.md",
+      "paper.md",
+      "notes/paper.md",
+    ),
+    draft.replace(/([ab]\.png)/g, "../$1"),
+  );
+});
+
+test("an ambiguous nested destination cannot overwrite part of a reference definition", () => {
+  assert.throws(
+    () =>
+      rewriteProjectLinks(
+        "[ref]: [nested](a.png)",
+        "paper.md",
+        "paper.md",
+        "a.png",
+        "results/longer.png",
+      ),
+    /Overlapping link/,
+  );
+});
+
 test("moving a draft rebases its local links while renaming a figure updates only literal references", () => {
   const text =
     "[figure](../figures/a%20b.png#panel)\n[external](https://example.org/a.png)\n`[example](../figures/a%20b.png)`\n```md\n[example](../figures/a%20b.png)\n```\n";

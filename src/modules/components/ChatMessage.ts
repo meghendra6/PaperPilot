@@ -8,7 +8,11 @@ import {
 import { renderMarkdownFragment } from "./markdownRenderer";
 import type { MessageRecord } from "../message/types";
 import type { ChatCitation } from "../message/chatTypes";
-import { chatCitationLabel, openChatCitation } from "../message/chatCitations";
+import {
+  chatCitationLabel,
+  citationForDisplay,
+  openChatCitation,
+} from "../message/chatCitations";
 import { redactAbsolutePaths } from "../workspace/redaction";
 
 const messageFooters = new WeakMap<HTMLElement, HTMLElement>();
@@ -152,6 +156,7 @@ export function describeCitationChip(
       description:
         "Location unverified: no source passage was recorded, so it cannot be opened.",
     };
+  citation = citationForDisplay(citation);
   const quote = citation.quote ? ` Quote: ${citation.quote}` : "";
   if (options.failure)
     return {
@@ -164,7 +169,7 @@ export function describeCitationChip(
     return {
       unavailable: false,
       label: `Citation ${id}: Open the matched PDF passage`,
-      description: `${status}: ${citation.quote}`,
+      description: `${status} · PDF page ${Number(citation.pageIndex) + 1}: ${citation.quote}`,
     };
   return {
     unavailable: true,

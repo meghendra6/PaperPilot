@@ -645,6 +645,14 @@ export class ResearchWorkspaceProjectController {
       throw new Error(
         "This candidate is already bound to a different PDF. Create another candidate for a different source.",
       );
+    if (
+      candidate.zoteroItem &&
+      (candidate.zoteroItem.libraryID !== params.paper.libraryID ||
+        candidate.zoteroItem.itemKey !== params.paper.itemKey)
+    )
+      throw new Error(
+        "This PDF does not belong to the linked Zotero item. Select its PDF or explicitly change the linked item first.",
+      );
     // Source first, durable binding second, member last. Recovery replays the last
     // step from the binding without re-extracting or making library writes.
     const current = await this.repository.getSource(params.paper.sourceID);

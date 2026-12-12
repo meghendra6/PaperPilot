@@ -1087,6 +1087,20 @@ Record Zotero/OS/CLI versions and the installed XPI hash; a successful Node test
 
 See [the evaluation report](./chat-context-evaluation.md) for the dated synthetic model sample. Current source, persistence and project-intake contracts are in [architecture](./architecture.md#chat-request-identity-and-continuity).
 
+### Cross-workflow regression checks
+
+Use disposable documents and a test library for these checks.
+
+- [ ] Match a PDF sentence with `p > 0.05`. Check the citation tooltip, navigation and note preview. A line break can match. Changing the operator, sign, decimal point or unit case must prevent a match.
+- [ ] Attach two PDFs with different captions to one item. Start Critical Read and Paper Mastery on the second. Change tabs and reopen the session. Compare the orientation and later requests with `metadata.json` and `paper.md`. Replacing the file must stop the next request.
+- [ ] Delay PDF path lookup and press Stop. Confirm the draft and session controls recover before the lookup completes. A late result must never launch the provider.
+- [ ] With full history, generate cards, discovery and Mastery results after a chat answer, then branch at that answer. Reopen both sessions. Confirm only the original owns that work. Clear its final card in a card-only session and reopen it.
+- [ ] Alternate Quick Compare and Evidence Matrix three times, starting once with each. Keep the last result usable. Interrupt final input validation during a rerun and check that the previous complete result remains available.
+- [ ] Add or re-include a third paper after building project-wide reports. Refresh the reports and check all included sources. An independent two-paper result should remain valid.
+- [ ] Link a candidate to parent A and attempt to bind a PDF from B. Confirm the candidate and project members stay unchanged. Explicitly change the parent to B before binding its PDF.
+- [ ] In Studio, put a Markdown reference definition above an inline image using the same file. Rename the image to a longer path and back. Check the surrounding prose and both destinations.
+- [ ] Submit a fixture with contradictory document ID and filename. Check that both files remain intact. Check both paths on a rename card. Edit proposal B, apply or reject A, then switch conversations and back. B should retain the edit in the same window.
+
 ### Native chat regression checks
 
 - [ ] Ask each provider for an answer containing LaTeX commands and verify rendered equations and saved/reopened text. Supply an unrecoverable chat envelope through a disposable response fixture; confirm a failed turn with Retry guidance, no empty completed answer, and invalidated native resume state.

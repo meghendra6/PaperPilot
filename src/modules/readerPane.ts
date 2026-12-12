@@ -14,6 +14,7 @@ import { retryLastEngineQuestion } from "./ai/retryEngineRequest";
 import { cancelActiveEngineRun } from "./ai/runControl";
 import {
   advanceRunProgress,
+  chatPreparationSignal,
   claimChatEngineRequest,
   failRunProgress,
   isChatEngineRequestPending,
@@ -98,10 +99,17 @@ import {
   setMasteryState,
 } from "./comprehensionCheck/status";
 import { clearIndexedChunks } from "./context/indexStore";
+import { PDF_READ_TIMEOUTS } from "./tools/paperWorkspaceContent";
+import { waitForPDFRead } from "./tools/pdfReadDeadline";
 import {
   assertRequestContextCurrent,
   captureRequestContext,
 } from "./context/requestContext";
+import {
+  captureWorkflowContext,
+  prepareWorkflowPaper,
+  type ReaderWorkflowSource,
+} from "./context/workflowSource";
 import { getVerifiedProviderResume } from "./session/providerBinding";
 import { captureExecutionSettings } from "./ai/executionSettings";
 import {
@@ -1324,6 +1332,19 @@ export function registerPaperPilotPaneSection() {
           notifyReaderPaneStateChanged(item.id);
         };
 
+        const prepareActivePaper = async () => {
+          const fallback = getChatDraft(item.id, draftSessionID).context
+            ?.attachmentID;
+          const reader = await waitForPDFRead(
+            () => ztoolkit.Reader.getReader().catch(() => undefined),
+            {
+              timeoutMs: PDF_READ_TIMEOUTS.stageMs,
+              stage: "Finding the current PDF reader",
+            },
+          );
+          const attachmentID = reader?._item?.id ?? reader?.itemID ?? fallback;
+          return prepareWorkflowPaper(item.id, attachmentID);
+        };
         let startPaperMastery: () => Promise<void> = async () => undefined;
         // Per-run Mastery view memory (reviewed round, opened dot, preparing)
         // lives in ui/masteryPanelView.ts so a pane rebuild keeps it.
@@ -1431,35 +1452,42 @@ export function registerPaperPilotPaneSection() {
                 if (criticalReadPreparing) return;
                 let orientations: ReturnType<
                   typeof import("./criticalRead/orientation").buildCriticalReadOrientations
-                > = {};
+                >;
+                let sourceSnapshot: Required<ReaderWorkflowSource> | undefined;
                 criticalReadPreparing = true;
                 renderCriticalRead();
                 try {
                   const [
-                    { paperWorkspaceContentCache },
+                    { content, sourceSnapshot: source },
                     { buildCriticalReadOrientations },
                   ] = await Promise.all([
-                    import("./tools/paperWorkspaceContent"),
+                    prepareActivePaper(),
                     import("./criticalRead/orientation"),
                   ]);
-                  const content =
-                    await paperWorkspaceContentCache.getPaperContent(item);
                   orientations = buildCriticalReadOrientations({
                     ...content,
                     abstract: String(item.getField("abstractNote") || ""),
                   });
+                  sourceSnapshot = source;
                 } catch (error) {
                   logReaderPaneError(
                     "Critical Read orientation extraction failed",
                     error,
                   );
-                  const { buildCriticalReadOrientations } = await import(
-                    "./criticalRead/orientation"
-                  );
-                  orientations = buildCriticalReadOrientations({});
+                  if (isCurrentRender())
+                    showComposerNotice(
+                      input,
+                      error instanceof Error
+                        ? error.message
+                        : "Open the intended PDF and try Critical Read again.",
+                    );
+                  return;
                 } finally {
                   criticalReadPreparing = false;
+                  if (!sourceSnapshot && isCurrentRender())
+                    renderCriticalRead();
                 }
+                if (!isCurrentRender()) return;
                 // The session or the Critical Read may have changed while the
                 // paper was being prepared; never restart over that change.
                 const current = getCriticalReadStateForItem();
@@ -1473,6 +1501,7 @@ export function registerPaperPilotPaneSection() {
                 const started = startCriticalRead(state);
                 setCriticalReadStateForItem({
                   ...started,
+                  sourceSnapshot,
                   steps: started.steps.map((step) => ({
                     ...step,
                     orientation:
@@ -1602,13 +1631,16 @@ export function registerPaperPilotPaneSection() {
                     abortController,
                   );
                   try {
-                    const requestContext = await captureRequestContext({
-                      itemID: item.id,
-                      reader: await ztoolkit.Reader.getReader().catch(
-                        () => undefined,
-                      ),
-                      selectedText: "",
-                    });
+                    const requestContext = await captureWorkflowContext(
+                      item.id,
+                      current.sourceSnapshot ?? { itemID: item.id },
+                      abortController.signal,
+                    );
+                    if (
+                      getCriticalReadStateForItem().sessionID !==
+                      current.sessionID
+                    )
+                      return;
                     await generateRelatedPaperGroups({
                       itemID: item.id,
                       itemTitle: String(item.getField("title") || ""),
@@ -2646,6 +2678,25 @@ export function registerPaperPilotPaneSection() {
           () => chatTools.dispose(),
           () => chatMessageOptions.delete(chatMessages),
         );
+        const confirmBranch = () => {
+          if (resolveSessionHistoryPrefs().persistAssistantDerivedState)
+            return true;
+          const work = [
+            getPaperArtifactState(item.id).cards.length && "Workbench cards",
+            getRelatedRecommendationState(item.id).groups.length &&
+              "prior-work results",
+            getMasteryState(item.id) && "Paper Mastery",
+            getCriticalReadStateForItem().phase !== "idle" && "Critical Read",
+          ].filter(Boolean);
+          return (
+            !work.length ||
+            confirmDestructive(
+              body.ownerDocument,
+              "Start a separate conversation?",
+              `Your history setting does not save ${work.join(", ")}. Unsaved progress in these tools will be lost.`,
+            )
+          );
+        };
         chatMessageOptions.set(chatMessages, (message) => ({
           message,
           actions: {
@@ -2664,6 +2715,7 @@ export function registerPaperPilotPaneSection() {
                     );
               if (!user)
                 throw new Error("The original question is unavailable.");
+              if (!confirmBranch()) return;
               await runSessionRuntimeTransition(async () => {
                 const branch = await sessionHistoryService.forkSession({
                   itemID: item.id,
@@ -2697,6 +2749,7 @@ export function registerPaperPilotPaneSection() {
                 throw new Error(
                   "Wait for the current response before branching.",
                 );
+              if (!confirmBranch()) return;
               await runSessionRuntimeTransition(async () => {
                 await sessionHistoryService.forkSession({
                   itemID: item.id,
@@ -3262,7 +3315,14 @@ export function registerPaperPilotPaneSection() {
             });
           } catch (error) {
             logReaderPaneError("workbench clear persistence failed", error);
+            showComposerNotice(
+              input,
+              "Cards were cleared in this pane, but the saved session could not be updated.",
+              { sticky: true },
+            );
+            return;
           }
+          await renderSessionHistory();
         });
 
         let relatedConcernOrigin =
@@ -4120,6 +4180,7 @@ export function registerPaperPilotPaneSection() {
           continuationToken?: ReaderRunToken,
           onAdmitted?: () => void,
           outputSchema?: StructuredOutputSchema,
+          sourceSnapshot = getMasteryState(item.id)?.sourceSnapshot,
         ): Promise<boolean> {
           const itemID = item.id;
           const { mode, placeholderResponse } =
@@ -4138,6 +4199,7 @@ export function registerPaperPilotPaneSection() {
               streamingIndicator,
               {
                 question: prompt,
+                workflowSource: sourceSnapshot ?? { itemID },
                 preserveComposer: true,
                 silentUserMessage: true,
                 suppressChatMessages: true,
@@ -4235,35 +4297,32 @@ export function registerPaperPilotPaneSection() {
             getModeForItem(item.id),
             String(item.getField("title") || ""),
           );
-          let sourceSnapshot: import("./comprehensionCheck/types").MasterySourceSnapshot =
-            {
-              itemID: item.id,
-            };
+          let sourceSnapshot: Required<ReaderWorkflowSource>;
           // First use extracts the PDF, which can take a while. Say so and
           // ignore repeat clicks until it finishes.
           setMasteryPreparing(item.id, true);
           renderMasteryPanel();
           try {
-            const { paperWorkspaceContentCache } = await import(
-              "./tools/paperWorkspaceContent"
-            );
-            const content =
-              await paperWorkspaceContentCache.getPaperContent(item);
-            sourceSnapshot = {
-              itemID: item.id,
-              libraryID: content.source?.libraryID,
-              itemKey: content.source?.itemKey,
-              attachmentKey: content.source?.attachmentKey,
-              contentFingerprint: content.contentFingerprint?.value,
-            };
+            ({ sourceSnapshot } = await prepareActivePaper());
           } catch (error) {
             logReaderPaneError("Paper Mastery source extraction failed", error);
-            // The question runner will surface extraction errors. Preserve the
-            // stable item identity so a failed preparation cannot bind elsewhere.
+            if (isCurrentRender())
+              showComposerNotice(
+                input,
+                error instanceof Error
+                  ? error.message
+                  : "Open the intended PDF and try Paper Mastery again.",
+              );
+            return;
           } finally {
             setMasteryPreparing(item.id, false);
             if (isCurrentRender()) renderMasteryPanel();
           }
+          if (
+            !isCurrentRender() ||
+            sessionStore.get(item.id)?.sessionId !== activeSession.sessionId
+          )
+            return;
           // Another run may have started while the paper was being read.
           if (getMasteryBusyReason()) {
             reportMasteryRunRefused();
@@ -4333,6 +4392,7 @@ export function registerPaperPilotPaneSection() {
             undefined,
             markAdmitted,
             MASTERY_QUESTION_OUTPUT_SCHEMA,
+            sourceSnapshot,
           );
           if (!started) reportMasteryRunRefused();
         };
@@ -5946,6 +6006,7 @@ async function runCriticalReadAgentRequest(params: {
     {
       question: prompt,
       preserveComposer: true,
+      workflowSource: params.state.sourceSnapshot ?? { itemID: params.item.id },
       displayQuestion: `Critical Read · Step ${step.id}`,
       silentUserMessage: true,
       suppressChatMessages: true,
@@ -6189,7 +6250,7 @@ async function runPaperCompareRequest(params: {
   );
 }
 
-async function handleUserInput(
+export async function handleUserInput(
   input: HTMLTextAreaElement,
   chatMessages: HTMLElement,
   mode: EngineMode,
@@ -6200,6 +6261,7 @@ async function handleUserInput(
   options?: {
     question?: string;
     requestDraftContext?: import("./ui/chatDraft").ChatDraftContext;
+    workflowSource?: ReaderWorkflowSource;
     requestContext?: import("./context/requestContext").RequestContextSnapshot;
     preserveComposer?: boolean;
     displayQuestion?: string;
@@ -6314,16 +6376,36 @@ async function handleUserInput(
       context,
       visibleChat,
     });
+    const boundContext =
+      submission?.request.requestContext ??
+      options?.requestContext ??
+      (options?.workflowSource
+        ? await captureWorkflowContext(
+            itemID,
+            options.workflowSource,
+            chatPreparationSignal(itemID, admissionToken),
+          )
+        : undefined);
+    const signal = boundContext
+      ? undefined
+      : chatPreparationSignal(itemID, admissionToken);
     const reader =
-      context?.attachmentID && !readLiveSelection
+      boundContext || (context?.attachmentID && !readLiveSelection)
         ? undefined
-        : await ztoolkit.Reader.getReader().catch(() => undefined);
+        : await waitForPDFRead(
+            () => ztoolkit.Reader.getReader().catch(() => undefined),
+            {
+              signal,
+              timeoutMs: PDF_READ_TIMEOUTS.stageMs,
+              stage: "Finding the current PDF reader",
+            },
+          );
     const executionSettings =
       submission?.request.executionSettings ?? captureExecutionSettings(mode);
     const requestContext =
-      submission?.request.requestContext ??
-      options?.requestContext ??
+      boundContext ??
       (await captureRequestContext({
+        signal,
         itemID,
         reader,
         attachmentID: context?.attachmentID,
@@ -6424,8 +6506,8 @@ async function handleUserInput(
         resumeSessionId,
       });
   } catch (error) {
-    logReaderPaneError("Chat request failed", error);
     if (isChatPreparationCancelled(itemID)) return;
+    logReaderPaneError("Chat request failed", error);
     if (
       consumed &&
       !submitted &&
@@ -6455,7 +6537,9 @@ async function handleUserInput(
         state: "failed",
         errorCategory: "preparation",
       });
-    if (!options?.suppressChatMessages)
+    if (options?.workflowSource && error instanceof Error)
+      showComposerNotice(input, error.message, { sticky: true });
+    else if (!options?.suppressChatMessages)
       showComposerNotice(input, assistantText, { sticky: true });
     await complete({ success: false, assistantText });
   } finally {

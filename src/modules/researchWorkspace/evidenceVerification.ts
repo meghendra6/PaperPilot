@@ -6,7 +6,9 @@ import {
 import type { PDFPageText } from "../autoHighlight/types";
 import { normalizeEvidenceReference } from "./core/evidence/types";
 
-export const EVIDENCE_VERIFIER_VERSION = "paperpilot-evidence-v2";
+// v2 matched after discarding punctuation, including mathematical operators.
+// The serialized reference schema is unchanged.
+export const EVIDENCE_VERIFIER_VERSION = "paperpilot-evidence-v3";
 
 export type EvidenceVerificationStatus =
   | "verified"
@@ -149,8 +151,13 @@ function baseReference(
   candidate: Record<string, any>,
   source: AdmittedEvidenceSource,
 ): Omit<EvidenceReferenceV2, "verification"> {
+  // The legacy reference normalizer limits quotes to 1,200 characters. Chat
+  // accepts 4,000. Never certify a prefix of the passage we were asked about.
+  const supplied =
+    readString(candidate.exactQuote, 4_001) ??
+    readString(candidate.quote, 4_001);
   const exactQuote =
-    readString(candidate.exactQuote) ?? readString(normalized.quote);
+    supplied && supplied.length <= 4_000 ? supplied : undefined;
   const elementID =
     readString(candidate.elementID, 128) ??
     readString(normalized.elementId, 128);
@@ -305,10 +312,11 @@ export class ResearchWorkspaceEvidenceVerifier {
       base.pageIndex !== undefined
         ? pages.filter((page) => page.pageIndex === base.pageIndex)
         : pages;
-    const match = matchQuoteInPages(base.exactQuote, searchedPages);
+    const match = matchQuoteInPages(base.exactQuote, searchedPages, "evidence");
     if (!match) {
       const repeated =
-        countQuoteOccurrences(base.exactQuote, searchedPages) > 1;
+        countQuoteOccurrences(base.exactQuote, searchedPages, 2, "evidence") >
+        1;
       return {
         ...base,
         verification: verification(
