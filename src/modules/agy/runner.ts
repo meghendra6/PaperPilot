@@ -29,7 +29,11 @@ import {
   compatibleNativeOutputSchema,
   type StructuredOutputSchema,
 } from "../ai/structuredOutput";
-import { exitCodeWriter, shellEscape, shellExportLine } from "../codex/shell";
+import {
+  backgroundJobWithPid,
+  shellEscape,
+  shellExportLine,
+} from "../codex/shell";
 import { buildCodexWorkspacePrompt } from "../context/promptPreviewBuilder";
 import {
   buildRunWorkspacePath,
@@ -126,11 +130,11 @@ export function buildAgyCommand(params: {
     `mkdir -p ${shellEscape(params.workspacePath)}`,
     `rm -f ${shellEscape(params.outputPath)} ${shellEscape(params.stderrPath)} ${shellEscape(params.exitCodePath)} ${shellEscape(params.pidPath)}`,
     ...environmentLines(params.executablePath),
-    `(` +
+    backgroundJobWithPid(
       `cd ${shellEscape(params.workspacePath)} && ` +
-      `${command} < ${shellEscape(params.promptPath)} > ${shellEscape(params.outputPath)} 2> ${shellEscape(params.stderrPath)}; ` +
-      exitCodeWriter(params.exitCodePath) +
-      `) & echo $! > ${shellEscape(params.pidPath)}`,
+        `${command} < ${shellEscape(params.promptPath)} > ${shellEscape(params.outputPath)} 2> ${shellEscape(params.stderrPath)}`,
+      params,
+    ),
   ].join(" && ");
 }
 

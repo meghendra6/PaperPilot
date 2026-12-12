@@ -72,20 +72,25 @@ test("agy detached command uses its working directory and redirects stdin, stdou
     model,
     resumeSessionId: conversation,
   });
-  const result = spawnSync(
-    existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/bash",
-    ["-c", script + "\nwait"],
-    { encoding: "utf8", timeout: 5000 },
-  );
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(readFileSync(paths.pidPath, "utf8").trim(), /^\d+$/);
-  assert.equal(readFileSync(paths.exitCodePath, "utf8"), "5");
-  assert.equal(readFileSync(paths.outputPath, "utf8"), input);
-  const args = readFileSync(paths.stderrPath, "utf8").trim().split("\n");
-  assert.equal(args[args.indexOf("--model") + 1], model);
-  assert.equal(args[args.indexOf("--conversation") + 1], conversation);
-  assert.ok(!args.includes("-p"));
-  assert.ok(!script.includes(params.question));
+  for (const shell of ["/bin/bash", "/bin/zsh"].filter(existsSync)) {
+    const result = spawnSync(shell, ["-c", script + "\nwait"], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(
+      existsSync(paths.pidPath),
+      shell + " must retain the background PID",
+    );
+    assert.match(readFileSync(paths.pidPath, "utf8").trim(), /^\d+$/);
+    assert.equal(readFileSync(paths.exitCodePath, "utf8"), "5");
+    assert.equal(readFileSync(paths.outputPath, "utf8"), input);
+    const args = readFileSync(paths.stderrPath, "utf8").trim().split("\n");
+    assert.equal(args[args.indexOf("--model") + 1], model);
+    assert.equal(args[args.indexOf("--conversation") + 1], conversation);
+    assert.ok(!args.includes("-p"));
+    assert.ok(!script.includes(params.question));
+  }
 });
 
 function mockRuntime(t: TestContext) {
