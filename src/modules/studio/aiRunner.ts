@@ -1,10 +1,12 @@
 import { buildCodexExecCommand } from "../codex/commandBuilder";
 import { parseCodexOutput } from "../codex/outputParser";
 import { parseClaudeOutput } from "../claude/outputParser";
+import { buildAgyArgs, encodeAgyPrompt, parseAgyOutput } from "../agy/protocol";
 import {
   STUDIO_AI_SCHEMA,
   validateAIConfig,
   type StudioAIConfig,
+  type StudioCLIProvider,
 } from "./aiContracts";
 
 export interface StudioCLIJob {
@@ -16,7 +18,7 @@ export interface StudioRunnerPorts {
   /** Stable project runtime path, including across replacement Studio windows. */
   scope: string;
   createAbortController?(): AbortController;
-  prepare(provider: "codex" | "claude"): Promise<StudioCLIJob>;
+  prepare(provider: StudioCLIProvider): Promise<StudioCLIJob>;
   write(path: string, text: string): Promise<void>;
   read(path: string): Promise<string | undefined>;
   launch(job: StudioCLIJob, command: string[]): Promise<void>;
@@ -28,6 +30,11 @@ export interface StudioRunnerPorts {
 // Keep ownership after a failed stop, even if the window creates new ports.
 const pendingCleanup = new Map<string, StudioCLIJob>();
 const cleanupTasks = new Map<string, Promise<void>>();
+const parseCLIOutput = {
+  codex: parseCodexOutput,
+  claude: parseClaudeOutput,
+  agy: parseAgyOutput,
+};
 
 /** Call after the service has drained; failed stops retain their owned job. */
 export function cleanupStudioRunnerScope(
@@ -49,6 +56,18 @@ export function cleanupStudioRunnerScope(
 }
 
 export function studioCLICommand(config: StudioAIConfig, job: StudioCLIJob) {
+  if (config.provider === "agy") {
+    // Studio supplies the selected document snapshots in the prompt. It never
+    // needs the reader's permission to inspect a paper workspace.
+    return [
+      job.executable,
+      ...buildAgyArgs({
+        model: config.model,
+        outputSchemaPath: `${job.directory}/schema.json`,
+        workspaceReads: false,
+      }),
+    ];
+  }
   if (config.provider === "codex") {
     const command = buildCodexExecCommand(
       {
@@ -202,24 +221,25 @@ export async function runStudioAI(
     if (config.provider === "local")
       return await networkRun(config, prompt, timeout.signal, ports.fetch);
     job = await ports.prepare(config.provider);
-    await ports.write(`${job.directory}/prompt.txt`, prompt);
+    await ports.write(
+      `${job.directory}/prompt.txt`,
+      config.provider === "agy" ? encodeAgyPrompt(prompt) : prompt,
+    );
     await ports.write(
       `${job.directory}/schema.json`,
       JSON.stringify(STUDIO_AI_SCHEMA),
     );
     if (timeout.signal.aborted) throw new Error("AI run canceled.");
+    const command = studioCLICommand(config, job);
     // Mark before launch: a launch acknowledgment can fail after creating a process.
     launched = true;
-    await ports.launch(job, studioCLICommand(config, job));
+    await ports.launch(job, command);
     while (!timeout.signal.aborted) {
       const code = await ports.read(`${job.directory}/exit-code`);
       if (code !== undefined) {
         complete = true;
         const stdout = (await ports.read(`${job.directory}/stdout.txt`)) ?? "";
-        const parsed =
-          config.provider === "codex"
-            ? parseCodexOutput(stdout)
-            : parseClaudeOutput(stdout);
+        const parsed = parseCLIOutput[config.provider](stdout);
         if (code.trim() !== "0" || parsed.failed || !parsed.text)
           throw new Error(
             parsed.errorText ||

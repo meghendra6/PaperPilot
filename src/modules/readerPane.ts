@@ -62,6 +62,9 @@ import {
   handleClaudeQuestion,
   stopClaudeRunSilently,
 } from "./claude/controller";
+import { getEngineLabel as getModeLabel } from "./ai/runFailure";
+import { handleAgyQuestion, stopAgyRunSilently } from "./agy/controller";
+import { isAgyRunActiveForItem } from "./agy/runState";
 import { isClaudeRunActiveForItem } from "./claude/runState";
 import { buildCodexAuthenticateMessage } from "./codex/authAction";
 import { clearResolvedCodexExecutableCache } from "./codex/executable";
@@ -829,6 +832,7 @@ export function registerPaperPilotPaneSection() {
       const {
         modeChip,
         modeStatus,
+        modeAgyButton,
         modeClaudeButton,
         modeCodexButton,
         modeResetButton,
@@ -969,6 +973,7 @@ export function registerPaperPilotPaneSection() {
         streamingIndicator &&
         modeChip &&
         modeStatus &&
+        modeAgyButton &&
         modeClaudeButton &&
         modeCodexButton &&
         modeResetButton &&
@@ -1113,7 +1118,11 @@ export function registerPaperPilotPaneSection() {
             },
             onShowLoginHelp: (engine) => {
               const command =
-                engine === "codex_cli" ? "codex login" : "claude /login";
+                engine === "codex_cli"
+                  ? "codex login"
+                  : engine === "agy_cli"
+                    ? "agy login"
+                    : "claude /login";
               showComposerNotice(
                 input,
                 `Authenticate in a terminal with ${command}, then retry the request.`,
@@ -1200,6 +1209,7 @@ export function registerPaperPilotPaneSection() {
             await stopClaudeRunSilently({
               itemID: item.id,
             });
+            await stopAgyRunSilently({ itemID: item.id });
             clearReaderActionDraft(item.id);
             addon.data.pendingReaderActions?.delete(item.id);
             addon.data.pendingDiscoveryConcerns?.delete(item.id);
@@ -2979,9 +2989,47 @@ export function registerPaperPilotPaneSection() {
             true,
           ),
         );
+        // A model save can update two preferences synchronously. Refresh only
+        // the pickers and chip once, without starting another login probe.
+        let refreshingModel = false;
+        const refreshModelPreferences = () => {
+          if (refreshingModel) return;
+          refreshingModel = true;
+          void Promise.resolve().then(() => {
+            refreshingModel = false;
+            if (!isCurrentRender() || isReaderChatBusy(item.id)) return;
+            const { mode, label } = getCurrentProviderDescriptor(item.id);
+            renderModelHistory(modelHistory, modelInput, mode);
+            renderEffortInput(effortInput, modelInput, mode);
+            renderModeHeader(modeChip, modeStatus, label);
+          });
+        };
+        for (const key of [
+          "agyDefaultModel",
+          "agyAllowedModels",
+          "codexDefaultModel",
+          "codexAllowedModels",
+          "codexReasoningEffort",
+          "claudeDefaultModel",
+          "claudeAllowedModels",
+          "claudeReasoningEffort",
+        ] as const)
+          engineSettingObservers.push(
+            Zotero.Prefs.registerObserver(
+              config.prefsPrefix + "." + key,
+              refreshModelPreferences,
+              true,
+            ),
+          );
         cleanupTasks.push(() => {
           for (const observer of engineSettingObservers)
             Zotero.Prefs.unregisterObserver(observer);
+        });
+
+        modeAgyButton.addEventListener("click", async () => {
+          if (!canChangeProvider()) return;
+          selectModeForItem(item.id, "agy_cli");
+          await refreshAfterEngineChange();
         });
 
         modeClaudeButton.addEventListener("click", async () => {
@@ -4712,7 +4760,8 @@ export function registerPaperPilotPaneSection() {
             item.getField("title"),
             isCurrentRender,
           );
-          if (!isCurrentRender()) return;
+          if (!isCurrentRender() || getModeForItem(item.id) !== "codex_cli")
+            return;
           // Guidance stays inside the open popover, not in the transcript.
           paneHeader.setCodexAuthStatus(
             buildCodexAuthenticateMessage(
@@ -4735,7 +4784,8 @@ export function registerPaperPilotPaneSection() {
             isCurrent: isCurrentRender,
             renderTranscript: false,
           });
-          if (!isCurrentRender()) return;
+          if (!isCurrentRender() || getModeForItem(item.id) !== "codex_cli")
+            return;
           // A ready CLI hides this row, including the focused Re-check button.
           const focused = body.ownerDocument?.activeElement;
           if (
@@ -4767,6 +4817,11 @@ export function registerPaperPilotPaneSection() {
             setPref(
               "claudeReasoningEffort",
               normalizeClaudeReasoningEffort(effortInput.value),
+            );
+          } else if (activeMode === "agy_cli") {
+            setPref(
+              "agyDefaultModel",
+              normalizeModelForMode(activeMode, savedModel),
             );
           } else {
             const normalizedCodexModel = normalizeCodexModel(savedModel);
@@ -5033,15 +5088,11 @@ function getCurrentProviderDescriptor(itemID?: number) {
 }
 
 function getModeShortLabel(mode?: EngineMode) {
+  if (mode === "agy_cli") return "AGY";
   if (mode === "claude_code") {
     return "Claude";
   }
   return "Codex";
-}
-
-function getModeLabel(mode: EngineMode) {
-  if (mode === "claude_code") return "Claude Code";
-  return "Codex CLI";
 }
 
 interface PaneElements {
@@ -5174,7 +5225,11 @@ async function renderPaneState(options: {
     );
   }
 
-  if (params.isCurrent && !params.isCurrent()) return;
+  if (
+    (params.isCurrent && !params.isCurrent()) ||
+    getModeForItem(params.itemID) !== mode
+  )
+    return;
   const activeRunMode = getActiveReaderRunMode(params.itemID);
   if (activeRunMode) {
     const activeLabel = getModeLabel(activeRunMode);
@@ -5739,16 +5794,21 @@ async function refreshCodexStatus(
   itemTitle: string,
   isCurrent: () => boolean = () => true,
 ) {
+  // A slow Codex probe must not relabel a pane after an engine switch.
+  const canDisplay = () =>
+    isCurrent() &&
+    getModeForItem(itemID) === "codex_cli" &&
+    !getActiveReaderRunMode(itemID);
   try {
-    if (!isCurrent() || getActiveReaderRunMode(itemID)) return;
+    if (!canDisplay()) return;
     renderModeHeader(chip, status, "Codex CLI", "checking");
     const loginState = await probeCodexLoginState();
-    if (!isCurrent() || getActiveReaderRunMode(itemID)) return;
+    if (!canDisplay()) return;
     const workspaceRoot = resolvePaperWorkspaceRoot(
       getPref("codexWorkspaceRoot"),
     );
     const workspaceWritable = await probeWorkspaceWritable(workspaceRoot);
-    if (!isCurrent() || getActiveReaderRunMode(itemID)) return;
+    if (!canDisplay()) return;
     renderModeHeader(chip, status, "Codex CLI", loginState);
     renderCodexActionsForLoginState(chip, loginState);
     status.textContent = `${status.textContent}${workspaceWritable ? "" : " · workspace not writable"}`;
@@ -5763,7 +5823,7 @@ async function refreshCodexStatus(
     );
   } catch (error) {
     logReaderPaneError("Codex status probe failed", error);
-    if (!isCurrent() || getActiveReaderRunMode(itemID)) return;
+    if (!canDisplay()) return;
     renderModeHeader(chip, status, "Codex CLI", "error");
     renderCodexActionsForLoginState(chip, "error");
     const detail =
@@ -5963,6 +6023,10 @@ function getActiveRunMessage(mode: EngineMode, itemID: number) {
 
   if (mode === "codex_cli" && isCodexRunActiveForItem(itemID)) {
     return "A Codex CLI run is already active for this paper. Cancel it or wait for it to finish before starting another request.";
+  }
+
+  if (mode === "agy_cli" && isAgyRunActiveForItem(itemID)) {
+    return "An Antigravity CLI run is already active for this paper. Wait for it to finish before starting another request.";
   }
 
   if (mode === "claude_code" && isClaudeRunActiveForItem(itemID)) {
@@ -6500,6 +6564,8 @@ export async function handleUserInput(
         useResume: Boolean(resumeSessionId),
         resumeSessionId,
       });
+    else if (mode === "agy_cli")
+      await handleAgyQuestion({ ...common, resumeSessionId });
     else
       await handleClaudeQuestion({
         ...common,

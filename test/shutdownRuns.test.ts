@@ -12,10 +12,13 @@ test("shutdown collects states, pollers, pending completions, and presentations"
         [1, { processId: "101", runStatus: "running" }],
       ]),
       claudeRunStates: new Map([[2, { processId: "202" }]]),
+      agyRunStates: new Map([[5, { processId: "505" }]]),
+      agyRunPollers: new Map([[5, {}]]),
       codexRunPollers: new Map([[1, {}]]),
       claudeRunPollers: new Map([[3, {}]]),
       pendingEngineCompletions: new Map([
         [2, { mode: "claude_code" as const }],
+        [5, { mode: "agy_cli" as const }],
       ]),
     },
     [{ itemID: 4, mode: "claude_code" }],
@@ -25,6 +28,7 @@ test("shutdown collects states, pollers, pending completions, and presentations"
     runs.map((run) => [run.itemID, run.mode, run.processId]),
     [
       [1, "codex_cli", "101"],
+      [5, "agy_cli", "505"],
       [2, "claude_code", "202"],
       [3, "claude_code", undefined],
       [4, "claude_code", undefined],

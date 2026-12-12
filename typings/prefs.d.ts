@@ -11,6 +11,9 @@ declare namespace _ZoteroTypes {
       "saveDocumentSessions": boolean;
       "responseLanguage": string;
       "paneSectionState": string;
+      "agyExecutablePath": string;
+      "agyDefaultModel": string;
+      "agyAllowedModels": string;
       "claudeExecutablePath": string;
       "claudeDefaultModel": string;
       "claudeReasoningEffort": string;

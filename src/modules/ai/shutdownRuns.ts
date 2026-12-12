@@ -5,6 +5,8 @@ import type { EngineMode } from "./types";
 type ShutdownRunData = {
   readerLifecycleClaims?: Map<number, ReaderLifecycleClaim>;
   codexRunStates?: Map<number, { processId?: string; runStatus?: string }>;
+  agyRunStates?: Map<number, { processId?: string }>;
+  agyRunPollers?: Map<number, unknown>;
   claudeRunStates?: Map<number, { processId?: string }>;
   codexRunPollers?: Map<number, unknown>;
   claudeRunPollers?: Map<number, unknown>;
@@ -37,6 +39,12 @@ export function collectShutdownRuns(
       add(itemID, "codex_cli", state.processId);
     }
   });
+  data.agyRunStates?.forEach((state, itemID) =>
+    add(itemID, "agy_cli", state.processId),
+  );
+  data.agyRunPollers?.forEach((_poller, itemID) =>
+    add(itemID, "agy_cli", data.agyRunStates?.get(itemID)?.processId),
+  );
   data.claudeRunStates?.forEach((state, itemID) =>
     add(itemID, "claude_code", state.processId),
   );
@@ -50,7 +58,9 @@ export function collectShutdownRuns(
     const processId =
       pending.mode === "codex_cli"
         ? data.codexRunStates?.get(itemID)?.processId
-        : data.claudeRunStates?.get(itemID)?.processId;
+        : pending.mode === "agy_cli"
+          ? data.agyRunStates?.get(itemID)?.processId
+          : data.claudeRunStates?.get(itemID)?.processId;
     add(itemID, pending.mode, processId);
   });
   data.readerLifecycleClaims?.forEach((claim, itemID) => {

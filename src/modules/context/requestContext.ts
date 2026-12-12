@@ -402,7 +402,7 @@ export async function prepareRunInput(params: {
     const names = Object.keys(params.prebuiltInput.files);
     if (
       names.some((name) =>
-        /(^|\/)(?:paperpilot-input-manifest\.json|(?:codex|claude)-(?:output|stderr|exit|pid)|prompt\.txt)/.test(
+        /(^|\/)(?:paperpilot-input-manifest\.json|(?:codex|claude|agy)-(?:output|stderr|exit|pid|prompt)|prompt\.txt)/.test(
           name,
         ),
       )

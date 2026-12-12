@@ -49,6 +49,10 @@
             value="claude_code"
             data-l10n-id="pref-general-default-mode-claude"
           ></html:option>
+          <html:option
+            value="agy_cli"
+            data-l10n-id="pref-general-default-mode-agy"
+          ></html:option>
         </html:select>
       </hbox>
       <hbox align="center" style="display: flex; align-items: center">
@@ -282,6 +286,70 @@
     <groupbox>
       <label
         ><html:h2
+          data-l10n-id="pref-section-agy-title"
+          style="margin: 0"
+        ></html:h2
+      ></label>
+      <html:p
+        data-l10n-id="pref-section-agy-desc"
+        class="paperpilot-pref-description"
+      ></html:p>
+      <hbox
+        align="center"
+        style="display: flex; align-items: center; margin-bottom: 10px"
+      >
+        <html:label
+          for="zotero-prefpane-__addonRef__-input-agy-path"
+          data-l10n-id="pref-agy-executable-path"
+          style="flex: 0 0 220px; margin-right: 10px"
+        ></html:label>
+        <html:input
+          type="text"
+          id="zotero-prefpane-__addonRef__-input-agy-path"
+          preference="extensions.zotero.__addonRef__.agyExecutablePath"
+          data-l10n-id="pref-agy-executable-path-input"
+          style="flex: 1"
+        ></html:input>
+      </hbox>
+      <hbox
+        align="center"
+        style="display: flex; align-items: center; margin-bottom: 10px"
+      >
+        <html:label
+          for="zotero-prefpane-__addonRef__-input-agy-default-model"
+          data-l10n-id="pref-agy-default-model"
+          style="flex: 0 0 220px; margin-right: 10px"
+        ></html:label>
+        <html:input
+          type="text"
+          id="zotero-prefpane-__addonRef__-input-agy-default-model"
+          preference="extensions.zotero.__addonRef__.agyDefaultModel"
+          data-l10n-id="pref-agy-default-model-input"
+          style="flex: 1"
+        ></html:input>
+      </hbox>
+      <hbox
+        align="center"
+        style="display: flex; align-items: center; margin-bottom: 10px"
+      >
+        <html:label
+          for="zotero-prefpane-__addonRef__-input-agy-allowed-models"
+          data-l10n-id="pref-agy-allowed-models"
+          style="flex: 0 0 220px; margin-right: 10px"
+        ></html:label>
+        <html:input
+          type="text"
+          id="zotero-prefpane-__addonRef__-input-agy-allowed-models"
+          preference="extensions.zotero.__addonRef__.agyAllowedModels"
+          data-l10n-id="pref-agy-allowed-models-input"
+          style="flex: 1"
+        ></html:input>
+      </hbox>
+    </groupbox>
+
+    <groupbox>
+      <label
+        ><html:h2
           data-l10n-id="pref-section-codex-title"
           style="margin: 0"
         ></html:h2
@@ -373,6 +441,10 @@
           <html:option
             value="ultra"
             data-l10n-id="pref-effort-ultra"
+          ></html:option>
+          <html:option
+            value="persistent"
+            data-l10n-id="pref-effort-persistent"
           ></html:option>
         </html:select>
       </hbox>

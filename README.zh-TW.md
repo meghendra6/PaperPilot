@@ -6,13 +6,13 @@
 
 Paper Pilot 是一個面向 Zotero 7-10 PDF 閱讀器的 AI 閱讀工作台。它直接在 Zotero 中提供以論文為範圍的聊天面板、結構化論文工具、由代理主導並驗證出版狀態的先行研究探索，以及基於本地 CLI 的 AI 執行能力。
 
-![Zotero 7-10](https://img.shields.io/badge/Zotero-7--10-cc2936) ![Node 22.18+](https://img.shields.io/badge/Node-22.18%2B-339933) ![Java 11+](https://img.shields.io/badge/Java-11%2B-007396) ![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue) ![Engines](https://img.shields.io/badge/Engines-Codex%20CLI%20%7C%20Claude%20Code-6f42c1)
+![Zotero 7-10](https://img.shields.io/badge/Zotero-7--10-cc2936) ![Node 22.18+](https://img.shields.io/badge/Node-22.18%2B-339933) ![Java 11+](https://img.shields.io/badge/Java-11%2B-007396) ![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue) ![Engines](https://img.shields.io/badge/Engines-Codex%20CLI%20%7C%20Claude%20Code%20%7C%20Antigravity%20CLI-6f42c1)
 
 ## Research Studio
 
 專案的 **Open Studio** 視窗（Research Studio）提供本機原格式文件、DOCX 編輯器、Markdown/原始碼、
 資料表與可執行筆記本。專案助手記錄所選檔案的版本，並逐項審核修改建議。
-可選擇 Codex/Claude CLI、本機回環模型端點；網路推論須明確
+可選擇 Codex CLI、Claude Code、Antigravity CLI 或本機回環模型端點。網路推論須明確
 執行，API 金鑰只保留在開啟的視窗中。筆記本須在設定中指定已安裝
 `jupyter-client` 和 `ipykernel` 的 Python 環境；R 另須 `IRkernel`。
 程式碼僅在點擊 Run 後以本機帳戶權限執行。
@@ -42,10 +42,10 @@ Studio 也提供 Word 註腳、章節附註、目錄與標號欄位、套用前�
 ## 快速總覽
 
 - 直接在 Zotero Reader 中使用 AI 聊天
-- 兩種本地引擎模式：**Codex CLI** 與 **Claude Code**
+- 可選擇 **Codex CLI**、**Claude Code** 或 **Antigravity CLI**
 - 面向 brief、compare、contributions、limitations、follow-ups 的結構化論文工作台
 - 透過 **OpenDataLoader PDF** 擷取結構化 PDF 工作區
-- 無需使用者設定會議清單，以官方出版證據和三個結果分區探索先行研究
+- 使用 Codex CLI 網頁搜尋探索先行研究，依據官方出版證據分為三個結果分區
 - **Critical Read** — 讀者先判斷的七步批判性閱讀流程與最終報告
 - 支援 auto-highlight 與可持久化的論文級會話歷史
 - **Paper Mastery** — 多輪蘇格拉底式理解度檢查，並產出 Markdown 學習報告
@@ -92,7 +92,7 @@ Paper Pilot 仍在積極開發中。
 
 - 在 Zotero 閱讀器／條目面板中加入 AI 面板
 - 將對話限制在目前論文範圍內
-- 支援依論文切換 Codex CLI 與 Claude Code
+- 支援依論文切換 Codex CLI、Claude Code 與 Antigravity CLI
 - 在同一篇論文／會話內保留追問脈絡
 - 支援透過 **Past sessions** 重新開啟、重新命名、刪除，或清空目前論文的已儲存會話
 - **New session** 會保留目前會話，並為同一篇論文開啟一個空白新草稿；若目前的歷史設定不會保留 Critical Read 或 Paper Mastery 的進度，會先請求確認
@@ -108,7 +108,7 @@ Paper Pilot 仍在積極開發中。
 
 在 PDF 中選取單字或短語，點擊 **Naver Dictionary**，即可在 Zotero 的獨立詞典視窗中查看匹配的詞頭、音標、最多三個釋義及詞典來源。詞形變化可能顯示對應的原形詞頭。詞典視窗開啟時可繼續閱讀 PDF；查詢其他詞語會更新同一視窗。按 **Esc** 或 **Close dictionary** 可關閉。只有點擊 **More on Naver** 才會開啟外部瀏覽器。此功能需要連線，只傳送選取的查詢文字，不執行 AI，也不在 Paper Pilot 歷史記錄中儲存結果。按鈕適用於不超過 80 個字元且不超過 8 個單字的選取範圍。此功能使用 Naver 內部搜尋回應，可能受格式變化影響；錯誤和無匹配狀態會在彈窗內顯示，錯誤時可重試。
 
-要解釋圖或表，請點擊 PDF 閱讀器工具列中的 **Explain figure or table**（虛線框內長條圖圖示），然後框選該區域。Paper Pilot 會為這一次選取切換到 Zotero 的 **Select Area**（選取區域）工具。放開滑鼠後，PDF 旁會開啟一個獨立的非模態 Paper Pilot 視窗並開始解釋：該區域呈現的內容、閱讀方式、重點、在論文中的作用與注意事項。每個重點都會標示依據：**Visible**（從影像讀取）、**Paper**（論文內文）或 **Inference**（推論）。之後閱讀器會恢復為先前的工具。該模式開啟期間，PDF 上方會顯示簡短提示。再次點擊按鈕或按 **Esc** 可取消，兩分鐘後該模式也會自動結束，並透過提示說明。對於既有的區域註釋，可點擊左側邊欄卡片上的 **Explain**，或按右鍵選擇 **Explain figure or table**。執行時使用該論文的引擎，並採用唯讀分析模式；Codex CLI 以附件形式接收影像，Claude Code 開啟工作區中的影像副本。如果 Zotero 沒有該區域的快取影像，解釋只根據圖說與頁面文字，並會說明這一點。點擊 **Stop** 或關閉視窗會停止執行。結果僅在目前 Zotero 工作階段的記憶體中保留，不會儲存到歷史記錄或筆記。區域註釋會保留在 Zotero 中，若不需要可照常刪除。
+要解釋圖或表，請點擊 PDF 閱讀器工具列中的 **Explain figure or table**（虛線框內長條圖圖示），然後框選該區域。Paper Pilot 會為這一次選取切換到 Zotero 的 **Select Area**（選取區域）工具。放開滑鼠後，PDF 旁會開啟一個獨立的非模態 Paper Pilot 視窗並開始解釋：該區域呈現的內容、閱讀方式、重點、在論文中的作用與注意事項。每個重點都會標示依據：**Visible**（從影像讀取）、**Paper**（論文內文）或 **Inference**（推論）。之後閱讀器會恢復為先前的工具。該模式開啟期間，PDF 上方會顯示簡短提示。再次點擊按鈕或按 **Esc** 可取消，兩分鐘後該模式也會自動結束，並透過提示說明。對於既有的區域註釋，可點擊左側邊欄卡片上的 **Explain**，或按右鍵選擇 **Explain figure or table**。執行時使用該論文的引擎，並採用唯讀分析模式；Codex CLI 以附件形式接收影像，Claude Code 開啟工作區中的影像副本。Paper Pilot 也會請 Antigravity CLI 讀取副本，但尚未驗證實際影像讀取能力。如果 Zotero 沒有該區域的快取影像，解釋只根據圖說與頁面文字，並會說明這一點。點擊 **Stop** 或關閉視窗會停止執行。結果僅在目前 Zotero 工作階段的記憶體中保留，不會儲存到歷史記錄或筆記。區域註釋會保留在 Zotero 中，若不需要可照常刪除。
 
 ### 3. 論文工作台工具
 
@@ -156,7 +156,7 @@ Mastery prompt 要求問題與評估採用嚴格 JSON。使用者回答與歷史
 
 ### 7. 面向 CLI 引擎的本地工作區產物
 
-當你在 **Codex CLI** 或 **Claude Code** 模式下提問時，Paper Pilot 會為目前論文建立一個工作區，讓 CLI 在回答前先讀取本地論文脈絡。
+無論使用哪種 CLI，提問時 Paper Pilot 都會為目前論文建立工作區，供 CLI 在回答前讀取論文脈絡。
 
 所有引擎都會寫入的產物：
 
@@ -179,7 +179,7 @@ Mastery prompt 要求問題與評估採用嚴格 JSON。使用者回答與歷史
 | 領域       | 目前支援                                                                                     |
 | ---------- | -------------------------------------------------------------------------------------------- |
 | 閱讀器聊天 | Zotero Reader 內以論文為範圍的 AI 聊天                                                       |
-| 引擎       | Codex CLI、Claude Code                                                                       |
+| 引擎       | Codex CLI、Claude Code、Antigravity CLI                                                      |
 | 論文工作台 | Research brief、compare、contributions、limitations、follow-ups                              |
 | 探索       | 代理推斷領域／會議，以官方證據驗證並分成三個結果分區                                         |
 | 批判性閱讀 | 讀者優先的七個步驟、相依失效處理與區分來源的最終報告                                         |
@@ -190,34 +190,43 @@ Mastery prompt 要求問題與評估採用嚴格 JSON。使用者回答與歷史
 
 ## 引擎模式
 
-| 模式          | 適用場景             | 目前優勢                                                       |
-| ------------- | -------------------- | -------------------------------------------------------------- |
-| `Codex CLI`   | 面向工作區的論文分析 | 本地工作區產物、可恢復執行、模型／沙箱／批准控制、可選網頁搜尋 |
-| `Claude Code` | 面向工作區的論文問答 | 本地工作區產物、模型／effort／權限模式控制、論文級脈絡連續性   |
+v1.0.2 的閱讀器、Research Workspace 和 Research Studio 均支援這三種 CLI。實際可用的模型取決於已安裝的 CLI 和帳號權限。Paper Pilot 的網頁搜尋和驗證型先行研究探索僅支援 Codex CLI。
+
+| 模式              | 適用場景             | 目前優勢                                                       |
+| ----------------- | -------------------- | -------------------------------------------------------------- |
+| `Codex CLI`       | 面向工作區的論文分析 | 本地工作區產物、可恢復執行、模型／沙箱／批准控制、可選網頁搜尋 |
+| `Claude Code`     | 面向工作區的論文問答 | 本地工作區產物、模型／effort／權限模式控制、論文級脈絡連續性   |
+| `Antigravity CLI` | 面向工作區的論文問答 | 在沙箱中執行 `agy`，部分模型的 ID 包含推理強度                 |
 
 ### Codex CLI 模式
-
-Codex 模式更偏向工作區驅動。當前程式碼庫已包含：
 
 - 可執行檔發現與驗證
 - 登入／狀態檢查
 - 工作區可寫性檢查
-- 內建 Codex 模型選擇器提供 GPT-6.2 Sol 和 Astra、GPT-6.1 Terra 和 Sol，以及原有的 GPT-6 和 GPT-5.6 模型（預設為 `gpt-6-astra`）。旁邊的推理強度選擇器會顯示所選模型支援的等級，最高為 `max` 或 `ultra`
+- 預設使用 [GPT-6.3 Astra](https://learn.chatgpt.com/docs/models)（`gpt-6.3-astra`），推理強度預設為 `medium`。該模型可選 `persistent`，可能大幅增加 token 用量。仍可選擇 GPT-6.2 Sol 和 Astra、GPT-6.1 Terra 和 Sol、GPT-6 與 GPT-5.6，推理強度選項因模型而異。
 - sandbox 與 approval 設定
 - 可選網頁搜尋切換
 - 與目前論文綁定的可恢復追問執行
 
 ### Claude Code 模式
 
-Claude Code 模式使用本地 `claude` CLI 的 print 模式，並基於閱讀器聊天和工作台流程使用的同一論文工作區產物來回答。當前程式碼庫已包含：
+Claude Code 使用本機 `claude` CLI 的 print 模式，讀取與閱讀器聊天和工作台相同的論文工作區。
 
 - 可設定的可執行檔路徑
-- 可選擇 Claude Code CLI 的模型系列別名（預設 `sonnet`，另含 `opus`、`haiku`、`fable`），已安裝的 CLI 會將其解析為各別名可用的模型；另提供固定 ID `claude-opus-5-5`、`claude-sonnet-5-5`、`claude-haiku-5-5`、`claude-fable-5-1`、`claude-opus-5`、`claude-sonnet-5`
+- 預設別名為 `sonnet`，已安裝的 CLI 也會解析 `opus`、`haiku` 和 `fable`。固定 ID 包括 `claude-opus-5-5`、`claude-sonnet-5-5`、`claude-haiku-5-5` 和 `claude-fable-5-2`。[Fable 5.2](https://code.claude.com/docs/en/model-config) 需要 Claude Code 2.1.321 或更新版本。仍可選擇 `claude-fable-5-1`、`claude-opus-5` 和 `claude-sonnet-5`。
 - 在設定中手動輸入的其他模型 ID（例如 `claude-opus-5-5[1m]` 或 Bedrock/Vertex 模型 ID）會原樣傳給 CLI；`Opus 5.5`、`claude-opus-5.5` 等手動輸入的名稱會正規化為 `claude-opus-5-5`，並保留 `[1m]` 等脈絡後綴
 - 可選的 effort 等級（`low`、`medium`、`high`、`xhigh`、`max`；設定中的 **Claude Code default** 與模型選擇器旁的 **default effort** 沿用 Claude Code CLI 預設值），可在設定中或模型選擇器旁設定；在引擎彈出面板中儲存模型與 effort 後，彈出面板會關閉；僅當已安裝 CLI 的 `--help` 列出 `--effort` 時才會傳入
 - 可設定的 permission mode（僅用於聊天執行）
 - 論文級追問脈絡連續性
 - 面向目前論文的 retrieval/context 組裝
+
+### Antigravity CLI 模式
+
+1. 安裝 [Antigravity CLI](https://antigravity.google/docs/cli/reference/)。在終端機用 `agy login` 登入（CLI 1.5.28 以上），再執行 `agy models` 查看帳號可用的模型 ID。
+2. 在 Paper Pilot 中選擇 **Antigravity CLI**，視需要指定 `agy` 執行檔路徑。預設模型為 `gemini-4-neon-high`。請使用完整 ID，保留其中的推理強度後綴。此模式沒有獨立的強度選擇器。
+3. **Antigravity allowed models** 留空時使用內建清單，也可輸入以逗號分隔的 ID。內建選項包括 Gemini 4 Neon、Carbon 和 Hydrogen，Orchestrator（Neon、Carbon 和 Argon），以及 Claude Opus 5.5 和 Sonnet 5.5。
+
+已移除的 Gemini CLI 是獨立的舊引擎。舊預設值 `gemini_cli` 仍會移轉至 Codex CLI。若要使用 `agy`，請手動選擇 Antigravity CLI。
 
 ## Paper Pilot 如何約束 AI 輸出
 
@@ -251,6 +260,7 @@ Claude Code 模式使用本地 `claude` CLI 的 print 模式，並基於閱讀�
 - 閱讀器與 Research Workspace AI 至少需要一個已驗證的本機 CLI：
   - **Codex CLI**
   - **Claude Code**
+  - **Antigravity CLI**
 
 閱讀器與 Research Workspace AI 需要已驗證的本機 CLI。Studio 編輯無需 CLI，Studio AI 也可使用相容的回環模型。Java 用於結構化擷取；無法使用時退回附件文字。
 
@@ -285,8 +295,7 @@ OpenDataLoader 打包說明：
 執行 `bash scripts/doctor.sh .` 可檢查登入 shell 中的 CLI 路徑、版本與可確認的驗證狀態。
 第二個參數可指定 Zotero 設定檔目錄，以比較快取擷取執行環境與內建版本。
 Research Workspace 會記錄執行時固定的 CLI 模型、推理等級與回應語言。來源變更會使結果過期；恢復工作只重用來源指紋、脈絡投影與執行設定皆
-一致的單元。Codex 允許模型設定同時限制選擇清單與實際模型；只含過時模型的清單會
-退回目前支援清單。
+一致的單元。Codex 允許模型清單同時限制選擇器與實際執行的模型。留空時使用內建清單，也可手動新增包含版本與系列名稱的新 GPT 模型 ID。上一版的完整預設清單會自動更新，自訂清單和已選用的受支援固定模型會保留。
 
 ## 建立 GitHub 發布
 
@@ -323,10 +332,10 @@ Research Workspace 會記錄執行時固定的 CLI 模型、推理等級與回�
 
 安裝 `.xpi` 後，可以用以下最短路徑驗證外掛是否正常工作：
 
-1. 在 Zotero 設定中配置本地 **Codex CLI** 或 **Claude Code** 可執行檔路徑。
+1. 登入所選 CLI，並視需要在 Zotero 設定中指定執行檔路徑。
 2. 在 Zotero Reader 中開啟一個 PDF 附件。
 3. 開啟 **Paper Pilot** 面板。
-4. 選擇 **Codex CLI** 或 **Claude Code**。
+4. 選擇 **Codex CLI**、**Claude Code** 或 **Antigravity CLI**。
 5. 針對目前論文提出一個問題。
 6. 試用一個結構化工作台操作，例如 **Research brief** 或 **Compare**。
 
@@ -337,7 +346,8 @@ Research Workspace 會記錄執行時固定的 CLI 模型、推理等級與回�
 - **General**
 - **Claude Code**
 - **Codex CLI**
-- **Workspace**（兩種引擎共用的 workspace root 與 auto-clean）
+- **Antigravity CLI**
+- **Workspace**（三種引擎共用的 workspace root 與 auto-clean）
 - **Retrieval**（chunk size、overlap 與 top-k 位於預設摺疊的 **Advanced retrieval** 群組）
 - **Privacy**（單一 **Session history** 選項：**Save prompts and responses**、**Save prompts only** 或 **Do not save session history**）
 - **Research Studio** (本機編譯器路徑與 Python 核心環境)
@@ -356,7 +366,7 @@ Research Workspace 會記錄執行時固定的 CLI 模型、推理等級與回�
 
 1. 在 Zotero Reader 中開啟 PDF。
 2. 開啟 **Paper Pilot** 面板。
-3. 選擇 **Codex CLI** 或 **Claude Code**。
+3. 選擇 **Codex CLI**、**Claude Code** 或 **Antigravity CLI**。
 4. 針對論文提問。
 5. 如有需要，可透過選取文字或註解操作產生下一條 prompt。
 6. 使用工作台按鈕產生 brief、compare、contributions、follow-ups 等結構化結果。
@@ -378,6 +388,7 @@ build/      產生的外掛建置產物
 - `src/modules/readerPane.ts` — 主閱讀器面板 UI 與工作流連接
 - `src/modules/codex/` — Codex CLI 執行、狀態、解析與命令建構
 - `src/modules/claude/` — Claude Code 執行流程
+- `src/modules/agy/` — Antigravity CLI 執行、模型選項與 stream-json 輸入輸出處理
 - `src/modules/context/` — 論文脈絡收集與工作區產物生成
 - `src/modules/researchWorkspace/` — 專案來源、證據、多論文分析與持久化
 - `src/modules/studio/` — 專案文件、助理、筆記本、編譯器、參考文獻與專案套件

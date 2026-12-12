@@ -1,6 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { StudioConversation } from "../src/modules/studio/aiContracts";
+import { engineBar } from "../src/modules/studio/aiEngine";
+import { studioModelDefaults } from "../src/modules/studio/aiModels";
 import { renderTranscript } from "../src/modules/studio/aiTranscript";
 import { createGlobalStateRestorer } from "./helpers/globalState";
 
@@ -59,10 +61,14 @@ function conversation(id: string): StudioConversation {
   };
 }
 
-function fixture() {
+function installDocument() {
   Object.assign(globalThis, {
     document: { createElement: () => new Element() },
   });
+}
+
+function fixture() {
+  installDocument();
   const host = new Element();
   const reviewDrafts = new Map<string, string>();
   const render = (data: StudioConversation) => {
@@ -80,6 +86,34 @@ function fixture() {
     host.all().filter((item) => item.className === name);
   return { render, byClass, reviewDrafts };
 }
+
+test("the assistant switches to the resumed Antigravity model without retaining loopback settings", (t) => {
+  t.after(createGlobalStateRestorer(["document"]));
+  installDocument();
+  const defaults = studioModelDefaults({
+    engineMode: "agy_cli",
+    codexModel: "gpt-6.2-sol",
+    claudeModel: "sonnet",
+    codexAllowed: "",
+    claudeAllowed: "",
+  });
+  const picker = engineBar(() => {});
+  picker.setDefaults(defaults);
+  assert.deepEqual(picker.config(), { provider: "agy", model: defaults.agy });
+  picker.setDefaults(defaults, { provider: "local", model: "local-fixture" });
+  assert.ok(picker.config().endpoint);
+  const preferred = {
+    provider: "agy" as const,
+    model: "claude-sonnet-5-5-high",
+  };
+  picker.setDefaults(defaults, preferred);
+  assert.deepEqual(picker.config(), preferred);
+  assert.equal(picker.summary(), "Antigravity CLI · Claude Sonnet 5.5 (High)");
+  const external = { ...preferred, model: "account/custom-high" };
+  picker.setDefaults(defaults, external);
+  assert.deepEqual(picker.config(), external);
+  assert.equal(picker.summary(), "Antigravity CLI · account/custom-high");
+});
 
 test("review cards use captured paths for legacy edits and show both rename paths", (t) => {
   t.after(createGlobalStateRestorer(["document"]));

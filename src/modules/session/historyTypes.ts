@@ -40,6 +40,7 @@ export interface SessionHistorySnapshot {
   lastMode?: EngineMode;
   lastCodexSessionID?: string;
   lastClaudeSessionID?: string;
+  lastAgySessionID?: string;
   lastModel?: SessionHistoryModelMetadata;
   messages?: MessageRecord[];
   paperArtifacts?: unknown;

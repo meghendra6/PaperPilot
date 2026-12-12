@@ -1,3 +1,5 @@
+import type { EngineMode } from "../../ai/types";
+
 export const RESEARCH_WORKSPACE_CATALOG_SCHEMA_VERSION = 1 as const;
 export const RESEARCH_WORKSPACE_PROJECT_SCHEMA_VERSION = 1 as const;
 export const RESEARCH_WORKSPACE_MEMBERS_SCHEMA_VERSION = 1 as const;
@@ -9,11 +11,8 @@ export const RESEARCH_WORKSPACE_MIGRATION_SCHEMA_VERSION = 1 as const;
 export const RESEARCH_WORKSPACE_CHANGE_INBOX_SCHEMA_VERSION = 1 as const;
 
 // "gemini_cli" is retained only so lineage written before Gemini CLI support
-// was removed still validates; new runs record "codex_cli" or "claude_code".
-export type ResearchWorkspaceEngineMode =
-  | "codex_cli"
-  | "claude_code"
-  | "gemini_cli";
+// was removed still validates; new runs use a current reader engine.
+export type ResearchWorkspaceEngineMode = EngineMode | "gemini_cli";
 
 export interface ResearchWorkspaceContentFingerprint {
   algorithm: "sha256" | "zotero-version-mtime-size-v1";

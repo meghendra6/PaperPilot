@@ -1,5 +1,7 @@
 import { sessionHistoryService } from "../session/sessionHistoryService";
 import { sessionStore } from "../session/sessionStore";
+import { stopAgyRunSilently } from "../agy/stopRun";
+import { getEngineLabel } from "./runFailure";
 import { stopClaudeRunSilently } from "../claude/stopRun";
 import { stopCodexRunSilently } from "../codex/stopRun";
 import { cleanupWorkspaceIfEnabled } from "../workspace/cleanup";
@@ -25,7 +27,9 @@ export async function cancelActiveEngineRun(itemID: number): Promise<boolean> {
   const workspacePath = pending.workspacePath;
 
   try {
-    if (pending.mode === "claude_code") {
+    if (pending.mode === "agy_cli") {
+      await stopAgyRunSilently({ itemID, finishPresentation: false });
+    } else if (pending.mode === "claude_code") {
       await stopClaudeRunSilently({ itemID, finishPresentation: false });
     } else {
       await stopCodexRunSilently({ itemID, finishPresentation: false });
@@ -69,9 +73,7 @@ export async function cancelActiveEngineRun(itemID: number): Promise<boolean> {
   const completeCancellation = () =>
     pending.onComplete?.({
       success: false,
-      assistantText: `${
-        pending.mode === "claude_code" ? "Claude Code" : "Codex CLI"
-      } run cancelled.`,
+      assistantText: `${getEngineLabel(pending.mode)} run cancelled.`,
     });
 
   try {

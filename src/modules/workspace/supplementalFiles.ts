@@ -157,9 +157,10 @@ const MAX_WORKSPACE_IMAGE_BYTES = 20 * 1024 * 1024;
 const WORKSPACE_RUNTIME_FILE_PATHS = [
   "prompt.txt",
   "claude-prompt.txt",
+  "agy-prompt.txt",
   "output-schema.json",
   WORKSPACE_IMAGE_INPUT_PATH,
-  ...["codex", "claude"].flatMap((engine) => [
+  ...["codex", "claude", "agy"].flatMap((engine) => [
     `${engine}-output.${engine === "codex" ? "jsonl" : "txt"}`,
     `${engine}-stderr.log`,
     `${engine}-exit.txt`,

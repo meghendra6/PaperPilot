@@ -52,12 +52,24 @@ export function engineBar(onChange: () => void) {
   local.append(endpoint, key);
   element.append(providers, modelRow, local);
 
-  let defaults: StudioAIDefaults = { provider: "codex", codex: "", claude: "" };
+  let defaults: StudioAIDefaults = {
+    provider: "codex",
+    codex: "",
+    claude: "",
+    agy: "",
+  };
   let provider: Provider = "codex";
-  const chosen: Record<Provider, string> = { codex: "", claude: "", local: "" };
+  const chosen: Record<Provider, string> = {
+    codex: "",
+    claude: "",
+    agy: "",
+    local: "",
+  };
+  const modelChoices = () =>
+    provider === "local" ? [] : defaults.models?.[provider];
 
   const renderModels = () => {
-    const choices = provider === "local" ? [] : defaults.models?.[provider];
+    const choices = modelChoices();
     const current = chosen[provider];
     modelList.hidden = !choices?.length;
     modelList.replaceChildren();
@@ -110,10 +122,12 @@ export function engineBar(onChange: () => void) {
     element,
     /** Applies host defaults, then an optional earlier provider and model. */
     setDefaults(next: StudioAIDefaults, preferred?: StudioAIConfig) {
+      const previous = provider;
       defaults = next;
       chosen.codex ||= next.codex;
       chosen.claude ||= next.claude;
-      provider = next.provider === "claude" ? "claude" : "codex";
+      chosen.agy ||= next.agy;
+      provider = next.provider;
       if (
         preferred &&
         STUDIO_PROVIDERS.some((entry) => entry.id === preferred.provider)
@@ -121,6 +135,7 @@ export function engineBar(onChange: () => void) {
         provider = preferred.provider;
         if (preferred.model) chosen[provider] = preferred.model;
       }
+      if (provider !== previous) key.value = "";
       renderModels();
       onChange();
     },
@@ -128,17 +143,17 @@ export function engineBar(onChange: () => void) {
       return {
         provider,
         model: chosen[provider].trim(),
-        endpoint: endpoint.value.trim(),
-        apiKey: key.value.trim(),
+        ...(provider === "local"
+          ? { endpoint: endpoint.value.trim(), apiKey: key.value.trim() }
+          : {}),
       };
     },
     /** "Claude Code · Opus (latest)" for status lines. */
     summary() {
       const value = chosen[provider];
       const label =
-        defaults.models?.[provider as "codex" | "claude"]?.find(
-          (choice) => choice.value === value,
-        )?.label ?? value;
+        modelChoices()?.find((choice) => choice.value === value)?.label ??
+        value;
       return `${providerLabel(provider)}${label ? ` · ${label}` : ""}`;
     },
     disclosure() {

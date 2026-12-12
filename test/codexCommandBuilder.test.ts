@@ -469,9 +469,10 @@ test("Codex run settings default to Astra and preserve saved supported models in
   };
   try {
     for (const [saved, expected] of [
-      [undefined, "gpt-6-astra"],
-      ["", "gpt-6-astra"],
-      ["retired-model", "gpt-6-astra"],
+      [undefined, "gpt-6.3-astra"],
+      ["", "gpt-6.3-astra"],
+      ["retired-model", "gpt-6.3-astra"],
+      ["gpt-6.3-astra", "gpt-6.3-astra"],
       ["gpt-6.2-sol", "gpt-6.2-sol"],
       ["gpt-6.2-astra", "gpt-6.2-astra"],
       ["gpt-6.1-terra", "gpt-6.1-terra"],
@@ -511,6 +512,7 @@ test("Codex run settings default to Astra and preserve saved supported models in
 
 test("getCodexBuiltInModelCatalog exposes new and previous Codex models", () => {
   assert.deepEqual(getCodexBuiltInModels(), [
+    "gpt-6.3-astra",
     "gpt-6.2-sol",
     "gpt-6.2-astra",
     "gpt-6.1-terra",
@@ -525,6 +527,21 @@ test("getCodexBuiltInModelCatalog exposes new and previous Codex models", () => 
 
   const catalog = getCodexBuiltInModelCatalog();
   const bySlug = new Map(catalog.map((model) => [model.slug, model]));
+
+  assert.deepEqual(bySlug.get("gpt-6.3-astra"), {
+    slug: "gpt-6.3-astra",
+    displayName: "GPT-6.3-Astra",
+    reasoningEfforts: [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra",
+      "persistent",
+    ],
+    defaultReasoningEffort: "medium",
+  });
 
   for (const [slug, displayName] of [
     ["gpt-6.2-sol", "GPT-6.2-Sol"],
@@ -557,7 +574,7 @@ test("getCodexBuiltInModelCatalog exposes new and previous Codex models", () => 
     slug: "gpt-6-sol",
     displayName: "GPT-6-Sol",
     reasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
-    defaultReasoningEffort: "low",
+    defaultReasoningEffort: "medium",
   });
   assert.deepEqual(bySlug.get("gpt-6-luna"), {
     slug: "gpt-6-luna",
@@ -573,15 +590,17 @@ test("getCodexBuiltInModelCatalog exposes new and previous Codex models", () => 
   });
 });
 
-test("normalizeCodexModel keeps known catalog slugs and coerces unknown models to the default", () => {
+test("normalizeCodexModel accepts GPT family slugs and defaults invalid ids", () => {
+  assert.equal(normalizeCodexModel(" gpt-6.3-astra "), "gpt-6.3-astra");
+  assert.equal(normalizeCodexModel("gpt-99-example"), "gpt-99-example");
   assert.equal(normalizeCodexModel(" gpt-6-astra "), "gpt-6-astra");
   assert.equal(normalizeCodexModel(" gpt-6-sol "), "gpt-6-sol");
   assert.equal(normalizeCodexModel("gpt-6-luna"), "gpt-6-luna");
   assert.equal(normalizeCodexModel("gpt-5.6-sol"), "gpt-5.6-sol");
   assert.equal(normalizeCodexModel("gpt-5.6-terra"), "gpt-5.6-terra");
   assert.equal(normalizeCodexModel("gpt-5.6-luna"), "gpt-5.6-luna");
-  assert.equal(normalizeCodexModel("retired-model"), "gpt-6-astra");
-  assert.equal(normalizeCodexModel(""), "gpt-6-astra");
+  assert.equal(normalizeCodexModel("retired-model"), "gpt-6.3-astra");
+  assert.equal(normalizeCodexModel(""), "gpt-6.3-astra");
 });
 
 test("normalizeCodexModelList removes retired saved options from the picker", () => {
@@ -599,6 +618,28 @@ test("normalizeCodexModelList removes retired saved options from the picker", ()
   );
 });
 
+test("Codex persistent effort is opt-in for GPT-6.3-Astra in exec and resume", () => {
+  const model = "gpt-6.3-astra";
+  const reasoningEffort = normalizeCodexReasoningEffort(" Persistent ", model);
+  assert.equal(reasoningEffort, "persistent");
+  assert.equal(normalizeCodexReasoningEffort("", model), "medium");
+  const options = { cd: "/tmp/paperpilot", model, reasoningEffort };
+  for (const command of [
+    buildCodexExecCommand(options),
+    buildCodexResumeCommand({ ...options, sessionId: "saved-session" }),
+  ]) {
+    assert.equal(command[command.indexOf("--model") + 1], model);
+    assert.ok(command.includes('model_reasoning_effort="persistent"'));
+  }
+  for (const entry of getCodexBuiltInModelCatalog()) {
+    if (entry.slug === model) continue;
+    assert.equal(
+      normalizeCodexReasoningEffort("persistent", entry.slug),
+      entry.defaultReasoningEffort,
+    );
+  }
+});
+
 test("normalizeCodexReasoningEffort validates efforts against the selected model", () => {
   for (const effort of ["low", "medium", "high", "xhigh", "max", "ultra"]) {
     assert.equal(normalizeCodexReasoningEffort(effort, "gpt-6-astra"), effort);
@@ -608,8 +649,8 @@ test("normalizeCodexReasoningEffort validates efforts against the selected model
   assert.equal(normalizeCodexReasoningEffort("ultra", "gpt-6-sol"), "ultra");
   assert.equal(normalizeCodexReasoningEffort("max", "gpt-6-luna"), "max");
   assert.equal(normalizeCodexReasoningEffort("ultra", "gpt-6-luna"), "medium");
-  assert.equal(normalizeCodexReasoningEffort("", "gpt-6-sol"), "low");
-  assert.equal(normalizeCodexReasoningEffort("none", "gpt-6-sol"), "low");
+  assert.equal(normalizeCodexReasoningEffort("", "gpt-6-sol"), "medium");
+  assert.equal(normalizeCodexReasoningEffort("none", "gpt-6-sol"), "medium");
   assert.equal(normalizeCodexReasoningEffort("none", "gpt-6-luna"), "medium");
   // Model-aware: gpt-5.6-sol supports ultra; gpt-5.6-luna does not.
   assert.equal(normalizeCodexReasoningEffort("ultra", "gpt-5.6-sol"), "ultra");
@@ -638,6 +679,7 @@ test("getClaudeBuiltInModels exposes CLI aliases and pinned Claude ids", () => {
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
+    "claude-fable-5-2",
     "claude-fable-5-1",
     "claude-opus-5",
     "claude-sonnet-5",
@@ -653,6 +695,7 @@ test("normalizeClaudeModel canonicalizes hand-typed Claude model names", () => {
   // Display-style and dotted versions become CLI ids.
   assert.equal(normalizeClaudeModel("Opus 5.5"), "claude-opus-5-5");
   assert.equal(normalizeClaudeModel("claude-opus-5.5"), "claude-opus-5-5");
+  assert.equal(normalizeClaudeModel("Claude Fable 5.2"), "claude-fable-5-2");
   assert.equal(normalizeClaudeModel("Claude Fable 5.1"), "claude-fable-5-1");
   assert.equal(normalizeClaudeModel("sonnet-5"), "claude-sonnet-5");
   assert.equal(normalizeClaudeModel("claude-fable-5"), "claude-fable-5");
@@ -684,6 +727,7 @@ test("normalizeClaudeModel canonicalizes hand-typed Claude model names", () => {
 
 test("getClaudeModelLabel names catalog models and context variants", () => {
   assert.equal(getClaudeModelLabel("claude-opus-5-5"), "Opus 5.5");
+  assert.equal(getClaudeModelLabel("claude-fable-5-2"), "Fable 5.2");
   assert.equal(getClaudeModelLabel("opus"), "Opus (latest)");
   assert.equal(
     getClaudeModelLabel("claude-opus-5-5[1m]"),

@@ -139,11 +139,11 @@ DOCX review/structure tools. DOCX formatting adapts to the editor container widt
 and the page is centered on the canvas.
 
 Assistant and References share one side-panel position. The assistant's provider
-switch (Codex CLI, Claude Code, Local model) and model list stay visible above the
+switch (Codex CLI, Claude Code, Antigravity CLI, Local model) and model list stay visible above the
 conversation. The first choice is the provider and model of the conversation's
 latest question; otherwise the project's default engine, then the reader's default
 mode. Model lists come from the reader's allowed-model preferences, with an
-"Other model" entry for any identifier. History lists the open conversation and
+"Other model" entry for custom identifiers. Antigravity takes the whole model ID from `agy models`, including the effort suffix. History lists the open conversation and
 archives by last activity; choosing an archive resumes it and archives the open
 one. Context files appear as removable chips above the composer, with the open
 document offered as a one-click addition. While a provider runs, the transcript

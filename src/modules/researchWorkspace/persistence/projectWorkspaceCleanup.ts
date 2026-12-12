@@ -1,4 +1,4 @@
-import type { EngineMode } from "../../ai/types";
+import { ENGINE_PREFIX, ENGINE_MODES, type EngineMode } from "../../ai/types";
 import { shellEscape } from "../../codex/shell";
 import { stopDetachedRunProcess } from "../../ai/runCompletion";
 import {
@@ -43,7 +43,7 @@ export async function confirmProjectWorkspaceProcessStopped(
   ports: ProjectWorkspaceProcessPorts,
 ) {
   const path = allocatedPath(workspacePath).path;
-  const prefix = mode === "codex_cli" ? "codex" : "claude";
+  const prefix = ENGINE_PREFIX[mode];
   const exit = (await ports.read(`${path}/${prefix}-exit.txt`))?.trim();
   if (exit && /^\d{1,3}$/.test(exit) && Number(exit) <= 255) return;
   const pid = (await ports.read(`${path}/${prefix}-pid.txt`))?.trim();
@@ -187,7 +187,7 @@ export class ResearchWorkspaceProjectWorkspaceCleanup {
         typeof entry.canonicalRoot !== "string" ||
         typeof entry.cleanupConfirmed !== "boolean" ||
         typeof entry.launchAttempted !== "boolean" ||
-        !["codex_cli", "claude_code"].includes(entry.mode)
+        !ENGINE_MODES.includes(entry.mode)
       ) {
         throw new Error("Project workspace allocation is invalid.");
       }
@@ -391,7 +391,7 @@ export class ResearchWorkspaceProjectWorkspaceCleanup {
           ) {
             await this.stopProcess(projectID, entry.workspacePath);
           } else if (entry.launchAttempted) {
-            const exitPath = `${path}/${entry.mode === "codex_cli" ? "codex" : "claude"}-exit.txt`;
+            const exitPath = `${path}/${ENGINE_PREFIX[entry.mode]}-exit.txt`;
             await this.assertSafeChain(canonicalRoot, exitPath);
             const exit = (await this.ports.readText(exitPath))?.trim();
             if (!exit || !/^\d{1,3}$/.test(exit) || Number(exit) > 255)

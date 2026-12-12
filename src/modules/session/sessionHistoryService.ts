@@ -1,3 +1,4 @@
+import { sessionIDKey } from "./providerBinding";
 import {
   captureSessionSnapshot,
   applySessionSnapshot,
@@ -97,6 +98,7 @@ function applyResumeMetadata<
   T extends {
     lastCodexSessionID?: string;
     lastClaudeSessionID?: string;
+    lastAgySessionID?: string;
   },
 >(
   target: T,
@@ -112,17 +114,9 @@ function applyResumeMetadata<
     /^[A-Za-z0-9][A-Za-z0-9._:-]{3,255}$/.test(params.resumeSessionId)
       ? params.resumeSessionId
       : undefined;
-  if (!params.success || !realID) {
-    if (params.mode === "codex_cli") delete target.lastCodexSessionID;
-    if (params.mode === "claude_code") delete target.lastClaudeSessionID;
-    return;
-  }
-  if (params.mode === "codex_cli" && params.success) {
-    target.lastCodexSessionID = realID;
-  }
-  if (params.mode === "claude_code" && params.success) {
-    target.lastClaudeSessionID = realID;
-  }
+  const key = sessionIDKey[params.mode];
+  if (!params.success || !realID) delete target[key];
+  else target[key] = realID;
 }
 
 function shouldPreserveSessionTitle(
@@ -499,11 +493,7 @@ export class SessionHistoryService {
         (existing) => {
           applyResumeMetadata(existing, params);
           existing.providerBindings ||= {};
-          const key =
-            params.mode === "codex_cli"
-              ? "lastCodexSessionID"
-              : "lastClaudeSessionID";
-          const id = existing[key];
+          const id = existing[sessionIDKey[params.mode]];
           existing.providerBindings[params.mode] = {
             engine: params.mode,
             ...(id && !["last", "latest"].includes(id)

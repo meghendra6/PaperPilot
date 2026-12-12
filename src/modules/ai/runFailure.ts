@@ -31,6 +31,10 @@ const LOGIN_PATTERNS: Record<EngineMode, RegExp[]> = {
     /authentication required/i,
     /authenticate.*codex/i,
   ],
+  agy_cli: [
+    /not logged in|not signed in|login required|authentication required/i,
+    /\bagy login\b/i,
+  ],
   claude_code: [
     /not logged in/i,
     /login required/i,
@@ -46,10 +50,11 @@ const EXECUTABLE_PATTERNS = [
   /no such file or directory/i,
   /executable.*(?:not found|missing|invalid)/i,
   /could not resolve.*executable/i,
-  /permission denied.*(?:codex|claude)/i,
+  /permission denied.*(?:codex|claude|agy)/i,
 ];
 
 export function getEngineLabel(engine: EngineMode): string {
+  if (engine === "agy_cli") return "Antigravity CLI";
   if (engine === "claude_code") return "Claude Code";
   return "Codex CLI";
 }

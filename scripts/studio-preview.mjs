@@ -15,7 +15,8 @@ import {
 import { dirname, resolve, basename } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { createWriteStream } from "node:fs";
 import { finished } from "node:stream/promises";
 import { DOMParser } from "@xmldom/xmldom";
@@ -36,6 +37,9 @@ const {
 const { runStudioAI } = require("../src/modules/studio/aiRunner.ts");
 const { documentText } = require("../src/modules/studio/documentText.ts");
 const { CODEX_DEFAULT_MODEL } = require("../src/modules/codex/modelOptions.ts");
+const { AGY_DEFAULT_MODEL } = require("../src/modules/agy/modelOptions.ts");
+const { AGY_REQUIRED_FLAGS } = require("../src/modules/agy/protocol.ts");
+const { helpSupportsFlag } = require("../src/modules/ai/structuredOutput.ts");
 const { studioModelDefaults } = require("../src/modules/studio/aiModels.ts");
 const fixtureName = process.env.PAPERPILOT_STUDIO_FIXTURE || "data";
 if (!/^[a-z0-9-]{1,40}$/.test(fixtureName))
@@ -147,13 +151,25 @@ const assistant = new StudioAIService(projectID, repository, {
         prepare: async (provider) => {
           const directory = resolve(root, "runtime", "ai", randomUUID());
           await mkdir(directory, { recursive: true });
-          return {
-            directory,
-            executable:
-              provider === "codex"
-                ? process.env.PAPERPILOT_CODEX_BIN || "codex"
-                : "claude",
-          };
+          const executable = {
+            codex: process.env.PAPERPILOT_CODEX_BIN || "codex",
+            claude: "claude",
+            agy: process.env.PAPERPILOT_AGY_BIN || "agy",
+          }[provider];
+          if (provider === "agy") {
+            const { stdout, stderr } = await promisify(execFile)(
+              executable,
+              ["--help"],
+              {
+                cwd: directory,
+                timeout: 10000,
+              },
+            );
+            for (const flag of [...AGY_REQUIRED_FLAGS, "--json-schema"])
+              if (!helpSupportsFlag(`${stdout}\n${stderr}`, flag))
+                throw new Error(`Update agy: project AI requires ${flag}.`);
+          }
+          return { directory, executable };
         },
         launch: async (job, command) => {
           const out = createWriteStream(resolve(job.directory, "stdout.txt"));
@@ -494,17 +510,24 @@ const server = createServer(async (request, response) => {
           throw new Error(
             "Zotero library access requires the native Paper Pilot window. Manual and BibTeX references work in this preview.",
           );
-        case "ai.defaults":
+        case "ai.defaults": {
           // Mirrors the add-on's preference defaults for the picker lists.
+          const engineMode =
+            process.env.PAPERPILOT_STUDIO_ENGINE || "codex_cli";
+          const override = (mode, fallback) =>
+            (engineMode === mode && process.env.PAPERPILOT_STUDIO_MODEL) ||
+            fallback;
           result = studioModelDefaults({
-            engineMode: process.env.PAPERPILOT_STUDIO_ENGINE || "codex_cli",
-            codexModel:
-              process.env.PAPERPILOT_STUDIO_MODEL || CODEX_DEFAULT_MODEL,
-            claudeModel: "sonnet",
+            engineMode,
+            codexModel: override("codex_cli", CODEX_DEFAULT_MODEL),
+            claudeModel: override("claude_code", "sonnet"),
+            agyModel: override("agy_cli", AGY_DEFAULT_MODEL),
             codexAllowed: "",
             claudeAllowed: "sonnet, opus, haiku, fable",
+            agyAllowed: "",
           });
           break;
+        }
         case "ai.history":
           result = await assistant.history();
           break;

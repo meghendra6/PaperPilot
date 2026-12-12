@@ -16,6 +16,7 @@ export interface PaperSession {
   updatedAt: string;
   lastCodexSessionID?: string;
   lastClaudeSessionID?: string;
+  lastAgySessionID?: string;
   lastModel?: SessionHistoryModelMetadata;
   threadTitle: string;
   branch?: ConversationBranch;

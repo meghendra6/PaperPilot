@@ -12,6 +12,15 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 - [ ] The candidate `.xpi` installs successfully in Zotero
 - [ ] Java 11+ is installed if OpenDataLoader-backed structured extraction is expected
 
+### 1.0.2 CLI compatibility
+
+- [ ] In a clean profile verify that Codex offers `gpt-6.3-astra` with `medium` selected. Switch from `persistent` to a model without that level and check the saved and executed effort.
+- [ ] Upgrade with an explicit model pin and a restricted allowlist. Check the reader and Studio both retain the choices.
+- [ ] Verify that Claude Code accepts `claude-fable-5-2` when available and that the default `sonnet` alias still works.
+- [ ] Compare the Antigravity picker with `agy models`. Save an ID including effort, switch away and back, then reopen the paper. Check that no separate effort or verified discovery option is enabled.
+- [ ] Ask two questions in the same paper with Antigravity. Confirm only the second uses the previous conversation ID. Change the PDF and verify the next request starts fresh. Check cancellation, a structured analysis and the missing-CLI notice.
+- [ ] In Studio run an Antigravity proposal against a saved selection. Verify that the document changes only after review. Reopen the project and confirm the provider and model in conversation history.
+
 ## 1. Pane rendering
 
 - [ ] Open a PDF attachment in Zotero Reader
@@ -883,7 +892,7 @@ Run these in Zotero 7 and 10, in light and dark themes, with the pane about
 - [ ] Toggle Advanced retrieval from the keyboard; set overlap above half the chunk size through the Config Editor and confirm the group opens with a warning
 - [ ] Confirm each Session history choice survives a restart and maps to the same saved-history behavior as before
 - [ ] Set legacy spellings such as `acceptedits` or `workspace write` through the Config Editor; confirm settings rewrite them to the canonical value
-- [ ] Confirm the Workspace group shows the configured root and that both engines use it
+- [ ] Confirm the Workspace group shows the configured root and that all three engines use it
 
 ### Research Workspace and Critical Read
 

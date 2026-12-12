@@ -1,8 +1,11 @@
+import { normalizeAgyModel } from "../agy/modelOptions";
 import { academicDraft, ACADEMIC_LANGUAGE_POLICY } from "./academicDraft";
 import { assertDocumentName, assertStudioID } from "./contracts";
 
+export type StudioCLIProvider = "codex" | "claude" | "agy";
+
 export interface StudioAIConfig {
-  provider: "codex" | "claude" | "local";
+  provider: StudioCLIProvider | "local";
   model: string;
   endpoint?: string;
   apiKey?: string;
@@ -14,6 +17,7 @@ export const STUDIO_PROVIDERS: ReadonlyArray<{
 }> = [
   { id: "codex", label: "Codex CLI" },
   { id: "claude", label: "Claude Code" },
+  { id: "agy", label: "Antigravity CLI" },
   { id: "local", label: "Local model" },
 ];
 
@@ -28,10 +32,11 @@ export interface StudioModelChoice {
 
 /** Host defaults for the assistant's provider and model pickers. */
 export interface StudioAIDefaults {
-  provider: "codex" | "claude";
+  provider: StudioCLIProvider;
   codex: string;
   claude: string;
-  models?: { codex: StudioModelChoice[]; claude: StudioModelChoice[] };
+  agy: string;
+  models?: Record<StudioCLIProvider, StudioModelChoice[]>;
 }
 export interface ContextDocument {
   id: string;
@@ -238,12 +243,19 @@ export function studioPrompt(
 export function validateAIConfig(config: StudioAIConfig) {
   if (
     !config ||
-    !["codex", "claude", "local"].includes(config.provider) ||
+    !STUDIO_PROVIDERS.some((entry) => entry.id === config.provider) ||
     typeof config.model !== "string" ||
     !config.model.trim() ||
     config.model.length > 200
   )
     throw new Error("Choose a provider and enter its model identifier.");
+  // An explicit model from a resumed project or Other model must never be
+  // silently replaced by the preference fallback.
+  if (
+    config.provider === "agy" &&
+    normalizeAgyModel(config.model) !== config.model
+  )
+    throw new Error("Enter an Antigravity model ID from agy models.");
   if (config.provider === "local") {
     const url = new URL(config.endpoint || "");
     if (

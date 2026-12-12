@@ -108,12 +108,13 @@ times, so the assistant lists conversations by last activity. The `ai.defaults`
 request returns the project's default engine (else the reader's default mode) and
 the reader's allowed model lists; the panel prefers the provider and model of the
 conversation's latest turn. Its operation reservation survives window
-replacement until the old operation finishes. Codex/Claude use separate owned
+replacement until the old operation finishes. Codex, Claude and Antigravity use separate owned
 file jobs and the existing command/parser/launch infrastructure, with 800 ms
 completion polling and a four-minute deadline. Codex uses read-only mode with
 host/browser/connector/delegation tools disabled; Claude uses safe mode with no
-tools. CLI capability checks fail visibly instead of weakening these settings.
-loopback calls are privileged-host requests with redirects disabled,
+tools. Antigravity receives the Studio context on stdin with strict tool permissions.
+CLI capability checks fail visibly instead of weakening these settings.
+Loopback calls are privileged-host requests with redirects disabled,
 bounded responses and no automatic retries. Local models receive the same JSON
 Schema as CLI providers through the structured response format. Failed CLI stop
 confirmation retains the owned job by project runtime path, including across
@@ -309,7 +310,8 @@ modes, the four-minute deadline, cancellation, and workspace cleanup. When an
 image exists, each runner copies it to the runtime-owned
 `figures/selected-region.png` after writing the input manifest, so cleanup
 removes the copy. Codex receives the copy through `--image`; Claude Code opens
-it with its read tool. Without an image, the prompt switches to a text-only
+it with its read tool. Antigravity receives the relative path and must report
+when it cannot view the image. Without an image, the prompt switches to a text-only
 contract. `figureExplain/response.ts` validates the JSON, and the window renders
 text nodes only. Explanations stay in memory per annotation revision and
 execution settings (`addon.data.figureExplanations`, at most 24 entries). They
@@ -502,11 +504,11 @@ is shown as unresolved and is not eligible for undo or reapplication.
 
 ## Engine abstraction
 
-`src/modules/ai/` is the thin layer over the two engines.
+`src/modules/ai/` is the thin layer over the three CLI engines.
 
 | File                    | Role                                                                     |
 | ----------------------- | ------------------------------------------------------------------------ |
-| `types.ts`              | `EngineMode = "codex_cli" \| "claude_code"`                              |
+| `types.ts`              | `EngineMode = "codex_cli" \| "claude_code" \| "agy_cli"`                 |
 | `modeStore.ts`          | default mode from prefs, per-item override in `addon.data.modeOverrides` |
 | `providerRegistry.ts`   | mode → provider descriptor (label, status)                               |
 | `readerBusy.ts`         | shared check for whether a paper's engine slot is taken                  |
@@ -520,6 +522,7 @@ is shown as unresolved and is not eligible for undo or reapplication.
 | `structuredOutput.ts`   | native-schema validation and capability probe with parser fallback       |
 | `runTimeout.ts`         | one watchdog and timeout completion path shared by all engines           |
 | `retryEngineRequest.ts` | engine-neutral retry dispatch for the last normal chat request           |
+| `printController.ts`    | shared reader lifecycle for Claude and Antigravity print runs            |
 | `workspaceRun.ts`       | mode-dispatching helpers: start a run, read progress, extract text       |
 
 `workspaceRun.ts` is the shared entry point used by non-chat workflows (research
@@ -530,9 +533,9 @@ the engine runner so the engine modules stay independently loadable.
 Each engine then has a parallel module with the same five files:
 
 ```text
-src/modules/{codex,claude}/
+src/modules/{codex,claude,agy}/
   runner.ts      builds the workspace, builds the command, launches the process
-  controller.ts  owns the run lifecycle: guard, poll, persist, clean up
+  controller.ts  connects the runner to the chat lifecycle and the paper’s state
   runState.ts    per-item run state in addon.data
   poller.ts      clears the setInterval for an item
   stopRun.ts     kills the process by recorded pid
@@ -544,11 +547,17 @@ Codex has extra modules because it exposes the most surface: `commandBuilder.ts`
 (login state), `modelOptions.ts` / `modelHistory.ts`, `diagnostics.ts`,
 `authAction.ts`.
 
-`modelOptions.ts` under `codex/` is shared by both engines — it holds the Claude
-model catalog, model-name normalizers, and effort levels too. The filename is
-historical. The built-in Claude picker lists the CLI family aliases (`sonnet`,
+`agy/modelOptions.ts` keeps each CLI model ID intact, including the effort
+suffix. The reader and Studio offer the bundled choices and accept IDs from
+`agy models`. The picker hides the separate effort control for Antigravity.
+A legacy `gemini_cli` setting never selects Antigravity.
+
+`codex/modelOptions.ts` holds the Codex and Claude catalogs. The new Codex
+default is `gpt-6.3-astra` with `medium` effort. Reading the previous complete
+default list adds the new entry. User-defined subsets and pins stay in effect.
+An explicit GPT family ID in the allowed list can precede catalog updates. The built-in Claude picker lists the CLI family aliases (`sonnet`,
 the default, plus `opus`, `haiku`, and `fable`), which the installed CLI
-resolves to the newest model in each family, followed by pinned version ids.
+resolves to the newest model in each family, followed by pinned version ids including `claude-fable-5-2`.
 `normalizeClaudeModel` canonicalizes hand-typed names (`Opus 5.5` and
 `claude-opus-5.5` become `claude-opus-5-5`) and keeps a context suffix such as
 `[1m]`; any other id, including Bedrock/Vertex ids, passes to the CLI unchanged.
@@ -613,15 +622,15 @@ that document boundary.
    - for a structured workflow, first verifies that the JSON Schema uses
      explicit types and a closed, fully-required object shape, then probes the
      installed CLI help
-     once and supplies it through Codex `--output-schema` or Claude
-     `--json-schema` when supported; an incompatible schema, missing flag, or
-     failed probe falls back to the prompt plus validating parser without
-     blocking the run
+     once and supplies it through Codex `--output-schema` or Claude and Antigravity
+     `--json-schema` when supported. An incompatible schema or unavailable
+     schema flag falls back to the prompt plus validating parser. Antigravity
+     requires a successful probe for the invocation and permission flags.
    - builds the CLI argv and wraps it in a **detached background shell script**;
      first and resumed Codex turns carry the same configured approval and
      sandbox modes, and every engine prepends its fixed CLI directories to the
      login shell's own PATH (`shellExportLine` in `codex/shell.ts`, shared by
-     both runners, the CLI probes, and the OpenDataLoader script)
+     all runners, the CLI probes, and the OpenDataLoader script)
    - runs `Zotero.Utilities.Internal.exec("/bin/zsh", ["-lc", script])`
 4. The script writes stdout and stderr to separate files, writes the exit code
    when done, and records the detached shell pid. `exec` returns as soon as the
@@ -716,7 +725,8 @@ same progress, cancel, retry, settings, and login-help surface for every engine.
 Only normal chat turns enter `addon.data.lastEngineRequests`; silent Workbench
 Paper Mastery, and Critical Read runs continue to use their own workflow buttons.
 Normal chat uses the configured provider permissions. Analysis is read-only
-(Codex read-only sandbox, Claude plan permission) and has no web search.
+(Codex read-only sandbox, Claude plan permission, Antigravity workspace reads)
+and has no web search.
 Discovery keeps the same filesystem boundary while admitting the verified
 web-search path. Hidden completion can persist
 workflow state without changing the visible session's provider resume id.
@@ -727,6 +737,14 @@ Per-engine file names inside the workspace:
 | ------ | ------------------- | -------------------- | ------------------- | ----------------- | ---------------- |
 | Codex  | `prompt.txt`        | `codex-output.jsonl` | `codex-stderr.log`  | `codex-exit.txt`  | `codex-pid.txt`  |
 | Claude | `claude-prompt.txt` | `claude-output.txt`  | `claude-stderr.log` | `claude-exit.txt` | `claude-pid.txt` |
+| AGY    | `agy-prompt.txt`    | `agy-output.txt`     | `agy-stderr.log`    | `agy-exit.txt`    | `agy-pid.txt`    |
+
+`agy/protocol.ts` encodes a single user event on stdin. A successful exit
+and a final `SUCCESS` result supply `structured_output` or `response`.
+Only the verified conversation ID for this paper, source fingerprint and
+Paper Pilot session may be passed to `--conversation`. The CLI runs with
+`--sandbox` and session settings that deny writes, commands, URLs and MCP.
+Workspace reads rely on the installed CLI's permission policy.
 
 Codex emits JSONL events, so `outputParser.ts` extracts assistant text and
 `codex/controller.ts` extracts the resumable `thread_id`. Claude runs in print
@@ -753,26 +771,26 @@ runtime until those process-control assumptions have a platform adapter.
 
 `context/workspaceArtifacts.ts` builds the payload; the runner writes the files.
 
-| File                          | Written by                      | Contents                                                                         |
-| ----------------------------- | ------------------------------- | -------------------------------------------------------------------------------- |
-| `paper.md`                    | all engines                     | structured Markdown, or full text if extraction fell back                        |
-| `paper.json`                  | all engines                     | structured elements + `extractionMethod` + `extractionNotes`                     |
-| `paper.txt`                   | all engines                     | compatibility snapshot: metadata header plus text                                |
-| `metadata.json`               | all engines                     | title, authors, year, item/attachment key, abstract, extraction method and notes |
-| `selection.json`              | all engines                     | selected text, actual nearby context, page, annotations, retrieved chunks        |
-| `conversation-context.md`     | chat runs                       | privacy-eligible pinned context, summary, and completed turns                    |
-| `annotations.json`            | all engines                     | annotation ids tied to this request                                              |
-| `CONTEXT_INDEX.md`            | all engines                     | reading-order file map                                                           |
-| `discovery-request.json`      | discovery runs                  | normalized research concern and current-paper context                            |
-| `discovery-plan.json`         | discovery runs                  | agent-owned field, venue, and query planning scaffold                            |
-| `discovery-candidates.json`   | discovery runs                  | deterministic scholarly-provider candidates                                      |
-| `discovery-evidence.json`     | discovery runs                  | official-evidence collection scaffold                                            |
-| `figures/`                    | Codex only                      | empty directory for image assets                                                 |
-| `figure-request.json`         | figure explanation runs         | selected area, annotation comment, locally detected label/caption/area text      |
-| `figures/selected-region.png` | figure explanation runs         | runtime-owned copy of Zotero's cached area-annotation image, for both engines    |
-| `output-schema.json`          | supported Codex structured runs | native final-output JSON Schema                                                  |
+| File                          | Written by                   | Contents                                                                         |
+| ----------------------------- | ---------------------------- | -------------------------------------------------------------------------------- |
+| `paper.md`                    | all engines                  | structured Markdown, or full text if extraction fell back                        |
+| `paper.json`                  | all engines                  | structured elements + `extractionMethod` + `extractionNotes`                     |
+| `paper.txt`                   | all engines                  | compatibility snapshot: metadata header plus text                                |
+| `metadata.json`               | all engines                  | title, authors, year, item/attachment key, abstract, extraction method and notes |
+| `selection.json`              | all engines                  | selected text, actual nearby context, page, annotations, retrieved chunks        |
+| `conversation-context.md`     | chat runs                    | privacy-eligible pinned context, summary, and completed turns                    |
+| `annotations.json`            | all engines                  | annotation ids tied to this request                                              |
+| `CONTEXT_INDEX.md`            | all engines                  | reading-order file map                                                           |
+| `discovery-request.json`      | discovery runs               | normalized research concern and current-paper context                            |
+| `discovery-plan.json`         | discovery runs               | agent-owned field, venue, and query planning scaffold                            |
+| `discovery-candidates.json`   | discovery runs               | deterministic scholarly-provider candidates                                      |
+| `discovery-evidence.json`     | discovery runs               | official-evidence collection scaffold                                            |
+| `figures/`                    | Codex only                   | empty directory for image assets                                                 |
+| `figure-request.json`         | figure explanation runs      | selected area, annotation comment, locally detected label/caption/area text      |
+| `figures/selected-region.png` | figure explanation runs      | runtime-owned copy of Zotero's cached area-annotation image, for all engines     |
+| `output-schema.json`          | supported Codex and AGY runs | native final-output JSON Schema                                                  |
 
-Both engine prompts instruct the agent to read `CONTEXT_INDEX.md`. Discovery
+All engine prompts instruct the agent to read `CONTEXT_INDEX.md`. Discovery
 runs additionally stage the four `discovery-*.json` files for a reproducible
 candidate-discovery and publication-verification protocol. The agent owns field
 and venue judgment; these files standardize inputs and evidence boundaries rather
@@ -834,7 +852,7 @@ program or proceedings authority is established. Public-review links stay
 hidden until this live reconstruction succeeds.
 
 Discovery admission uses one observed capability snapshot for the whole run.
-Codex binds its configured web-search state at admission; Claude Code fails
+Codex binds its configured web-search state at admission; Claude Code and Antigravity fail
 closed for verified discovery until Paper Pilot can observe a usable web
 capability instead of assuming one from the executable alone.
 
@@ -846,7 +864,7 @@ language off this, so keep it accurate.
 
 Prompt construction and response parsing live next to the workflow they serve.
 `context/promptPreviewBuilder.ts` holds the shared workspace preamble and the
-common answer-style rules used by both engines.
+common answer-style rules used by all engines.
 
 | Workflow           | Module                                             | Output                                       |
 | ------------------ | -------------------------------------------------- | -------------------------------------------- |
@@ -964,7 +982,7 @@ Preferences are declared in three places that must stay in sync:
 3. `addon/chrome/content/preferences.xhtml` — the settings UI
 
 Read them through `utils/prefs.ts` (`getPref` / `setPref`), never
-`Zotero.Prefs` directly. Groups: General, Workspace, Claude Code, Codex CLI, Retrieval,
+`Zotero.Prefs` directly. Groups: General, Workspace, Claude Code, Antigravity CLI, Codex CLI, Retrieval,
 Privacy and Research Studio. `defaultMode` accepts `codex_cli` or
 `claude_code`. Studio settings configure local compiler executables and the
 Python kernel environment; its loopback provider settings stay in the Studio window.
@@ -1019,7 +1037,7 @@ and actual Word round trips remain in [`manual-qa.md`](./manual-qa.md).
 ## Analysis consistency and maintenance boundaries
 
 `ai/executionSettings.ts` captures the provider, CLI model argument, reasoning level
-(Codex reasoning effort, or the configured Claude effort when one is set), and
+(Codex reasoning effort or configured Claude effort, embedded in the model ID for AGY), and
 response language before analysis preparation. The facade shares that
 immutable snapshot with prompt construction, every incremental unit, run history, and artifact
 lineage. Provider aliases such as `sonnet` record the CLI argument, not a resolved
@@ -1066,7 +1084,7 @@ quality.
 
 For setup diagnosis, run `bash scripts/doctor.sh . [Zotero-profile-directory]`.
 The bounded runtime probes check the actual `/bin/zsh` login-shell CLI paths,
-versions, Codex/Claude authentication status, and optionally the profile JAR.
+versions, Codex/Claude authentication status, availability of `agy models`, and optionally the profile JAR.
 Authentication details are not printed. The detached runner needs Unix tools
 and `/bin/zsh`; native Windows execution is not supported, and Linux needs those tools installed.
 

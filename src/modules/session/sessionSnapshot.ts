@@ -1,5 +1,6 @@
 import type { ComprehensionCheckState } from "../comprehensionCheck/types";
-import type { EngineMode } from "../ai/types";
+import { ENGINE_MODES, type EngineMode } from "../ai/types";
+import { sessionIDKey } from "./providerBinding";
 import { messageStore, restoreMessageRecords } from "../message/messageStore";
 import type { MessageRecord } from "../message/types";
 import { resolveSessionHistoryPrefs } from "./historyPrefs";
@@ -641,6 +642,9 @@ export function captureSessionSnapshot(params: {
     ...(params.session.lastClaudeSessionID
       ? { lastClaudeSessionID: params.session.lastClaudeSessionID }
       : {}),
+    ...(params.session.lastAgySessionID
+      ? { lastAgySessionID: params.session.lastAgySessionID }
+      : {}),
     ...(params.session.lastModel
       ? { lastModel: cloneValue(params.session.lastModel) }
       : {}),
@@ -687,9 +691,7 @@ export function applySessionSnapshot(
       continue;
     const mode = message.request?.executionSettings?.mode ?? message.sourceMode;
     if (mode) interruptedEngines.add(mode);
-    else
-      for (const engine of ["codex_cli", "claude_code"] as const)
-        interruptedEngines.add(engine);
+    else for (const engine of ENGINE_MODES) interruptedEngines.add(engine);
   }
 
   messageStore.replace(
@@ -767,6 +769,9 @@ export function applySessionSnapshot(
       snapshot.lastClaudeSessionID === "latest"
         ? undefined
         : snapshot.lastClaudeSessionID,
+    ...(snapshot.lastAgySessionID
+      ? { lastAgySessionID: snapshot.lastAgySessionID }
+      : {}),
     lastModel: cloneValue(snapshot.lastModel),
     threadTitle: snapshot.title,
     ...(snapshot.branch ? { branch: cloneValue(snapshot.branch) } : {}),
@@ -791,10 +796,6 @@ export function applySessionSnapshot(
   };
   // The CLI may have consumed an interrupted turn that never reached our saved
   // transcript. Its previous binding is no longer verified for native resume.
-  const sessionIDKey = {
-    codex_cli: "lastCodexSessionID",
-    claude_code: "lastClaudeSessionID",
-  } as const;
   for (const engine of interruptedEngines) {
     delete session[sessionIDKey[engine]];
     const binding = session.providerBindings?.[engine];

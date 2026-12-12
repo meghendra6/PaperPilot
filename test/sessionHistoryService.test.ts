@@ -7,7 +7,11 @@ import {
 } from "../src/modules/message/messageStore";
 import { sessionStore } from "../src/modules/session/sessionStore";
 import { applySessionSnapshot } from "../src/modules/session/sessionSnapshot";
-import { getVerifiedProviderResume } from "../src/modules/session/providerBinding";
+import { ENGINE_MODES } from "../src/modules/ai/types";
+import {
+  getVerifiedProviderResume,
+  sessionIDKey,
+} from "../src/modules/session/providerBinding";
 import {
   SESSION_HISTORY_STORAGE_VERSION,
   type SessionHistoryFileOps,
@@ -2507,10 +2511,10 @@ test("SessionHistoryService.persistAssistantTurn with suppressMessage skips mess
   }
 });
 
-for (const mode of ["codex_cli", "claude_code"] as const)
+for (const mode of ENGINE_MODES)
   test(`restoring interrupted ${mode} context invalidates only its native binding`, () => {
     const globals = installGlobals({ privacySavePromptsOnly: false });
-    const modes = ["codex_cli", "claude_code"] as const;
+    const modes = ENGINE_MODES;
     try {
       for (const state of ["pending", "running", "finishing"] as const) {
         const snapshot: SessionHistorySnapshot = {
@@ -2523,6 +2527,7 @@ for (const mode of ["codex_cli", "claude_code"] as const)
           lastMode: mode,
           lastCodexSessionID: "codex-session-123",
           lastClaudeSessionID: "claude-session-123",
+          lastAgySessionID: "agy-session-123",
           providerBindings: {},
           messages: [
             {
@@ -2549,10 +2554,7 @@ for (const mode of ["codex_cli", "claude_code"] as const)
         for (const engine of modes)
           snapshot.providerBindings[engine] = {
             engine,
-            sessionId:
-              engine === "codex_cli"
-                ? snapshot.lastCodexSessionID
-                : snapshot.lastClaudeSessionID,
+            sessionId: snapshot[sessionIDKey[engine]],
             status: "verified",
             sourceID: "zotero:1:PAPER:PDF",
             sourceFingerprint: "fingerprint",

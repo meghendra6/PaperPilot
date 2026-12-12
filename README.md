@@ -6,15 +6,15 @@
 
 Paper Pilot is an AI reading workbench for the Zotero 7-10 PDF reader. It adds a paper-scoped chat pane, structured paper tools, agent-led verified research discovery, and local CLI-based AI execution directly inside Zotero.
 
-![Zotero 7-10](https://img.shields.io/badge/Zotero-7--10-cc2936) ![Node 22.18+](https://img.shields.io/badge/Node-22.18%2B-339933) ![Java 11+](https://img.shields.io/badge/Java-11%2B-007396) ![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue) ![Engines](https://img.shields.io/badge/Engines-Codex%20CLI%20%7C%20Claude%20Code-6f42c1)
+![Zotero 7-10](https://img.shields.io/badge/Zotero-7--10-cc2936) ![Node 22.18+](https://img.shields.io/badge/Node-22.18%2B-339933) ![Java 11+](https://img.shields.io/badge/Java-11%2B-007396) ![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue) ![Engines](https://img.shields.io/badge/Engines-Codex%20CLI%20%7C%20Claude%20Code%20%7C%20Antigravity%20CLI-6f42c1)
 
 ## Research Studio
 
 A project's **Open Studio** window (Research Studio) adds local original-format documents, a DOCX
 editor, Markdown/source editing, data tables and executable notebooks. The project
 assistant captures selected file revisions and presents changes for individual
-review. It offers Codex/Claude CLIs and a loopback model endpoint;
-network inference is explicit and API keys stay in the open window. Notebook
+review. It offers Codex CLI, Claude Code, Antigravity CLI and a loopback model endpoint.
+Network inference is explicit and API keys stay in the open window. Notebook
 execution requires a Python environment with `jupyter-client` and `ipykernel`
 (and `IRkernel` for R), configured in Paper Pilot settings. Code runs with your
 local account permissions only when you choose Run.
@@ -46,10 +46,10 @@ Drafts are memory-only. Full/prompts-only/off history rules also apply to new ch
 ## At a glance
 
 - AI chat directly inside the Zotero Reader
-- Two local engine modes: **Codex CLI** and **Claude Code**
+- Choose **Codex CLI**, **Claude Code** or **Antigravity CLI** for local CLI runs
 - Structured paper workbench for brief, compare, contributions, limitations, and follow-ups
 - Structured PDF workspace extraction via **OpenDataLoader PDF**
-- Zero-configuration verified prior-work discovery with official publication evidence and three evidence lanes
+- Verified prior-work discovery with Codex CLI web search, official publication evidence and three evidence lanes
 - **Critical Read** — a reader-first, seven-step paper evaluation workflow with a final report
 - Auto-highlight plus persisted paper-scoped session history
 - **Paper Mastery** — multi-round Socratic comprehension check with a final Markdown learning report
@@ -96,7 +96,7 @@ See [`docs/manual-qa.md`](./docs/manual-qa.md) for the current runtime checklist
 
 - Adds an AI pane to the Zotero reader/item pane
 - Keeps conversations scoped to the active paper
-- Supports per-paper engine switching between Codex CLI and Claude Code
+- Switch between Codex CLI, Claude Code and Antigravity CLI per paper
 - Preserves follow-up continuity within the same paper/session
 - Supports **Past sessions** for reopening, renaming, deleting, and clearing saved sessions for the current paper
 - Uses **New session** to preserve the current session and start a blank draft for the same paper; it asks first when Critical Read or Paper Mastery has progress that the current history setting would not keep
@@ -112,7 +112,7 @@ From PDF selections or annotations, the plugin can seed AI workflows such as:
 
 Select a word or short phrase in a PDF and click **Naver Dictionary**. A separate, modeless Zotero dictionary window shows the matching headword, pronunciation symbols, up to three meanings, and the dictionary source. Inflected words can show their dictionary headword. Keep reading the PDF while the window is open; another lookup updates the same window. Close with **Esc** or **Close dictionary**. **More on Naver** opens the source only when clicked. This online lookup sends only the selected query, starts no AI run, and does not save results to Paper Pilot history. The button accepts up to 80 characters and 8 words. It uses Naver's internal search response, which may change; failures and missing matches are shown in place with a retry option for failures.
 
-To explain a figure or table, click **Explain figure or table** (the dashed-frame chart icon) in the PDF reader toolbar, then drag a box around the figure. Paper Pilot switches Zotero to its Select Area tool for that one selection. When you release the mouse, a separate, modeless Paper Pilot window opens beside the PDF and explains the area: what it shows, how to read it, key points, its role in the paper, and caveats. Each key point is labeled **Visible** (read from the image), **Paper** (stated in the paper), or **Inference**. The reader then returns to its previous tool. While the mode is on, a short notice over the PDF says what to do. Click the button again or press **Esc** to cancel; the mode also ends by itself after two minutes, and the notice says so. To explain an existing area annotation, click **Explain** on its card in the left sidebar, or right-click it and choose **Explain figure or table**. The run uses the paper's engine in read-only analysis mode. Codex CLI receives the image as an attachment; Claude Code opens a copy in its workspace. When Zotero has no cached image of the area, the explanation uses only the caption and page text and says so. **Stop** or closing the window ends the run. Results stay in memory for the current Zotero session and are not saved to history or notes. The area annotation stays in Zotero; delete it as usual if you do not need it.
+To explain a figure or table, click **Explain figure or table** (the dashed-frame chart icon) in the PDF reader toolbar, then drag a box around the figure. Paper Pilot switches Zotero to its Select Area tool for that one selection. When you release the mouse, a separate, modeless Paper Pilot window opens beside the PDF and explains the area: what it shows, how to read it, key points, its role in the paper, and caveats. Each key point is labeled **Visible** (read from the image), **Paper** (stated in the paper), or **Inference**. The reader then returns to its previous tool. While the mode is on, a short notice over the PDF says what to do. Click the button again or press **Esc** to cancel; the mode also ends by itself after two minutes, and the notice says so. To explain an existing area annotation, click **Explain** on its card in the left sidebar, or right-click it and choose **Explain figure or table**. The run uses the paper's engine in read-only analysis mode. Codex CLI receives the image as an attachment. Claude Code opens a workspace copy. Paper Pilot asks Antigravity CLI to inspect a workspace copy, but image reading remains unverified. When Zotero has no cached image of the area, the explanation uses only the caption and page text and says so. **Stop** or closing the window ends the run. Results stay in memory for the current Zotero session and are not saved to history or notes. The area annotation stays in Zotero; delete it as usual if you do not need it.
 
 ### 3. Paper workbench tools
 
@@ -160,7 +160,7 @@ Mastery prompts request strict JSON for questions and evaluations. Reader answer
 
 ### 7. Local workspace artifacts for CLI engines
 
-When you ask a question in **Codex CLI** or **Claude Code** mode, Paper Pilot writes a per-paper workspace so the CLI can inspect local paper context before answering.
+For all three CLI engines, Paper Pilot writes a per-paper workspace so the CLI can inspect local paper context before answering.
 
 Artifacts written for every engine:
 
@@ -184,7 +184,7 @@ When Java 11+ is available, `paper.md` and `paper.json` come from the bundled Op
 | Area              | Current support                                                                                              |
 | ----------------- | ------------------------------------------------------------------------------------------------------------ |
 | Reader chat       | Paper-scoped AI chat inside Zotero Reader                                                                    |
-| Engines           | Codex CLI and Claude Code                                                                                    |
+| Engines           | Codex CLI, Claude Code, Antigravity CLI                                                                      |
 | Paper workbench   | Research brief, compare, contributions, limitations, follow-ups                                              |
 | Discovery         | Agent-inferred fields/venues, official publication verification, three evidence lanes, public review insight |
 | Critical reading  | Seven reader-first steps, dependency invalidation, source-aware final report                                 |
@@ -195,34 +195,43 @@ When Java 11+ is available, `paper.md` and `paper.json` come from the bundled Op
 
 ## Engine modes
 
-| Mode          | Best for                       | Current strengths                                                                               |
-| ------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `Codex CLI`   | workspace-aware paper analysis | local workspace artifacts, resumable runs, model/sandbox/approval controls, optional web search |
-| `Claude Code` | workspace-aware paper Q&A      | local workspace artifacts, model/effort/permission controls, paper-scoped continuity            |
+In v1.0.2 the reader, Research Workspace and Research Studio support all three CLIs. Model availability depends on the installed CLI and your account. Only Codex CLI supports Paper Pilot’s web search and verified prior-work discovery.
+
+| Mode              | Best for                       | Current strengths                                                                               |
+| ----------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `Codex CLI`       | workspace-aware paper analysis | local workspace artifacts, resumable runs, model/sandbox/approval controls, optional web search |
+| `Claude Code`     | workspace-aware paper Q&A      | local workspace artifacts, model/effort/permission controls, paper-scoped continuity            |
+| `Antigravity CLI` | workspace-aware paper Q&A      | sandboxed `agy` runs with a full model ID, including effort where applicable                    |
 
 ### Codex CLI mode
-
-Codex mode is the more workspace-oriented path. The current codebase includes support for:
 
 - executable discovery and validation
 - login/status checks
 - workspace writability checks
-- a bundled Codex model picker with GPT-6.2 Sol and Astra, GPT-6.1 Terra and Sol, and the GPT-6 and GPT-5.6 choices (`gpt-6-astra` is the default). The adjacent reasoning effort picker shows the levels available for the selected model, up to `max` or `ultra`
+- Paper Pilot defaults to [GPT-6.3 Astra](https://learn.chatgpt.com/docs/models) (`gpt-6.3-astra`) with `medium` reasoning. Its optional `persistent` effort can use substantially more tokens. GPT-6.2 Sol and Astra, GPT-6.1 Terra and Sol, GPT-6 and GPT-5.6 remain selectable with their own effort levels.
 - sandbox and approval settings
 - optional web-search toggle
 - resumable follow-up runs tied to the current paper
 
 ### Claude Code mode
 
-Claude Code mode uses the local `claude` CLI in print mode with the same paper workspace artifacts used by the reader chat and workbench flows. The current codebase includes support for:
+Claude Code runs the local `claude` CLI in print mode and reads the same paper workspace as the reader chat and workbench.
 
 - configurable executable path
-- model selection across the Claude Code CLI family aliases (`sonnet` default, plus `opus`, `haiku`, and `fable`), which the installed CLI resolves to the model available for each alias, plus pinned ids `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-1`, `claude-opus-5`, and `claude-sonnet-5`
+- The default alias is `sonnet`. Claude Code also resolves `opus`, `haiku` and `fable`. Pinned IDs include `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` and `claude-fable-5-2` ([Fable 5.2](https://code.claude.com/docs/en/model-config) requires Claude Code 2.1.321+). The older `claude-fable-5-1`, `claude-opus-5` and `claude-sonnet-5` remain selectable.
 - any other model id typed in settings (for example `claude-opus-5-5[1m]` or a Bedrock/Vertex model id) is passed to the CLI unchanged; hand-typed names such as `Opus 5.5` or `claude-opus-5.5` are normalized to `claude-opus-5-5`, keeping a context suffix such as `[1m]`
 - optional effort level (`low`, `medium`, `high`, `xhigh`, or `max`), set in settings or next to the model picker. Saving the model and effort in the engine popover closes the popover. The empty choice keeps the CLI default: settings call it **Claude Code default**, and the picker calls it **default effort**. The level is passed as `--effort` only when the installed CLI's `--help` lists that flag
 - configurable permission mode for chat runs
 - paper-scoped follow-up continuity
 - retrieval/context assembly for the active paper
+
+### Antigravity CLI mode
+
+1. Install [Antigravity CLI](https://antigravity.google/docs/cli/reference/). In a terminal, sign in with `agy login` (CLI 1.5.28+) and run `agy models` to check the IDs available to you.
+2. Select **Antigravity CLI** in Paper Pilot. Set the path to `agy` if needed. The default is `gemini-4-neon-high`. Use the complete model ID, including any effort suffix. There is no separate effort picker.
+3. Leave **Antigravity allowed models** blank for built-in choices, or enter comma-separated IDs. Choices include Gemini 4 Neon, Carbon and Hydrogen, Orchestrator (Neon, Carbon and Argon), and Claude Opus and Sonnet 5.5.
+
+The retired Gemini CLI is a separate integration. A saved `gemini_cli` default still migrates to Codex CLI. Select Antigravity CLI explicitly to use `agy`.
 
 ## How Paper Pilot shapes AI output
 
@@ -256,8 +265,9 @@ See [`docs/prompt-contracts.md`](./docs/prompt-contracts.md) for the exact outpu
 - **npm** for dependency and build workflows
 - **Java 11+** for OpenDataLoader structured PDF extraction; optional when using the attachment-text fallback
 - For reader and Research Workspace AI, at least one authenticated local CLI:
-  - **Codex CLI**, or
+  - **Codex CLI**
   - **Claude Code**
+  - **Antigravity CLI**
 
 Reader and Research Workspace AI require an authenticated local CLI. Studio editing works without one; Studio AI can instead use a compatible loopback model. Java enables structured extraction; attachment text remains the fallback.
 
@@ -295,9 +305,10 @@ Zotero profile directory as a second argument to compare its extraction runtime
 with the bundle.
 Research Workspace artifacts record the admitted CLI model, reasoning level, and
 response language. Source changes invalidate results, and resumed units require
-matching source, context projection, and execution settings. Codex's allowed-model
-preference restricts both the picker and the effective model; an obsolete-only list
-falls back to the current catalog.
+matching source, context projection, and execution settings. Codex’s allowed-model
+list controls the picker and runs. Leave it blank for built-in models or add a
+versioned GPT family ID explicitly. The previous full default list upgrades
+automatically while custom lists and supported pinned models are preserved.
 
 ## Creating a GitHub release
 
@@ -334,10 +345,10 @@ Typical outputs include:
 
 After installing the `.xpi`, this is the fastest way to validate the plugin:
 
-1. Open Zotero settings and configure a local **Codex CLI** or **Claude Code** executable path.
+1. Sign in to your CLI, then set its executable path in Zotero settings if needed.
 2. Open a PDF attachment in Zotero Reader.
 3. Open the **Paper Pilot** pane.
-4. Select **Codex CLI** or **Claude Code**.
+4. Select **Codex CLI**, **Claude Code** or **Antigravity CLI**.
 5. Ask a question about the current paper.
 6. Try one structured workbench action such as **Research brief** or **Compare**.
 
@@ -348,7 +359,8 @@ The preferences UI currently exposes settings across these areas:
 - **General**
 - **Claude Code**
 - **Codex CLI**
-- **Workspace** (workspace root and auto-clean, shared by both engines)
+- **Antigravity CLI**
+- **Workspace** (workspace root and auto-clean, shared by all three engines)
 - **Retrieval** (chunk size, overlap, and top-k sit in a collapsed **Advanced retrieval** group)
 - **Privacy** (one **Session history** choice: **Save prompts and responses**, **Save prompts only**, or **Do not save session history**)
 - **Research Studio** (local compiler paths and Python kernel environment)
@@ -367,7 +379,7 @@ Important current details:
 
 1. Open a PDF in Zotero Reader.
 2. Open the **Paper Pilot** pane.
-3. Choose **Codex CLI** or **Claude Code**.
+3. Select **Codex CLI**, **Claude Code** or **Antigravity CLI**.
 4. Ask a question about the paper.
 5. Optionally use a selection or annotation action to seed the next prompt.
 6. Use the workbench buttons for structured outputs such as brief, compare, contributions, or follow-ups.
@@ -389,6 +401,7 @@ Key source areas:
 - `src/modules/readerPane.ts` — main reader pane UI and workflow wiring
 - `src/modules/codex/` — Codex CLI execution, status, parsing, and command building
 - `src/modules/claude/` — Claude Code execution flow
+- `src/modules/agy/` — Antigravity CLI runs, model options and stream-JSON handling
 - `src/modules/context/` — paper context retrieval and workspace artifact generation
 - `src/modules/researchWorkspace/` — project intake, evidence, multi-paper analysis and persistence
 - `src/modules/studio/` — project documents, assistant, notebooks, compilers, references and bundles
