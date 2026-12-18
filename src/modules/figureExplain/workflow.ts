@@ -3,11 +3,15 @@ import { captureExecutionSettings } from "../ai/executionSettings";
 import { getModeForItem } from "../ai/modeStore";
 import { classifyRunFailure, getEngineLabel } from "../ai/runFailure";
 import { isWorkspaceRunActiveForItem } from "../ai/workspaceRun";
-import { captureRequestContext } from "../context/requestContext";
+import {
+  captureRequestContext,
+  requestContentRevision,
+} from "../context/requestContext";
 import {
   runResearchWorkspaceAnalysis,
   WorkspaceAnalysisRunError,
 } from "../researchWorkspace/analysisRunner";
+import { throwIfPDFReadAborted } from "../tools/pdfReadDeadline";
 import { locateFigureContext, normalizePdfRect } from "./locator";
 import {
   buildFigureExplainQuestion,
@@ -18,6 +22,7 @@ import {
 import { parseFigureExplanationResponse } from "./response";
 import type {
   FigureExplanation,
+  FigureFollowUp,
   FigureLocatorHints,
   FigureRegion,
 } from "./types";
@@ -45,6 +50,7 @@ export interface PreparedFigure {
 
 export interface FigureExplainResult {
   explanation: FigureExplanation;
+  sourceKey: string;
   engineLabel: string;
   hasImage: boolean;
   cached: boolean;
@@ -86,7 +92,7 @@ export async function resolveFigureRegion(
     throw new Error("The selected area annotation no longer exists.");
   if (!isImageAnnotation(annotation))
     throw new Error(
-      "Select the figure or table with Zotero's Select Area tool first.",
+      "Select the figure, table, or equation with Zotero's Select Area tool first.",
     );
   let position: { pageIndex?: unknown; rects?: unknown[] } | undefined;
   try {
@@ -187,14 +193,55 @@ function failureMessage(error: WorkspaceAnalysisRunError) {
     : failure.userMessage;
 }
 
+const SOURCE_CHANGED =
+  "The PDF, selected area, or engine settings changed. Regenerate the explanation before asking another question.";
+
+/** A reused annotation key must not carry a discussion to a different area. */
+async function captureArea(
+  region: FigureRegion,
+  prepared: PreparedFigure,
+  signal?: AbortSignal,
+) {
+  const context = await captureRequestContext({
+    itemID: region.itemID,
+    attachmentID: region.attachmentID,
+    pageIndex: region.pageIndex,
+    pageLabel: region.pageLabel,
+    annotationIDs: [region.annotationKey],
+    signal,
+  });
+  const current = await resolveFigureRegion(region);
+  if (JSON.stringify(region) !== JSON.stringify(current))
+    throw new Error(SOURCE_CHANGED);
+  const image = prepared.imagePath
+    ? await IOUtils.stat(prepared.imagePath).catch(() => {
+        throw new Error(
+          "The selected image is unavailable. Regenerate the explanation.",
+        );
+      })
+    : undefined;
+  throwIfPDFReadAborted(signal);
+  const revision = [
+    context.sourceID,
+    requestContentRevision(context.contentFingerprint),
+    current,
+    prepared.hints,
+    prepared.imagePath,
+    image?.size,
+    image?.lastModified,
+  ];
+  return { context, revision };
+}
+
 /**
- * Runs one read-only analysis for the area. Results stay in memory only and
- * are reused for the same annotation revision and execution settings.
+ * Runs one read-only analysis for the area. The in-memory cache reuses the
+ * initial explanation for the same annotation revision and execution settings.
  */
 export async function explainFigure(params: {
   region: FigureRegion;
   prepared: PreparedFigure;
   force?: boolean;
+  followUp?: FigureFollowUp;
   /**
    * After an abort during preparation, cleanup releases the paper's engine
    * reservation later. Wait this long for it instead of failing as "busy".
@@ -202,25 +249,12 @@ export async function explainFigure(params: {
   reservationWaitMs?: number;
   signal?: AbortSignal;
   onStatus?: (status: string) => void;
+  onStopFailed?: (message: string) => void;
 }): Promise<FigureExplainResult> {
-  const { region, prepared } = params;
+  const { region, prepared, followUp } = params;
   const settings = captureExecutionSettings(getModeForItem(region.itemID));
   const engineLabel = getEngineLabel(settings.mode);
   const hasImage = Boolean(prepared.imagePath);
-  const cacheKey = JSON.stringify([
-    region.libraryID,
-    region.annotationKey,
-    region.dateModified,
-    hasImage,
-    settings.mode,
-    settings.model,
-    settings.reasoningEffort ?? "",
-    settings.responseLanguage,
-  ]);
-  const cache = explanationCache();
-  const cached = params.force ? undefined : cache.get(cacheKey);
-  if (cached)
-    return { explanation: cached, engineLabel, hasImage, cached: true };
 
   const waitUntil = Date.now() + (params.reservationWaitMs ?? 0);
   if (isWorkspaceRunActiveForItem(settings.mode, region.itemID))
@@ -232,13 +266,30 @@ export async function explainFigure(params: {
   )
     await Zotero.Promise.delay(RESERVATION_POLL_MS);
 
-  const requestContext = await captureRequestContext({
-    itemID: region.itemID,
-    attachmentID: region.attachmentID,
-    pageIndex: region.pageIndex,
-    pageLabel: region.pageLabel,
-    annotationIDs: [region.annotationKey],
-  });
+  const { context: requestContext, revision } = await captureArea(
+    region,
+    prepared,
+    params.signal,
+  );
+  const sourceKey = JSON.stringify([revision, settings]);
+  if (followUp && followUp.sourceKey !== sourceKey)
+    throw new Error(SOURCE_CHANGED);
+  const cache = explanationCache();
+  const cached = params.force || followUp ? undefined : cache.get(sourceKey);
+  if (cached)
+    return {
+      explanation: cached,
+      sourceKey,
+      engineLabel,
+      hasImage,
+      cached: true,
+    };
+  // The PNG can be overwritten at the same path during workspace preparation.
+  const assertAreaCurrent = async () => {
+    const current = await captureArea(region, prepared, params.signal);
+    if (sourceKey !== JSON.stringify([current.revision, settings]))
+      throw new Error(SOURCE_CHANGED);
+  };
   let text: string;
   try {
     text = await runResearchWorkspaceAnalysis({
@@ -248,6 +299,7 @@ export async function explainFigure(params: {
       prompt: buildFigureExplainQuestion({
         hasImage,
         responseLanguage: settings.responseLanguage,
+        followUp: Boolean(followUp),
       }),
       outputSchema: FIGURE_EXPLANATION_OUTPUT_SCHEMA,
       workspaceFiles: {
@@ -255,6 +307,7 @@ export async function explainFigure(params: {
           region,
           hints: prepared.hints,
           hasImage,
+          followUp,
         }),
       },
       requestContext,
@@ -262,7 +315,9 @@ export async function explainFigure(params: {
       executionSettings: settings,
       signal: params.signal,
       onStatus: params.onStatus,
-      taskLabel: "a figure explanation",
+      onStopFailed: params.onStopFailed,
+      validateBeforeLaunch: assertAreaCurrent,
+      taskLabel: "a selected area explanation",
     });
   } catch (error) {
     if (error instanceof WorkspaceAnalysisRunError)
@@ -270,12 +325,28 @@ export async function explainFigure(params: {
     throw error;
   }
   const explanation = parseFigureExplanationResponse(text);
-  cache.delete(cacheKey);
-  cache.set(cacheKey, explanation);
+  if (
+    !hasImage &&
+    explanation.keyPoints.some((point) => point.basis === "visual")
+  )
+    throw new Error(
+      "The answer cited visual evidence without an image. Retry with a legible area selection.",
+    );
+  await assertAreaCurrent();
+  const result = {
+    explanation,
+    sourceKey,
+    engineLabel,
+    hasImage,
+    cached: false,
+  };
+  if (followUp) return result;
+  cache.delete(sourceKey);
+  cache.set(sourceKey, explanation);
   while (cache.size > MAX_CACHED_EXPLANATIONS) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
     cache.delete(oldest);
   }
-  return { explanation, engineLabel, hasImage, cached: false };
+  return result;
 }

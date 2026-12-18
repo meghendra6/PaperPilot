@@ -7,7 +7,10 @@ import {
 import { getModeForItem } from "./ai/modeStore";
 import { clearReaderActionDraft, setReaderActionDraft } from "./readerPane";
 import { sessionStore } from "./session/sessionStore";
-import { ensureSelectionPopupStyles } from "./ui/selectionPopup";
+import {
+  buildSelectionPopup,
+  ensureSelectionPopupStyles,
+} from "./ui/selectionPopup";
 import {
   buildDictionaryButton,
   closeDictionaryPopups,
@@ -246,17 +249,6 @@ function buildSelectionActionButton(params: {
   return button;
 }
 
-const SELECTION_ACTIONS = [
-  {
-    label: () => getString("reader-action-find-prior-work"),
-    action: "find-prior-work",
-  },
-  { label: () => getString("reader-action-explain"), action: "explain" },
-  { label: () => getString("reader-action-summarize"), action: "summarize" },
-  { label: () => getString("reader-action-translate"), action: "translate" },
-  { label: () => getString("reader-action-ask-ai"), action: "ask-ai" },
-] as const;
-
 const ANNOTATION_ACTIONS = [
   {
     label: () => getString("reader-action-annotation-ask"),
@@ -273,36 +265,34 @@ const ANNOTATION_ACTIONS = [
 ] as const;
 
 const renderTextSelectionPopup = (event: TextSelectionPopupEvent) => {
-  ensureSelectionPopupStyles(event.doc);
-  const wrapper = event.doc.createElement("div");
-  wrapper.className = "pp-selection-actions";
-  wrapper.setAttribute("role", "group");
-  wrapper.setAttribute("aria-label", "Paper Pilot");
-  const dictionary = buildDictionaryButton(
-    event.doc,
-    event.params.annotation?.text,
-  );
-  if (dictionary) wrapper.append(dictionary);
-  const standaloneWindow = isStandaloneReaderWindow(event.reader);
   // Paper Pilot reads PDF attachments only; EPUB and snapshot readers get
   // the dictionary alone.
+  const { annotation } = event.params;
   const pdfReader = readerType(event.reader) === "pdf";
-  for (const item of pdfReader ? SELECTION_ACTIONS : []) {
-    wrapper.append(
-      buildSelectionActionButton({
-        doc: event.doc,
-        label: item.label(),
-        action: item.action,
-        standaloneWindow,
-        text: event.params.annotation?.text,
-        itemID: eventItemID(event),
-        attachmentID: event.reader?._item?.id ?? event.reader?.itemID,
-        pageIndex: event.params.annotation?.position?.pageIndex,
-        pageLabel: event.params.annotation?.pageLabel,
-      }),
-    );
-  }
-  event.append(wrapper);
+  const dictionary = buildDictionaryButton(event.doc, annotation?.text);
+  if (!pdfReader && !dictionary) return;
+  ensureSelectionPopupStyles(event.doc);
+  const standaloneWindow = isStandaloneReaderWindow(event.reader);
+  const makeAction = (action: ReaderActionName) =>
+    buildSelectionActionButton({
+      doc: event.doc,
+      label: getString(`reader-action-${action}`),
+      action,
+      standaloneWindow,
+      text: annotation?.text,
+      itemID: eventItemID(event),
+      attachmentID: event.reader?._item?.id ?? event.reader?.itemID,
+      pageIndex: annotation?.position?.pageIndex,
+      pageLabel: annotation?.pageLabel,
+    });
+  event.append(
+    buildSelectionPopup({
+      doc: event.doc,
+      dictionary,
+      makeAction: pdfReader ? makeAction : undefined,
+      moreLabel: getString("reader-action-more"),
+    }),
+  );
 };
 
 const createAnnotationContextMenu = (event: AnnotationContextMenuEvent) => {

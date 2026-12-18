@@ -68,6 +68,7 @@ export function createChatTools(params: {
   onResult(result: ChatSearchResult): Promise<void>;
   onSearchClose(): boolean | void | Promise<boolean | void>;
   onSummary(): Promise<void>;
+  onReading?(summaryButton: HTMLButtonElement): void;
   /** Wait after the last keystroke before searching. Tests pass 0. */
   searchDelayMs?: number;
 }) {
@@ -126,15 +127,11 @@ export function createChatTools(params: {
   const length = doc.createElement("select");
   length.className = "pp-chat-length";
   length.setAttribute("aria-label", "Response length");
+  length.title = "Response length";
   for (const value of ["short", "default", "detailed"] as const) {
     const option = doc.createElement("option");
     option.value = value;
-    option.textContent =
-      value === "default"
-        ? "Default length"
-        : value === "short"
-          ? "Short answer"
-          : "Detailed answer";
+    option.textContent = value[0].toUpperCase() + value.slice(1);
     length.append(option);
   }
   length.value = params.getLength();
@@ -308,7 +305,16 @@ export function createChatTools(params: {
     } else closeSearch();
   });
   searchButton.setAttribute("aria-expanded", "false");
-  bar.append(actionButton, length, searchButton, summary);
+  const reading = button("Resume", () => params.onReading?.(summary));
+  reading.title =
+    "Return to the last question, reopen its PDF page or summarize the chat";
+  reading.hidden = true;
+  bar.append(
+    actionButton,
+    length,
+    searchButton,
+    params.onReading ? reading : summary,
+  );
   const status = doc.createElement("div");
   status.className = "pp-chat-context-status";
   status.setAttribute("role", "status");
@@ -337,6 +343,10 @@ export function createChatTools(params: {
   params.input.addEventListener("keydown", onKey);
   return {
     root,
+    showReading: () => params.onReading?.(summary),
+    setReadingAvailable(available: boolean) {
+      reading.hidden = !available;
+    },
     setStatus(text: string) {
       status.textContent = text;
     },

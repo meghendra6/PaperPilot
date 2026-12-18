@@ -1,7 +1,13 @@
 /** PDF user-space rectangle `[left, bottom, right, top]` in points. */
 export type PdfRect = readonly [number, number, number, number];
 
-export type FigureKind = "table" | "chart" | "diagram" | "image" | "other";
+export type FigureKind =
+  | "table"
+  | "chart"
+  | "diagram"
+  | "image"
+  | "equation"
+  | "other";
 
 /** Where a statement comes from: the pixels, the paper text, or the model. */
 export type FigureEvidenceBasis = "visual" | "paper-text" | "inference";
@@ -44,4 +50,17 @@ export interface FigureExplanation {
   keyPoints: FigureKeyPoint[];
   paperContext: string;
   caveats: string[];
+}
+
+export interface FigureTurn {
+  question: string;
+  answer: FigureExplanation;
+}
+
+/** Kept only in the open area window. Never used as paper evidence. */
+export interface FigureFollowUp {
+  sourceKey: string;
+  initial: FigureExplanation;
+  recent: readonly FigureTurn[];
+  question: string;
 }

@@ -142,6 +142,9 @@ export type FluentMessageId =
   | 'reader-action-explain'
   | 'reader-action-explain-figure'
   | 'reader-action-find-prior-work'
+  | 'reader-action-more'
+  | 'reader-action-show-evidence'
   | 'reader-action-summarize'
+  | 'reader-action-trace-concept'
   | 'reader-action-translate'
   | 'research-workspace-open-menuitem';

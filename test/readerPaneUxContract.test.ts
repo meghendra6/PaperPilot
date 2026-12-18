@@ -277,13 +277,13 @@ test("a finished Critical Read step opens its result", () => {
   );
 });
 
-test("Clear cards confirms and persists, and Focus chat keeps its name", () => {
+test("Clear cards confirms and persists, and tools expose their expanded state", () => {
   assert.match(
     readerPaneSource,
     /clearWorkbenchButton\.addEventListener\("click", async \(\) => \{[\s\S]*?confirmDestructive\([\s\S]*?persistActiveSession/,
   );
-  assert.doesNotMatch(readerPaneSource, /"Show workbench"/);
-  assert.match(paneStyleSource, /\.pp-chat-focus\[aria-pressed="true"\]/);
+  assert.match(readerPaneSource, /createToolsToggle\(/);
+  assert.match(paneStyleSource, /\.pp-reading-tools\[aria-expanded="true"\]/);
 });
 
 test("the draft card does not expose internal attachment IDs", () => {
