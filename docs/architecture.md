@@ -193,6 +193,13 @@ The local preview script uses the packaged browser assets and the same repositor
 AI service/runner and kernel broker with Node I/O. Preview proof does not establish
 the privileged Zotero bridge, installed XPI behavior, or Word interoperability.
 
+The pane opens with a reading view. `ui/reading.ts` owns the Tools disclosure,
+the empty conversation actions, passage follow-ups and the Resume panel.
+Tools hides the section stack and its resize handle together while preserving
+the saved state of the three inner sections. Paper overview opens Workbench
+and uses the existing Research brief action. Explicit requests to open a
+workflow reveal its section.
+
 The pane itself uses a bounded flex column. `ui/paneHeader.ts` owns the compact
 engine/model header and its settings popover, while `ui/collapsibleSection.ts`
 owns the accessible Workbench, Related papers (with Find verified prior work),
@@ -234,6 +241,27 @@ precedence until reset. `ui/chatSearchReturn.ts` retains a temporary in-memory
 return snapshot when visiting saved search results, including draft-only sessions
 that are intentionally absent from disk history.
 
+### Reading actions and resuming a paper
+
+`ui/selectionPopup.ts` groups PDF actions into a primary row and an
+overflow disclosure. The selection draft keeps its attachment and page.
+`context/requestContext.ts` appends `readerActionPrompt.ts` guidance for
+exact Explain, Trace concept and Show evidence questions in ordinary chat
+with selected text or annotation quotes. Chat bubbles show a short excerpt
+and page for these actions. The request snapshot retains the complete
+question and attached text for editing and retries. The latest explanation's follow-up
+buttons pass the stored request context with a separate question. These
+controls leave the composer's text and selection alone.
+
+Resume reading uses the newest saved session with messages for this paper
+when history is enabled. It uses the same guarded transition as Past sessions.
+Resume derives the last question, excerpt and recorded page from the active
+session. The page link revalidates the original PDF before navigation.
+Displaying a saved recap requires the matching source, fingerprint and
+assistant message as well as permission to retain assistant state.
+Only an explicit Summarize chat request calls a model for a recap. No
+additional reading log or inferred progress is stored.
+
 ## Selection dictionary lookup
 
 `dictionaryLookup.ts` bounds the selected query and parses Naver's internal
@@ -262,9 +290,9 @@ Paper Pilot persistence. Source links open externally only on explicit clicks.
 
 ## Figure and table explanation
 
-Readers select a figure or table with Zotero's native Select Area tool, which
-creates an image annotation. The primary entry point is the **Explain figure or
-table** button that `readerActions.ts` adds to PDF reader toolbars through the
+Readers select a figure, table, or equation with Zotero's native Select Area tool, which
+creates an image annotation. The primary entry point is the **Explain figure, table, or
+equation** button that `readerActions.ts` adds to PDF reader toolbars through the
 `renderToolbar` event. `ui/figureExplainTool.ts` arms one selection per reader:
 it switches the internal reader to the area tool, registers an item notifier
 while any reader is armed, and opens the explanation for the next image
@@ -273,7 +301,7 @@ holds the pure matching rule; `dateAdded` keeps older synced or imported areas
 out). It then restores the previous tool. A second click, Esc, a two-minute
 expiry, or closing the reader cancels the mode, and add-on shutdown disarms
 every reader.
-Existing area annotations are reachable through **Explain figure or table** in
+Existing area annotations are reachable through **Explain figure, table, or equation** in
 the annotation context menu (exactly one image annotation) and an **Explain**
 button on image-annotation cards (`renderSidebarAnnotationHeader`).
 
@@ -314,8 +342,21 @@ it with its read tool. Antigravity receives the relative path and must report
 when it cannot view the image. Without an image, the prompt switches to a text-only
 contract. `figureExplain/response.ts` validates the JSON, and the window renders
 text nodes only. Explanations stay in memory per annotation revision and
-execution settings (`addon.data.figureExplanations`, at most 24 entries). They
-are not written to session history, notes, or Research Workspace artifacts.
+execution settings (`addon.data.figureExplanations`, at most 24 entries).
+
+The area window accepts follow-up questions on the same chart, table, equation
+or other area. Each request rechecks the attachment, annotation, image revision
+and execution settings before reusing the initial explanation. The runner
+rechecks the PDF, area and PNG after staging inputs and again before accepting
+the result. An attachment version change alone is allowed when all v1 file
+metadata is known and unchanged. The initial answer and up to three recent
+exchanges travel in `figure-request.json`.
+Only the initial answer is cached. Changing the selection, regenerating or
+closing the window discards follow-up context. Paper Pilot does not add this
+discussion to chat history, notes or Research Workspace artifacts. Workspace
+cleanup and external CLI retention still apply. If process termination cannot
+be confirmed, the active request shows the reservation warning even when
+cleanup fails after cancellation.
 
 ## Integrated Research Workspace boundary
 

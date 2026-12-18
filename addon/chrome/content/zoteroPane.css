@@ -345,7 +345,7 @@
 
 /* Pressed toggles: the active engine and Focus chat. */
 .pp-pane-header__mode-actions .pp-btn[aria-pressed="true"],
-.pp-chat-focus[aria-pressed="true"] {
+.pp-reading-tools[aria-expanded="true"] {
   background: var(--pp-bg-accent);
   color: var(--pp-text-accent);
   border-color: var(--pp-accent);
@@ -765,10 +765,55 @@
 }
 
 .pp-chat-help__title {
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
   margin-bottom: 4px;
   color: var(--pp-text-primary);
   font-size: var(--pp-font-size-base);
   font-weight: 600;
+}
+
+.pp-reading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-block-start: 8px;
+}
+
+.pp-reading-actions .pp-btn {
+  min-width: 0;
+  min-height: 25px;
+  padding: 3px 7px;
+  font-size: var(--pp-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.pp-reading-followups {
+  border-top: 1px solid var(--pp-border-light);
+  padding-block-start: 6px;
+}
+
+.pp-reading-followups .pp-btn {
+  color: var(--pp-text-accent);
+}
+
+.pp-reading-passage,
+.pp-reading-recap {
+  margin: 6px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--pp-font-size-sm);
+  line-height: 1.5;
+}
+
+.pp-reading-passage {
+  color: var(--pp-text-secondary);
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--pp-border-medium);
 }
 
 .pp-chat-help__body {
@@ -4502,6 +4547,14 @@ button.pprw-render-evidence-link {
   padding-inline-end: 30px;
   cursor: pointer;
 }
+@container paper-pilot (max-width: 380px) {
+  .pp-chat-tools__bar .pp-btn {
+    padding-inline: 6px;
+  }
+  .pp-chat-tools__bar .pp-chat-length {
+    padding-inline-start: 6px;
+  }
+}
 .pp-chat-tools__bar .pp-chat-length:hover {
   background-color: color-mix(
     in srgb,
@@ -4534,8 +4587,8 @@ button.pprw-render-evidence-link {
   line-height: 18px;
   white-space: nowrap;
 }
-/* Focus chat sits in the pane header next to the borderless "+". */
-.pp-chat-focus {
+/* Keep the reading area clear until the reader opens Tools. */
+.pp-reading-tools {
   min-height: 26px;
   padding: 3px 11px;
   border-radius: var(--pp-radius-pill);
@@ -4635,6 +4688,14 @@ button.pprw-render-evidence-link {
   flex-wrap: wrap;
   gap: 5px;
   font-size: var(--pp-font-size-xs);
+}
+/* Emphasize actual attached passages, keep a plain PDF label quiet. */
+#paper-pilot-draft[data-selection="false"] {
+  padding: 0 5px;
+  margin-bottom: 4px;
+  background: transparent;
+  color: var(--pp-text-secondary);
+  border: none;
 }
 .pp-chat-source {
   max-width: 100%;

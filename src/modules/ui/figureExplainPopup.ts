@@ -1,11 +1,14 @@
 import { DialogHelper } from "zotero-plugin-toolkit";
 import { getString } from "../../utils/locale";
 import { figureWindowPosition } from "../figureExplain/explainMode";
+import { FIGURE_LIMITS } from "../figureExplain/prompt";
 import type {
   FigureEvidenceBasis,
   FigureExplanation,
+  FigureFollowUp,
   FigureKind,
   FigureRegion,
+  FigureTurn,
 } from "../figureExplain/types";
 import {
   explainFigure,
@@ -20,7 +23,7 @@ declare const IOUtils: any;
 
 const ROOT_ID = "paperpilot-figure-window";
 const HTML_NS = "http://www.w3.org/1999/xhtml";
-const WINDOW_TITLE = "Figure explanation · Paper Pilot";
+const WINDOW_TITLE = "Explain selection · Paper Pilot";
 const WINDOW_SIZE = { width: 500, height: 660 };
 /** A request this soon after an abort may find the reservation still held. */
 const RECENT_ABORT_MS = 60_000;
@@ -35,6 +38,7 @@ const KIND_LABELS: Record<FigureKind, string> = {
   chart: "Chart",
   diagram: "Diagram",
   image: "Image",
+  equation: "Equation",
   other: "Page area",
 };
 
@@ -100,7 +104,8 @@ const STYLE = `
     display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
   .figure-preview figcaption:empty { display: none; }
   .figure-no-image { margin: 0; font-size: 12px; color: GrayText; }
-  .figure-status { display: flex; align-items: center; gap: 8px; margin: 12px 18px 0; padding: 7px 10px;
+  .figure-status { display: flex; align-items: center; gap: 8px; margin: 0 18px 10px; padding: 7px 10px;
+    max-height: 35%; overflow-y: auto;
     border-radius: 6px; font-size: 12px; background: color-mix(in srgb, Highlight 10%, Canvas); }
   .figure-status[hidden] { display: none; }
   .figure-status--error { background: color-mix(in srgb, #d70022 14%, Canvas); }
@@ -112,6 +117,15 @@ const STYLE = `
   @keyframes figure-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .figure-spinner { animation: none; border-right-color: Highlight; } }
   .figure-body { padding: 2px 18px 16px; }
+  .figure-body article + article { margin-top: 18px; border-top: 1px solid color-mix(in srgb, GrayText 30%, transparent); }
+  .figure-question { font-size: 14px; }
+  .figure-composer { display: flex; gap: 8px; align-items: center; padding: 0 18px 10px; }
+  .figure-composer[hidden] { display: none; }
+  .figure-composer textarea { flex: 1; min-width: 0; resize: none; font: inherit; padding: 6px 8px;
+    border: 1px solid GrayText; border-radius: 5px; background: Field; color: FieldText; }
+  .figure-composer textarea::placeholder { color: color-mix(in srgb, FieldText 70%, Field); opacity: 1; }
+  .figure-composer button { padding: 6px 12px; }
+  button:disabled { color: GrayText; cursor: default; }
   h2 { margin: 14px 0 4px; font-size: 15px; line-height: 1.35; }
   .figure-summary { margin: 0; font-size: 14px; }
   h3 { margin: 16px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em;
@@ -134,7 +148,7 @@ const STYLE = `
     background: ButtonFace; color: ButtonText; border: 1px solid GrayText; border-radius: 5px; }
   button:hover:not(:disabled) { border-color: Highlight; }
   button:active:not(:disabled) { background: Highlight; color: HighlightText; }
-  button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
   button[hidden] { display: none; }
 `;
 
@@ -150,15 +164,28 @@ function renderSection(doc: Document, heading: string, content: Node) {
   return section;
 }
 
-function renderExplanation(doc: Document, explanation: FigureExplanation) {
+function renderExplanation(
+  doc: Document,
+  explanation: FigureExplanation,
+  question?: string,
+) {
   const article = element(doc, "article");
   article.append(
-    element(doc, "h2", explanation.title || FALLBACK_HEADING),
+    element(
+      doc,
+      "h2",
+      question || explanation.title || FALLBACK_HEADING,
+      question ? "figure-question" : "",
+    ),
     element(doc, "p", explanation.summary, "figure-summary"),
   );
   if (explanation.howToRead.length)
     article.append(
-      renderSection(doc, "How to read", renderList(doc, explanation.howToRead)),
+      renderSection(
+        doc,
+        explanation.kind === "equation" ? "Symbols and steps" : "How to read",
+        renderList(doc, explanation.howToRead),
+      ),
     );
   const points = element(doc, "ul", "", "figure-points");
   for (const point of explanation.keyPoints) {
@@ -212,7 +239,7 @@ function mountFigureWindow(state: FigureExplainWindowState) {
   const meta = element(doc, "div", "", "figure-meta");
   const headingGroup = element(doc, "div", "", "figure-heading");
   headingGroup.append(
-    element(doc, "div", "Paper Pilot · Figure explanation", "figure-eyebrow"),
+    element(doc, "div", "Paper Pilot · Explain selection", "figure-eyebrow"),
     heading,
     meta,
   );
@@ -242,17 +269,38 @@ function mountFigureWindow(state: FigureExplainWindowState) {
 
   const body = element(doc, "div", "", "figure-body");
   body.setAttribute("aria-live", "polite");
-  // Image, status, and explanation scroll together, so a long answer gets
-  // the whole window height once the reader scrolls past the image.
+  // Keep Stop reachable even when a long answer is scrolled to the bottom.
   const scroll = element(doc, "main", "", "figure-scroll");
-  scroll.append(preview, status, body);
+  scroll.append(preview, body);
+  const composer = element(doc, "div", "", "figure-composer");
+  composer.hidden = true;
+  const input = element(doc, "textarea");
+  input.rows = 2;
+  input.maxLength = FIGURE_LIMITS.question;
+  input.placeholder = "Ask about this selection…";
+  input.setAttribute("aria-label", "Follow-up question about this selection");
+  const ask = button(doc, "Ask");
+  ask.title = "Send with Enter. Shift+Enter adds a line.";
+  composer.append(input, ask);
   const footerText = element(doc, "div", "", "figure-footer-text");
   const regenerate = button(doc, "Regenerate");
-  regenerate.title = "Run the explanation again instead of reusing it";
+  regenerate.title = "Start a fresh explanation and clear follow-up questions";
   const footer = element(doc, "footer", "", "figure-footer");
   footer.append(footerText, regenerate);
-  root.replaceChildren(header, scroll, footer);
+  root.replaceChildren(header, scroll, status, composer, footer);
 
+  let discussion:
+    | {
+        region: FigureRegion;
+        prepared: PreparedFigure;
+        initial: FigureExplainResult;
+        recent: FigureTurn[];
+      }
+    | undefined;
+  const syncAsk = () => {
+    ask.disabled = input.readOnly || !input.value.trim();
+  };
+  input.addEventListener("input", syncAsk);
   let active = true;
   let generation = 0;
   let controller: AbortController | undefined;
@@ -285,7 +333,7 @@ function mountFigureWindow(state: FigureExplainWindowState) {
     status.classList.toggle("figure-status--error", mode === "error");
     statusText.textContent = text;
     stop.hidden = mode !== "running";
-    retry.hidden = mode === "running";
+    retry.hidden = mode === "running" || Boolean(discussion);
     if (mode !== "running") {
       stopTimer();
       elapsed.textContent = "";
@@ -307,8 +355,9 @@ function mountFigureWindow(state: FigureExplainWindowState) {
     prepared: PreparedFigure,
     isCurrent: () => boolean,
   ) => {
-    if (prepared.hints.label) heading.textContent = prepared.hints.label;
-    caption.textContent = prepared.hints.caption ?? "";
+    caption.textContent = prepared.hints.caption
+      ? `Nearby text · ${prepared.hints.caption}`
+      : "";
     releaseImage();
     preview.hidden = false;
     if (!prepared.imagePath) {
@@ -334,28 +383,57 @@ function mountFigureWindow(state: FigureExplainWindowState) {
       image.src = url;
       preview.replaceChildren(image, caption);
     } catch (error) {
+      if (!isCurrent()) return;
       Zotero.logError(
         error instanceof Error ? error : new Error(String(error)),
       );
       preview.replaceChildren(caption);
     }
   };
-  const showResult = (region: FigureRegion, result: FigureExplainResult) => {
+  const showResult = (
+    region: FigureRegion,
+    prepared: PreparedFigure,
+    result: FigureExplainResult,
+    question?: string,
+  ) => {
     const { explanation } = result;
-    const title = explanation.label || heading.textContent || FALLBACK_HEADING;
-    heading.textContent = title;
-    meta.textContent = `Page ${region.pageLabel} · ${KIND_LABELS[explanation.kind]}`;
-    doc.title = `${title} · ${WINDOW_TITLE}`;
-    body.replaceChildren(renderExplanation(doc, explanation));
-    scroll.scrollTop = 0;
+    const article = renderExplanation(doc, explanation, question);
+    if (question && discussion) {
+      discussion.recent.push({ question, answer: explanation });
+      if (discussion.recent.length > FIGURE_LIMITS.recentTurns) {
+        discussion.recent.shift();
+        body.children[1]?.remove();
+      }
+      body.append(article);
+      article.scrollIntoView({ block: "start" });
+      input.value = "";
+      input.focus();
+    } else {
+      discussion = { region, prepared, initial: result, recent: [] };
+      const kind = KIND_LABELS[explanation.kind];
+      const title =
+        explanation.kind === "equation" && explanation.label.startsWith("(")
+          ? `${kind} ${explanation.label}`
+          : explanation.label || kind;
+      heading.textContent = title;
+      meta.textContent = `Page ${region.pageLabel}${title.startsWith(kind) ? "" : ` · ${kind}`}`;
+      doc.title = `${title} · ${WINDOW_TITLE}`;
+      if (explanation.kind === "equation") caption.textContent = "";
+      body.replaceChildren(article);
+      scroll.scrollTop = 0;
+    }
     status.hidden = true;
     stopTimer();
     footerText.textContent = [
       result.engineLabel,
-      result.hasImage ? "Selected image and paper text" : "Text only",
-      result.cached ? "Reused from this session" : "Not saved",
+      result.hasImage ? "Image supplied" : "Text only",
+      question
+        ? `Last ${FIGURE_LIMITS.recentTurns} questions only`
+        : result.cached
+          ? "Reused from this session"
+          : "Not in chat history",
     ].join(" · ");
-    regenerate.hidden = false;
+    composer.hidden = false;
   };
 
   const execute = async (
@@ -363,47 +441,69 @@ function mountFigureWindow(state: FigureExplainWindowState) {
     target: FigureExplainTarget,
     signal: AbortSignal,
     force: boolean,
+    followUp?: FigureFollowUp,
   ) => {
     const isCurrent = () => active && current === generation;
+    let stopFailed = false;
     inFlight = true;
     setStatus("Reading the selected area…");
     startTimer();
     try {
-      const region = await resolveFigureRegion(target);
+      // A follow-up stays bound to the original selection, even if the
+      // active reader changes. The workflow rechecks its revision.
+      const prior = followUp ? discussion : undefined;
+      const region = prior?.region ?? (await resolveFigureRegion(target));
       if (!isCurrent()) return;
-      showRegion(region);
-      const prepared = await prepareFigure(region);
+      if (signal.aborted) throw new Error("Stopped.");
+      if (!prior) showRegion(region);
+      const prepared = prior?.prepared ?? (await prepareFigure(region));
       if (!isCurrent()) return;
-      await showPrepared(prepared, isCurrent);
+      if (!followUp) await showPrepared(prepared, isCurrent);
       if (signal.aborted) throw new Error("Stopped.");
       const result = await explainFigure({
         region,
         prepared,
         force,
+        followUp,
         reservationWaitMs:
           Date.now() - lastFigureAbortAt < RECENT_ABORT_MS
             ? RESERVATION_WAIT_MS
             : 0,
         signal,
         onStatus: (text) => {
-          if (isCurrent()) setStatus(text);
+          if (isCurrent() && !signal.aborted && inFlight && !stopFailed)
+            setStatus(text);
+        },
+        onStopFailed: (text) => {
+          if (!isCurrent()) return;
+          stopFailed = true;
+          setStatus(text, "error");
         },
       });
       // A result that lands after Stop must not replace the stopped state.
-      if (isCurrent()) {
+      if (isCurrent() && !stopFailed) {
         if (signal.aborted) setStatus("Stopped.", "idle");
-        else showResult(region, result);
+        else showResult(region, prepared, result, followUp?.question);
       }
     } catch (error) {
-      if (!isCurrent()) return;
+      if (!isCurrent() || stopFailed) return;
       if (signal.aborted) setStatus("Stopped.", "idle");
       else setStatus(errorMessage(error), "error");
     } finally {
       inFlight = false;
+      if (isCurrent()) {
+        controller = undefined;
+        input.readOnly = false;
+        syncAsk();
+        regenerate.hidden = !discussion;
+      }
     }
   };
 
   const resetView = () => {
+    discussion = undefined;
+    composer.hidden = true;
+    input.value = "";
     heading.textContent = FALLBACK_HEADING;
     meta.textContent = "";
     doc.title = WINDOW_TITLE;
@@ -422,11 +522,20 @@ function mountFigureWindow(state: FigureExplainWindowState) {
 
   // A new request stops the previous run and waits for its cleanup, because
   // the engine slot for the paper stays reserved until then.
-  const request = (target: FigureExplainTarget, force = false) => {
+  const request = (
+    target: FigureExplainTarget,
+    force = false,
+    followUp?: FigureFollowUp,
+  ) => {
     state.target = target;
     const current = ++generation;
     abortCurrent();
-    resetView();
+    if (followUp) {
+      input.readOnly = true;
+      syncAsk();
+      regenerate.hidden = true;
+      stop.disabled = false;
+    } else resetView();
     const previous = running;
     running = previous
       .then(async () => {
@@ -435,7 +544,7 @@ function mountFigureWindow(state: FigureExplainWindowState) {
         const run = new win.AbortController();
         controller = run;
         startedGeneration = current;
-        await execute(current, target, run.signal, force);
+        await execute(current, target, run.signal, force, followUp);
       })
       .catch((error) =>
         Zotero.logError(
@@ -443,6 +552,23 @@ function mountFigureWindow(state: FigureExplainWindowState) {
         ),
       );
   };
+
+  const submitQuestion = () => {
+    const question = input.value.trim();
+    if (!question || !discussion || input.readOnly || !active) return;
+    request(state.target, false, {
+      question,
+      initial: discussion.initial.explanation,
+      sourceKey: discussion.initial.sourceKey,
+      recent: discussion.recent,
+    });
+  };
+  ask.addEventListener("click", submitQuestion);
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    submitQuestion();
+  });
 
   stop.addEventListener("click", () => {
     abortCurrent();

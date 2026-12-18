@@ -41,6 +41,7 @@ export interface ChatMessageOptions {
   actions?: ChatMessageActions;
   onCitation?: ChatMessageActions["onCitation"];
   sourceCheck?: Promise<void>;
+  renderFollowUps?: (target: HTMLElement) => void;
 }
 
 function resolveDocument(node: { ownerDocument?: Document | null }): Document {
@@ -471,6 +472,7 @@ export function addMessage(
       }, 1500);
     });
     messageFooters.set(messageDiv, footer);
+    options.renderFollowUps?.(messageDiv);
     footer.appendChild(copyBtn);
     messageDiv.appendChild(footer);
   }

@@ -54,6 +54,10 @@ interface ResearchWorkspaceAnalysisParams {
   executionSettings?: ExecutionSettings;
   signal?: AbortSignal;
   onStatus?: (status: string) => void;
+  /** Recheck mutable inputs after staging and before running the CLI. */
+  validateBeforeLaunch?: () => Promise<void>;
+  /** May fire after cancellation if a deferred stop could not be confirmed. */
+  onStopFailed?: (message: string) => void;
   /** Names the task in the busy message; defaults to Research Workspace. */
   taskLabel?: string;
 }
@@ -91,6 +95,10 @@ async function runAnalysis(
   let started: Awaited<ReturnType<typeof startWorkspaceTextRun>> | undefined;
   let completed = false;
   const deadline = Date.now() + RUN_TIMEOUT_MS;
+  const reportStopFailure = () =>
+    (params.onStopFailed ?? params.onStatus)?.(
+      `${engineLabel} could not be stopped. The paper remains reserved until Zotero restarts.`,
+    );
 
   try {
     params.onStatus?.(`Starting ${engineLabel}…`);
@@ -115,10 +123,11 @@ async function runAnalysis(
         projectID && projectCleanup
           ? (path) => projectCleanup.register(projectID, path, mode)
           : undefined,
-      onWorkspaceWillLaunch:
-        projectID && projectCleanup
-          ? (path) => projectCleanup.markLaunching(projectID, path)
-          : undefined,
+      onWorkspaceWillLaunch: async (path) => {
+        if (params.validateBeforeLaunch) await params.validateBeforeLaunch();
+        if (projectID && projectCleanup)
+          await projectCleanup.markLaunching(projectID, path);
+      },
       onWorkspaceProcessStopped:
         projectID && projectCleanup
           ? (path) => projectCleanup.confirmStopped(projectID, path)
@@ -136,10 +145,7 @@ async function runAnalysis(
         releaseReservationAfterConfirmedCleanup(
           cleanup,
           () => releaseWorkspaceRunReservation(params.itemID, reservationToken),
-          () =>
-            params.onStatus?.(
-              `${engineLabel} could not be stopped; the paper remains reserved until Zotero restarts.`,
-            ),
+          reportStopFailure,
         );
       },
     });
@@ -194,9 +200,7 @@ async function runAnalysis(
             });
         } catch {
           releaseReservation = false;
-          params.onStatus?.(
-            `${engineLabel} could not be stopped; the paper remains reserved until Zotero restarts.`,
-          );
+          reportStopFailure();
         }
       }
       if (completed || releaseReservation) {

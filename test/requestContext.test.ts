@@ -1,4 +1,8 @@
 import { test } from "node:test";
+import {
+  buildReaderActionQuestion,
+  readerActionGuidance,
+} from "../src/modules/readerActionPrompt";
 import * as assert from "node:assert/strict";
 import {
   buildRequestSelection,
@@ -178,6 +182,60 @@ test("ambiguous parent, wrong paper and unavailable annotations fail before mode
       () => captureRequestContext({ itemID: 1, attachmentID: 22 }),
       /does not belong/,
     );
+  } finally {
+    env.restore();
+  }
+});
+
+test("reader guidance reaches only selection chat and keeps the exact PDF, length and language", async () => {
+  const env = install();
+  try {
+    const context = await captureRequestContext({
+      itemID: 1,
+      attachmentID: 22,
+      annotationIDs: ["NOTE_B"],
+    });
+    const actions = ["explain", "trace-concept", "show-evidence"] as const;
+    for (const [index, mode] of (
+      ["codex_cli", "agy_cli", "claude_code"] as const
+    ).entries()) {
+      const question = buildReaderActionQuestion(actions[index]).question;
+      const guidance = readerActionGuidance(question);
+      assert.ok(guidance);
+      const input = {
+        itemID: 1,
+        sessionId: "reading",
+        question,
+        requestContext: context,
+        settings: { mode, model: "test", responseLanguage: "Korean" as const },
+        responseLength: "short" as const,
+        timings: { preparingAt: 1 },
+      };
+      const run = await prepareRunInput(input);
+      assert.ok(run.promptPreview.includes(guidance));
+      assert.match(run.promptPreview, /paperpilotChatVersion/);
+      assert.match(run.promptPreview, /Respond in Korean/);
+      assert.match(run.promptPreview, /Response length: short/);
+      assert.doesNotMatch(run.promptPreview, /PDF B selected quote|My concern/);
+      assert.equal(
+        JSON.parse(run.files["selection.json"]).selectedText,
+        "PDF B selected quote",
+      );
+      assert.match(run.files["paper.md"], /PDF B text/);
+      assert.ok(
+        !(
+          await prepareRunInput({ ...input, includeConversation: false })
+        ).promptPreview.includes(guidance),
+      );
+      assert.ok(
+        !(
+          await prepareRunInput({
+            ...input,
+            requestContext: { ...context, annotations: [] },
+          })
+        ).promptPreview.includes(guidance),
+      );
+    }
   } finally {
     env.restore();
   }

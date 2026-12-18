@@ -43,8 +43,10 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 
 ### Reader pane redesign — Phase B layout and density
 
-- [ ] Confirm the always-visible chrome is one integrated engine/model header, three disclosure headers, optional compact run status, chat history, and the composer
-- [ ] Confirm Workbench starts expanded while Find verified prior work and Past sessions start collapsed on a fresh profile
+- [ ] Confirm the reader opens with the engine/model header, Tools, conversation and composer. Workbench, Related papers, Past sessions and the workspace resize handle should all be hidden
+- [ ] Open **Tools**. Confirm Workbench starts expanded while Related papers and Past sessions start collapsed on a fresh profile. Hide the tools and run **Paper overview** from the empty conversation. It should reveal Research brief
+- [ ] After a selection explanation, type a draft and change the PDF selection. Try **Simpler**, **Example**, **Math** and **Evidence**. Each should use the original source and preserve the draft
+- [ ] Save a chat and start a blank session. **Resume reading** should reopen the latest saved conversation for the same paper without a model call. Use **Resume** in an active conversation to check the previous question, quote, page, answer and any recap. Replace the attachment and verify the old link refuses to jump. Repeat with history off and prompts-only
 - [ ] Toggle all three disclosures with mouse, Enter, and Space; restart Zotero and confirm their state persists
 - [ ] Complete a workbench or related-papers action while its section is collapsed and confirm only its summary/update dot changes—the section must not open itself
 - [ ] Open the engine/model popover, switch each engine, click a model/effort option with the mouse, and confirm the popover stays open while you pick; click Save and confirm the preference persists, the popover closes, focus returns to its trigger, and the header chip shows the saved model and effort; repeat with keyboard selection
@@ -143,7 +145,8 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 ## 3. Reader actions
 
 - [ ] Select text in the PDF
-- [ ] Confirm selection popup shows five distinct bordered AI buttons with visible spacing, hover, and keyboard focus in light and dark reader themes
+- [ ] Check Explain, Translate, Ask AI and ⋯ in both themes. Expand ⋯ by keyboard, check Summarize, Trace concept, Show evidence and Find prior work, then close with Escape. Verify dictionary eligibility and disabled actions
+- [ ] Exercise terms, paragraphs, equations and experimental results. Check definition versus use, supporting versus conflicting evidence, missing significance tests, unreadable symbols and exact PDF navigation
 - [ ] Click Explain once; confirm it auto-submits, clears the selection draft card, and shows preparation / waiting / finishing status with elapsed time
 - [ ] Confirm Send becomes Stop during preparation and model execution while the input remains editable for the next draft; Stop shows Stopping until cancellation/cleanup settles, then Send returns with the draft preserved
 - [ ] Attempt Enter, repeated popup clicks, and a pane refresh during a run; confirm no duplicate request, and that editing the next draft never submits a second request while the original run is active
@@ -168,18 +171,22 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 - [ ] Confirm More on Naver opens only on click and points to the displayed entry (or the selected query when no exact entry URL exists)
 - [ ] Verify empty and oversized selections (over 80 characters or 8 words) have no dictionary button; repeated lookups and Retry must not accumulate active requests or listeners
 
-### Figure and table explanation
+### Figure, table and equation explanation
 
-- [ ] In a PDF reader, click the toolbar **Explain figure or table** button; confirm it turns active, Zotero switches to Select Area, and the tooltip explains the next step
+- [ ] Select a typeset equation and check symbols, dimensions, operation order and role. Ask about an index with Enter. Use Shift+Enter for a new line. Verify follow-ups reuse the area and retain only the initial explanation and three recent exchanges
+- [ ] Change the annotation or PDF and check that a follow-up requests regeneration. If the PNG changes during preparation, confirm that the model request never starts. Retry a stopped question and verify Regenerate, switching areas and closing the window clear the discussion in the window
+- [ ] With history enabled and automatic cleanup off, verify that area exchanges can remain in the workspace but do not enter the paper's chat history
+- [ ] In a PDF reader, click the toolbar **Explain figure, table, or equation** button; confirm it turns active, Zotero switches to Select Area, and the tooltip explains the next step
 - [ ] Drag around a chart; confirm the explanation window opens beside the PDF without another click, the reader returns to its previous tool, and the toolbar button turns inactive
 - [ ] Arm the mode and press Esc, click the button again, or wait two minutes; confirm the previous tool returns and a later area selection opens nothing
 - [ ] Draw an area around a chart with Select Area; confirm the sidebar card shows **Explain** on area annotations only, and clicking it keeps the current annotation selection
-- [ ] Right-click the area in the PDF view and in the sidebar; confirm **Explain figure or table** appears for one area annotation and not for highlights or multi-selections
+- [ ] Right-click the area in the PDF view and in the sidebar; confirm **Explain figure, table, or equation** appears for one area annotation and not for highlights or multi-selections
 - [ ] Confirm a separate Zotero window opens with the selected image, the page label, the detected caption, elapsed time, and Stop; the reader stays usable
 - [ ] With Codex CLI and with Claude Code, confirm the result shows a title, summary, How to read, Key points with Visible/Paper/Inference badges, In the paper, and Caveats in the response language
 - [ ] Explain a table with its caption above it and an IEEE-style `TABLE II` caption; confirm label and caption detection
-- [ ] Choose **Explain figure or table** from the reader's own annotation context menu; confirm Zotero stays open (Zotero 10.0.6 crashed when this command opened the window synchronously)
+- [ ] Choose **Explain figure, table, or equation** from the reader's own annotation context menu; confirm Zotero stays open (Zotero 10.0.6 crashed when this command opened the window synchronously)
 - [ ] Stop during preparation and during the run; confirm "Stopped." within a second, no surviving CLI process, no `figures/selected-region.png` left in the workspace, and that Retry starts without "already active"
+- [ ] Simulate a failed process stop and check for a reservation warning. A late warning must not replace the status for a newer selection
 - [ ] Close the window during a run; confirm the run stops and a late result cannot reopen the window
 - [ ] Request another area while one runs; confirm only the latest result appears and the paper is not left reserved
 - [ ] Stop while the status still reads "Reading the selected area…" or "Starting…", then Retry at once; confirm "Waiting for the previous run to stop…" and a normal start instead of "already active"
@@ -204,6 +211,31 @@ Driven over the remote debugger on the DistServe paper (area annotation on page 
 The earlier browser-only inline-card check did not establish native rendering correctness;
 the replacement dictionary window has now displayed the live `cost` meanings
 and phonetics in native Zotero 10.0.3.
+
+### Focused reading workflow check — 2026-12-19
+
+An isolated Zotero 10.0.11 profile on macOS loaded a test copy of the
+development build with a temporary bootstrap harness, a fixture PDF and a
+stub Claude Code executable. The registered selection and annotation hooks
+received synthetic events. The check exercised the following paths.
+
+- The pane started with Tools closed. The chat toolbar fit on one line at
+  304, 420 and 640 CSS pixels.
+- Explain and Simpler passed the same selection to the CLI even after Ask AI
+  attached a different passage to a pending draft. Trace concept and Show
+  evidence sent their own selected text and distinct guidance.
+- Resume reading opened a saved conversation. Resume exposed the recorded
+  question, excerpt, page action, answer and generated recap.
+- An actual Zotero area annotation triggered explanation and a follow-up
+  with the copied PNG, initial explanation and question in the workspace.
+
+The start screen and passage actions below use synthetic text and a stub answer.
+
+<img src="./images/reader-start.png" width="285" alt="Zotero reader with Tools closed and Paper overview and Resume reading available"> <img src="./images/reader-passage.png" width="285" alt="A selected passage with Simpler, Example, Math and Evidence actions and a separate draft">
+
+This check covers wiring and layout. It does not establish model quality,
+physical selection gestures, other Zotero versions or authenticated provider
+compatibility.
 
 ## 4. Research brief + paper-tool checks
 
@@ -727,12 +759,12 @@ and the same fail-closed outcome.
 - [ ] While review insights run for one prior-work paper, confirm the other papers' `Review insights` buttons are disabled with `Wait for the current review analysis to finish.`, and the top `Cancel review insights` click shows `Cancelling…` at once
 - [ ] While Paper Pilot finishes a task that Stop cannot cancel, confirm the composer placeholder does not mention Stop; hover a truncated session title in Past sessions and confirm the full name appears
 - [ ] Press Stop, open Login help on a failed run, and try to switch engines or sessions during a run; confirm each notice appears under the composer, not as an assistant bubble, and a later run event does not erase the transcript around it
-- [ ] Click **Summarize chat** after a grounded answer; confirm a Conversation summary panel shows the Markdown summary with a Close button, and a failed summary reports its reason in the tools status
+- [ ] Click **Resume → Summarize chat** after a grounded answer; confirm a Conversation summary panel shows the Markdown summary with a Close button, and a failed summary reports its reason in the tools status
 - [ ] With the pane open, select a passage in the PDF and send a question; confirm the request uses that passage. Insert `/explain` with no selection and confirm the status asks for a passage
 - [ ] Restore a long draft (session switch, failed send) and confirm the composer grows to show it; confirm Send is disabled while the composer is empty
 - [ ] Fail a run with raw logs; confirm Retry and Dismiss sit above **Raw logs**, and pressing Dismiss or Retry by keyboard leaves focus in the card or on the composer. During a Mastery or Workbench run, confirm the card does not say the answer appears in chat
 - [ ] While a chat answer runs, right-click an annotation and choose **Ask about annotation**; confirm the pane shows why nothing started
-- [ ] Arm **Explain figure or table**; confirm a notice over the PDF says what to do, it disappears when the area is drawn or Esc is pressed, and after two minutes a notice says the mode ended. Confirm the dictionary window label reads `Naver Dictionary` (Korean UI: `네이버 사전`)
+- [ ] Arm **Explain figure, table, or equation**; confirm a notice over the PDF says what to do, it disappears when the area is drawn or Esc is pressed, and after two minutes a notice says the mode ended. Confirm the dictionary window label reads `Naver Dictionary` (Korean UI: `네이버 사전`)
 - [ ] Critical Read: in Claude Code mode, confirm Step 3's button is disabled with the prior-work reason shown in the step card; confirm Cancel appears next to `Working…` and shows `Cancelling Critical Read step…`; revise Step 2 after completing Step 7 and confirm the dialog names Step 7, and the reopened step shows its `Reopened:` reason; confirm Step 1 lists each caption once and a rejected step output says to run it again
 - [ ] Prior-work results: open a paper's review insights, then trigger a rebuild (another row action or a run event) and confirm the insight stays open and the focused button keeps focus; confirm a paper without official evidence shows a `No official evidence` chip and a failing row action shows its error inside that row
 - [ ] Past sessions: open the ⋯ menu with the keyboard; confirm focus moves to Rename, arrow keys move between items, Escape returns to ⋯, and the menu stays open across a run event. Make a rename or delete fail (for example, read-only profile) and confirm the error appears at the top of Past sessions; confirm Save is disabled for an empty name
@@ -860,7 +892,7 @@ Run these in Zotero 7 and 10, in light and dark themes, with the pane about
 - [ ] Change the model and close the popover without saving; confirm the selection reverts. Confirm Save closes the popover, returns focus to the trigger, and a screen reader announces "Default model saved for all papers."; an effort-only change (Claude or Codex) enables Save
 - [ ] With Codex ready, confirm the auth buttons are hidden; with login required, confirm the instructions appear inside the popover
 - [ ] Clear cards, confirm the prompt, then reopen the session and confirm the cards stay cleared
-- [ ] With a screen reader, confirm "Focus chat" is announced with its pressed state
+- [ ] With a screen reader, confirm "Tools" is announced with its expanded state
 - [ ] Confirm the draft card shows the attachment title instead of an internal ID
 
 ### Visual system and accessibility
@@ -903,7 +935,7 @@ Run these in Zotero 7 and 10, in light and dark themes, with the pane about
 - [ ] Relaunch from the library while the window is still opening; confirm the selection banner appears once the window is ready
 - [ ] Archive a project, then restore it from Archived projects
 - [ ] Force a partial Evidence Matrix; confirm Failed cells, paper titles in progress text, and Resume
-- [ ] Open Critical Read from the window while the pane is in Focus chat mode; confirm the Workbench expands and the panel scrolls into view
+- [ ] Open Critical Read from the window while Tools is closed; confirm the Workbench expands and the panel scrolls into view
 - [ ] Click New session with Critical Read progress in each history mode; confirm the prompt says whether the work moves to Past sessions or is lost
 - [ ] Add a discovery result to a collection; confirm the lanes keep their open state
 - [ ] With a screen reader, confirm the window announces only the short status, not the whole matrix
@@ -1084,7 +1116,7 @@ Record Zotero/OS/CLI versions and the installed XPI hash; a successful Node test
 - [ ] In Codex and Claude, capture the actual provider session ID for a first request and resume it for two follow-ups. If no ID is emitted, show fresh-session fallback and include eligible continuity. An external CLI authentication failure is recorded separately.
 - [ ] Retry the same failed turn repeatedly; one user question has numbered attempts. Edit branches before the selected question, fork branches through a completed answer, and the original session/provider binding remains isolated.
 - [ ] Search a 200-message current conversation and saved conversations for this paper. Jump outside the visible window and return to the original reading anchor. Scroll up/select/copy while a response updates; only an explicit jump resumes following.
-- [ ] Exercise Focus chat, slash actions, response length, keyboard/IME, Escape and visible focus at 320/420/640 px, 200% zoom, light/dark, long Korean, math, tables and code.
+- [ ] Exercise Tools, Resume, slash actions, response length, keyboard/IME, Escape and visible focus at 320/420/640 px, 200% zoom, light/dark, long Korean, math, tables and code.
 - [ ] Verify a supported citation, changed PDF, missing PDF and wrong source. Only a locally matched, current source opens its exact page. Public URLs open only on click; local/privileged schemes remain inert.
 - [ ] Pin/unpin user and assistant messages, create a summary, switch engine, and confirm displayed included/omitted context. Repeat with full/prompts-only/off history and inspect newly persisted files for assistant-derived leakage.
 - [ ] Preview a chat note under its original parent and save once. Preview/edit a comparison question and destination project; saving does not start a model run.

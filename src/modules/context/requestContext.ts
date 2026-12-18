@@ -323,24 +323,26 @@ async function resolveSnapshotItems(snapshot: RequestContextSnapshot) {
   return { item, attachment };
 }
 
-/** v1 attachment versions can change on sync without changing PDF metadata. */
+/** Ignore a v1 sync version only when all PDF metadata is present and valid. */
+export function requestContentRevision(value: string): string {
+  const parts =
+    /^(\d+):(\d+):(\d+):(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})$/.exec(value);
+  if (
+    !parts ||
+    !parts.slice(1, 4).every((part) => Number.isSafeInteger(Number(part)))
+  )
+    return `raw:${value}`;
+  return `v1:${parts[2]}:${parts[3]}:${parts[4]}`;
+}
+
 export function matchesRequestContentFingerprint(
   current: string,
   saved: string,
 ) {
-  if (current === saved) return true;
-  const parse = (value: string) =>
-    /^(\d+):(\d+):(\d+):(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})$/.exec(value);
-  const a = parse(current);
-  const b = parse(saved);
-  if (!a || !b) return false;
-  if (
-    ![a[1], a[2], a[3], b[1], b[2], b[3]].every((value) =>
-      Number.isSafeInteger(Number(value)),
-    )
-  )
-    return false;
-  return a[2] === b[2] && a[3] === b[3] && a[4] === b[4];
+  return (
+    current === saved ||
+    requestContentRevision(current) === requestContentRevision(saved)
+  );
 }
 
 export async function assertRequestContextCurrent(
@@ -507,6 +509,11 @@ export async function prepareRunInput(params: {
     const { buildChatAnswerInstructions } = await import(
       "../message/chatAnswer"
     );
+    if (selection.selectedText) {
+      const { readerActionGuidance } = await import("../readerActionPrompt");
+      const guidance = readerActionGuidance(params.question);
+      if (guidance) payload.promptPreview += `\n${guidance}`;
+    }
     payload.promptPreview += `\n${buildChatAnswerInstructions()}\nAllowed citation source: ${context.sourceID}\nResponse length: ${params.responseLength || "default"}.`;
   }
   const files: Record<string, string> = {
