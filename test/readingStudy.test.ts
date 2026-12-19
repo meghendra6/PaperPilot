@@ -1,0 +1,609 @@
+import * as assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { test, type TestContext } from "node:test";
+import type { RequestContextSnapshot } from "../src/modules/context/requestContext";
+import type { MessageRecord } from "../src/modules/message/types";
+import type { ChatCitation } from "../src/modules/message/chatTypes";
+import { paperWorkspaceContentCache } from "../src/modules/tools/paperWorkspaceContent";
+import { studyDraft, studyContext } from "../src/modules/readingStudy/draft";
+import {
+  studyNotebook,
+  type StudyNote,
+} from "../src/modules/readingStudy/notes";
+import { buildPaperMap } from "../src/modules/readingStudy/map";
+import { showStudyPanel } from "../src/modules/readingStudy";
+
+const context: RequestContextSnapshot = {
+  itemID: 42,
+  attachmentID: 65,
+  sourceID: "zotero:2:PAPER:ATTACH",
+  source: {
+    libraryID: 2,
+    itemKey: "PAPER",
+    attachmentKey: "ATTACH",
+    standaloneAttachment: false,
+  },
+  paperTitle: "Example",
+  contentFingerprint: "7:45:125:2026-03-02 10:00:00",
+  capturedAt: "now",
+  pageIndex: 4,
+  pageLabel: "iii",
+  selectedText: "x",
+  annotations: [],
+  warnings: [],
+};
+const question: MessageRecord = {
+  role: "user",
+  id: "question",
+  turnId: "one",
+  text: "Why normalize x?",
+  createdAt: "now",
+  sourceMode: "codex_cli",
+  status: "done",
+  requestContext: context,
+};
+const quote = "Here x means the observed input.";
+const citation: ChatCitation = {
+  id: "source",
+  sourceID: context.sourceID,
+  sourceFingerprint: context.contentFingerprint,
+  quote,
+  status: "verified",
+  reference: {
+    schemaVersion: 2,
+    libraryID: 2,
+    attachmentKey: "ATTACH",
+    sourceID: context.sourceID,
+    exactQuote: quote,
+    pageIndex: 2,
+    verification: { status: "verified", method: "pdf-exact-quote" },
+  },
+};
+const message: MessageRecord = {
+  ...question,
+  id: "reply",
+  role: "assistant",
+  citations: [citation],
+  text: [
+    "```pp-draw",
+    "shape: wrong",
+    "```",
+    "The input. [[cite:source]]",
+    "",
+    "Shape: B × D",
+  ].join("\n"),
+};
+const shared = {
+  context,
+  sessionId: "chat",
+  question,
+  message,
+  persistent: true,
+};
+const active = () => true;
+
+test("glossary drafts are editable suggestions with only same-source exact reference choices", () => {
+  const { note, anchors } = studyDraft({
+    ...shared,
+    tab: "glossary",
+    message: {
+      ...message,
+      citations: [
+        citation,
+        { ...citation, quote: "unsupported" },
+        { ...citation, status: "not-found" },
+        { ...citation, sourceFingerprint: "other" },
+      ],
+    },
+  });
+  assert.equal(note.kind, "glossary");
+  assert.equal(note.term, "x");
+  assert.equal(note.meaning, "The input.");
+  assert.equal(note.shape, "B × D");
+  assert.deepEqual(note.answer, { sessionId: "chat", messageId: "reply" });
+  assert.equal(anchors.length, 2);
+  assert.equal(anchors[1].pageIndex, 2);
+  assert.equal(anchors[1].excerpt, quote);
+  assert.deepEqual(note.anchor, {
+    excerpt: "x",
+    pageIndex: 4,
+    pageLabel: "iii",
+  });
+  const manual = studyDraft({
+    context,
+    tab: "glossary",
+    sessionId: "chat",
+    persistent: false,
+  });
+  assert.equal(manual.note.kind, "glossary");
+  assert.equal(manual.note.shape, "");
+  assert.equal(manual.note.meaning, "");
+  assert.equal(manual.note.answer, undefined);
+});
+
+test("saved questions follow the original PDF selection, never the latest reader selection or comments", () => {
+  const changed = { ...context, selectedText: "y", pageIndex: 10 };
+  const { note } = studyDraft({ ...shared, tab: "review", context: changed });
+  assert.equal(note.kind, "review");
+  assert.equal(note.question, question.text);
+  assert.equal(note.resolved, false);
+  assert.equal(note.anchor.excerpt, "x");
+  assert.equal(note.anchor.pageIndex, 4);
+  assert.equal(
+    studyDraft({ ...shared, tab: "review", persistent: false }).note.answer,
+    undefined,
+  );
+  const next = studyContext(
+    {
+      ...changed,
+      annotations: [
+        {
+          sourceID: context.sourceID,
+          kind: "highlight",
+          comment: "personal",
+          quote: "different passage",
+          key: "A",
+        },
+      ],
+    },
+    note.anchor,
+  );
+  assert.equal(next.selectedText, "x");
+  assert.equal(next.pageIndex, 4);
+  assert.deepEqual(next.annotations, []);
+  assert.equal(changed.selectedText, "y");
+  for (const requestContext of [
+    { ...context, sourceID: "zotero:2:PAPER:OTHER" },
+    { ...context, contentFingerprint: "changed" },
+  ]) {
+    assert.throws(
+      () =>
+        studyDraft({
+          ...shared,
+          tab: "review",
+          message: { ...message, requestContext },
+        }),
+      /PDF/,
+    );
+  }
+  assert.throws(
+    () =>
+      studyDraft({
+        ...shared,
+        tab: "review",
+        message: { ...message, requestContext: undefined },
+        question: undefined,
+      }),
+    /PDF/,
+  );
+});
+
+const markdownText = [
+  "<!-- page 1 -->",
+  "## 1 Motivation",
+  "We study real input records.",
+  "<!-- page 2 -->",
+  "## 2 Methods",
+  "We propose a local estimator.",
+  "Figure 1 shows the method.",
+  "Figure 1: The model.",
+  "Table II. Evaluation",
+  "E = mc² (3)",
+  "This is ordinary text (2024)",
+  "<!-- page 4 -->",
+  "3. 실험 결과",
+  "The observed improvement was 2%.",
+  "4. Limitations",
+  "Our approach is limited by sample size.",
+  "## References",
+  "1. Ignore this reference.",
+].join("\n");
+
+test("reading map ties real excerpts, captions and equations to supplied pages, without inferred locations", () => {
+  const { entries, truncated } = buildPaperMap({
+    fullText: "fallback",
+    markdownText,
+    extractionMethod: "opendataloader-pdf",
+  });
+  assert.equal(truncated, false);
+  assert.deepEqual(
+    entries.map((entry) => [entry.title, entry.pageIndex]),
+    [
+      ["1 Motivation", 0],
+      ["2 Methods", 1],
+      ["Figure 1", 1],
+      ["Table II", 1],
+      ["(3)", 1],
+      ["3. 실험 결과", 3],
+      ["4. Limitations", 3],
+    ],
+  );
+  assert.equal(entries[0].excerpt, "We study real input records.");
+  assert.equal(entries[1].excerpt, "We propose a local estimator.");
+  assert.equal(entries[4].excerpt, "E = mc² (3)");
+  assert.equal(entries[6].excerpt, "Our approach is limited by sample size.");
+  const fallback = (fullText: string) =>
+    buildPaperMap({ fullText, extractionMethod: "zotero-attachment-text" });
+  assert.equal(
+    fallback("Methods\nWe investigated examples.").entries[0].pageIndex,
+    undefined,
+  );
+  assert.deepEqual(
+    fallback("Abstract\fResults").entries.map((entry) => entry.pageIndex),
+    [0, 1],
+  );
+  assert.equal(fallback("Unrecognized text.").entries.length, 0);
+  assert.equal(
+    fallback("We propose a new method.").entries[0].excerpt,
+    "We propose a new method.",
+  );
+  assert.equal(
+    fallback(
+      Array.from({ length: 100 }, (_, i) => "Figure " + i + ": example").join(
+        "\n",
+      ),
+    ).truncated,
+    true,
+  );
+});
+
+let profileSerial = 0;
+function setup(t: TestContext) {
+  const runtime = globalThis as any;
+  const { Zotero, IOUtils, PathUtils } = runtime;
+  t.after(() => Object.assign(runtime, { Zotero, IOUtils, PathUtils }));
+  const parent = { id: 42, key: "PAPER", libraryID: 2 };
+  const attachment = {
+    id: 65,
+    key: "ATTACH",
+    libraryID: 2,
+    parentItemID: 42,
+    version: 7,
+    isAttachment: () => true,
+    attachmentContentType: "application/pdf",
+    getFilePathAsync: async () => "/test.pdf",
+    dateModified: "2026-03-02 10:00:00",
+  };
+  const files = new Map<string, string>();
+  const pref = { mode: "full" };
+  const stat = { size: 45, lastModified: 125 };
+  const pages: number[][] = [];
+  runtime.Zotero = {
+    Profile: { dir: "/profile" + ++profileSerial },
+    Items: {
+      getAsync: async (id: number) => (id === 42 ? parent : attachment),
+    },
+    Reader: {
+      open: (id: number, location: { pageIndex: number }) =>
+        pages.push([id, location.pageIndex]),
+    },
+    Prefs: {
+      get: (key: string) =>
+        key.endsWith("privacySavePromptsOnly")
+          ? pref.mode === "prompts-only"
+          : pref.mode !== "disabled",
+    },
+  };
+  runtime.PathUtils = { join: (...parts: string[]) => parts.join("/") };
+  runtime.IOUtils = {
+    stat: async () => stat,
+    exists: async (path: string) => path === "/test.pdf" || files.has(path),
+    readUTF8: async (path: string) => files.get(path),
+    makeDirectory: async () => {},
+    writeUTF8: async (
+      path: string,
+      data: string,
+      options: { tmpPath: string },
+    ) => {
+      assert.equal(options.tmpPath, path + ".tmp");
+      files.set(path, data);
+    },
+  };
+  return { files, pref, stat, pages };
+}
+
+test("notebooks isolate source and file revisions, merge simultaneous additions, reject stale edits and damaged files", async (t) => {
+  const { files, stat } = setup(t);
+  const a = studyNotebook(context);
+  const b = studyNotebook({
+    ...context,
+    contentFingerprint: "13:45:125:2026-03-02 10:00:00",
+  });
+  const x = studyDraft({ ...shared, tab: "glossary" }).note;
+  const other: StudyNote = {
+    ...x,
+    id: "another",
+    kind: "glossary",
+    term: "x",
+    meaning: "coordinate",
+    shape: "",
+  };
+  await Promise.all([
+    a.change(undefined, x, active),
+    b.change(undefined, other, active),
+  ]);
+  assert.equal(files.size, 1);
+  assert.equal((await a.read()).length, 2);
+  assert.deepEqual(
+    await studyNotebook({
+      ...context,
+      sourceID: "zotero:2:PAPER:SECOND",
+      source: { ...context.source, attachmentKey: "SECOND" },
+    }).read(),
+    [],
+  );
+  assert.deepEqual(
+    await studyNotebook({
+      ...context,
+      contentFingerprint: "7:45:126:2026-03-02 10:00:00",
+    }).read(),
+    [],
+  );
+  await a.change(other, { ...other, meaning: "newer meaning" }, active);
+  await assert.rejects(b.change(other, undefined, active), /changed/);
+  await assert.rejects(
+    a.change(x, undefined, () => false),
+    /panel changed/,
+  );
+  stat.size += 1;
+  await assert.rejects(a.change(x, undefined, active), /PDF changed/);
+  stat.size -= 1;
+  await a.change(x, undefined, active);
+  assert.equal((await a.read()).length, 1);
+  const path = Array.from(files.keys())[0];
+  assert.match(path, /^\/profile\d+\/paperpilot-reading-study\//);
+  assert.throws(
+    () =>
+      studyNotebook({
+        ...context,
+        sourceID: "zotero:2:PAPER:../x",
+        source: { ...context.source, attachmentKey: "../x" },
+      }),
+    /identity/,
+  );
+  files.set(path, '{"version":99}');
+  await assert.rejects(a.change(undefined, x, active), /format/);
+  assert.equal(files.get(path), '{"version":99}');
+});
+
+test("restricted modes never load or write stored notes and a preference change blocks an open editor", async (t) => {
+  const { pref, files } = setup(t);
+  const a = studyNotebook(context);
+  const x = studyDraft({ ...shared, tab: "glossary" }).note;
+  await a.change(undefined, x, active);
+  const original = Array.from(files.values());
+  for (const mode of ["disabled", "prompts-only"]) {
+    pref.mode = mode;
+    await assert.rejects(a.change(x, undefined, active), /settings changed/);
+    const privateBook = studyNotebook(context);
+    assert.equal(privateBook.persistent, false);
+    assert.deepEqual(await privateBook.read(), []);
+    const note = studyDraft({
+      ...shared,
+      tab: "review",
+      persistent: false,
+    }).note;
+    await privateBook.change(undefined, note, active);
+    assert.deepEqual(await studyNotebook(context).read(), [note]);
+    assert.deepEqual(Array.from(files.values()), original);
+  }
+  pref.mode = "full";
+  assert.deepEqual(await a.read(), [x]);
+});
+
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+function ui(t: TestContext) {
+  const env = setup(t);
+  const { JSDOM } = createRequire(__filename)("jsdom");
+  const dom = new JSDOM(
+    '<body><div id="mount"></div><button id="sibling"></button><textarea id="input"></textarea></body>',
+  );
+  t.after(() => dom.window.close());
+  const doc: Document = dom.window.document;
+  const mount = doc.getElementById("mount") as HTMLElement;
+  const input = doc.getElementById("input") as HTMLElement;
+  const asked: RequestContextSnapshot[] = [];
+  const prompts: string[] = [];
+  const answers: string[][] = [];
+  const options = {
+    mount,
+    input,
+    sessionId: "chat",
+    ko: false,
+    getContext: async () => ({ ...context, selectedText: "y", pageIndex: 10 }),
+    isCurrent: active,
+    onAsk: (prompt: string, snapshot: RequestContextSnapshot) => {
+      prompts.push(prompt);
+      asked.push(snapshot);
+    },
+    onAnswer: (sessionId: string, messageId: string) => {
+      answers.push([sessionId, messageId]);
+    },
+  };
+  async function click(text: string) {
+    const button = (
+      Array.from(mount.querySelectorAll("button")) as HTMLButtonElement[]
+    ).find((b) => b.textContent === text);
+    assert.ok(button, "missing " + text + " in " + mount.textContent);
+    assert.equal(button.disabled, false, text + " is disabled");
+    button.click();
+    await tick();
+  }
+  return { ...env, mount, options, click, asked, prompts, answers, doc };
+}
+
+test("glossary only saves after confirmation and supports choosing a verified definition, cancelling, editing and tracing", async (t) => {
+  const { files, options, click, mount, asked, pages, doc } = ui(t);
+  showStudyPanel({ ...options, tab: "glossary", message, question });
+  await tick();
+  assert.equal(mount.querySelector("textarea")?.value, "The input.");
+  assert.equal(files.size, 0);
+  const select = mount.querySelector("select");
+  assert.ok(select && doc.defaultView);
+  select.selectedIndex = 1;
+  select.dispatchEvent(new doc.defaultView.Event("change"));
+  await click("Save");
+  assert.equal(files.size, 1);
+  assert.equal(mount.querySelector(".pp-study-preview")?.textContent, quote);
+  await click("p. 3");
+  assert.deepEqual(pages, [[65, 2]]);
+  await click("+ Term");
+  await click("Cancel");
+  await click("+ Term");
+  assert.equal(mount.querySelector("input")?.value, "y");
+  await click("Cancel");
+  await click("Edit");
+  const field = mount.querySelector("textarea");
+  assert.ok(field);
+  field.value = "<img src=x>";
+  await click("Save");
+  assert.equal(mount.querySelector("img"), null);
+  assert.ok(mount.textContent?.includes("<img src=x>"));
+  await click("Trace");
+  assert.equal(asked[0]?.selectedText, quote);
+  assert.equal(asked[0]?.pageIndex, 2);
+  assert.ok(doc.getElementById("sibling"));
+});
+
+test("review later restores the previous answer and original passage and supports resolution, reopening and removal", async (t) => {
+  const { options, click, mount, answers, asked } = ui(t);
+  showStudyPanel({ ...options, tab: "review", message, question });
+  await tick();
+  await click("Save");
+  await click("Resolve");
+  assert.ok(mount.querySelector("summary")?.textContent?.startsWith("✓"));
+  await click("Reopen");
+  await click("Answer");
+  assert.deepEqual(answers, [["chat", "reply"]]);
+  showStudyPanel({ ...options, tab: "review" });
+  await tick();
+  await click("Ask");
+  assert.equal(asked[0].selectedText, "x");
+  showStudyPanel({ ...options, tab: "review" });
+  await tick();
+  await click("Remove");
+  await click("Cancel");
+  await click("Remove");
+  await click("Confirm removal");
+  assert.equal(mount.querySelector("summary"), null);
+  assert.deepEqual(await studyNotebook(context).read(), []);
+});
+
+test("reading map reads on demand, preserves page jumps, and ignores a delayed result after a tab switch", async (t) => {
+  const { options, click, mount, pages, files, stat, asked, prompts } = ui(t);
+  const { getPaperContent } = paperWorkspaceContentCache;
+  t.after(() => {
+    paperWorkspaceContentCache.getPaperContent = getPaperContent;
+  });
+  let reads = 0;
+  let finish = () => {};
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  paperWorkspaceContentCache.getPaperContent = async () => {
+    reads++;
+    await gate;
+    return {
+      fullText: markdownText,
+      extractionMethod: "opendataloader-pdf",
+      extractionNotes: [],
+    };
+  };
+  showStudyPanel({ ...options, tab: "review" });
+  await tick();
+  assert.equal(reads, 0);
+  await click("Map");
+  assert.equal(reads, 1);
+  await click("Glossary");
+  finish();
+  await tick();
+  assert.equal(mount.querySelector("summary"), null);
+  await click("Map");
+  assert.equal(reads, 1);
+  await click("Equations 1");
+  assert.equal(mount.querySelectorAll("summary").length, 1);
+  await click("p. 2");
+  assert.deepEqual(pages, [[65, 1]]);
+  assert.equal(asked.length, 0);
+  await click("Trace argument");
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].selectedText, undefined);
+  assert.equal(asked[0].pageIndex, undefined);
+  assert.equal(asked[0].pageLabel, undefined);
+  assert.deepEqual(asked[0].annotations, []);
+  assert.equal(asked[0].sourceID, context.sourceID);
+  assert.match(
+    prompts[0],
+    /research question.*method.*equations.*results.*figures.*tables.*limitations.*interpretation.*exact PDF passages/,
+  );
+  stat.size += 1;
+  await click("p. 2");
+  assert.deepEqual(pages, [[65, 1]]);
+  assert.equal(files.size, 0);
+});
+
+test("Korean manual editor retains unsaved work on Escape or a PDF switch and only discards after confirmation", async (t) => {
+  const { options, mount, click, doc, files } = ui(t);
+  let current = context;
+  const panel = showStudyPanel({
+    ...options,
+    tab: "review",
+    ko: true,
+    getContext: async () => current,
+  });
+  await tick();
+  await click("+ 질문");
+  assert.equal(panel.dataset.editing, "true");
+  const field = mount.querySelector("textarea");
+  assert.ok(field && doc.defaultView);
+  let confirmed = false;
+  let attempts = 0;
+  doc.defaultView.confirm = () => {
+    attempts++;
+    return confirmed;
+  };
+  field.value = "무엇을 비교하나요?";
+  field.dispatchEvent(
+    new doc.defaultView.KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+    }),
+  );
+  assert.equal(attempts, 1);
+  assert.equal(field.value, "무엇을 비교하나요?");
+  assert.ok(panel.isConnected);
+  current = { ...context, sourceID: "zotero:2:PAPER:OTHER" };
+  await click("저장");
+  assert.equal(files.size, 0);
+  assert.equal(panel.dataset.editing, "true");
+  assert.match(panel.textContent || "", /PDF가 변경/);
+  confirmed = true;
+  await click("×");
+  assert.equal(attempts, 2);
+  assert.equal(panel.isConnected, false);
+  assert.equal(doc.activeElement, options.input);
+});
+
+test("saving and cancelling clear the editing flag and restricted UI makes its storage lifetime visible", async (t) => {
+  const { options, pref, files, click, mount } = ui(t);
+  pref.mode = "prompts-only";
+  const panel = showStudyPanel({
+    ...options,
+    tab: "review",
+    message,
+    question,
+  });
+  await tick();
+  assert.equal(panel.dataset.editing, "true");
+  assert.match(panel.textContent || "", /Temporary only/);
+  await click("Cancel");
+  assert.equal(panel.dataset.editing, undefined);
+  await click("+ Question");
+  const field = mount.querySelector("textarea");
+  assert.ok(field);
+  field.value = "Is the estimate unbiased?";
+  await click("Keep for now");
+  assert.equal(panel.dataset.editing, undefined);
+  assert.equal(files.size, 0);
+  assert.match(panel.textContent || "", /Is the estimate unbiased/);
+});

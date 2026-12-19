@@ -6,7 +6,10 @@ import { isWorkspaceRunActiveForItem } from "../ai/workspaceRun";
 import {
   captureRequestContext,
   requestContentRevision,
+  type RequestContextSnapshot,
 } from "../context/requestContext";
+import { verifyChatCitations } from "../message/chatCitations";
+import type { ChatCitation } from "../message/chatTypes";
 import {
   runResearchWorkspaceAnalysis,
   WorkspaceAnalysisRunError,
@@ -54,6 +57,11 @@ export interface FigureExplainResult {
   engineLabel: string;
   hasImage: boolean;
   cached: boolean;
+  /** Local only. Never stored in the answer cache or sent on follow-up. */
+  evidence?: {
+    snapshot: RequestContextSnapshot;
+    byPoint: ReadonlyMap<number, ChatCitation>;
+  };
 }
 
 function isImageAnnotation(annotation: any) {
@@ -276,20 +284,53 @@ export async function explainFigure(params: {
     throw new Error(SOURCE_CHANGED);
   const cache = explanationCache();
   const cached = params.force || followUp ? undefined : cache.get(sourceKey);
-  if (cached)
-    return {
-      explanation: cached,
-      sourceKey,
-      engineLabel,
-      hasImage,
-      cached: true,
-    };
   // The PNG can be overwritten at the same path during workspace preparation.
   const assertAreaCurrent = async () => {
     const current = await captureArea(region, prepared, params.signal);
     if (sourceKey !== JSON.stringify([current.revision, settings]))
       throw new Error(SOURCE_CHANGED);
   };
+  const resultFor = async (
+    explanation: FigureExplanation,
+  ): Promise<FigureExplainResult> => {
+    const result: FigureExplainResult = {
+      explanation,
+      sourceKey,
+      engineLabel,
+      hasImage,
+      cached: Boolean(cached),
+    };
+    const candidates = explanation.keyPoints.flatMap((point, index) =>
+      point.basis === "paper-text" && point.quote
+        ? [
+            {
+              id: String(index),
+              sourceID: requestContext.sourceID,
+              quote: point.quote,
+            },
+          ]
+        : [],
+    );
+    if (candidates.length) {
+      throwIfPDFReadAborted(params.signal);
+      params.onStatus?.("Checking passages against the PDF…");
+      try {
+        const citations = await verifyChatCitations(candidates, requestContext);
+        result.evidence = {
+          snapshot: requestContext,
+          byPoint: new Map(
+            citations.map((citation) => [Number(citation.id), citation]),
+          ),
+        };
+      } catch (error) {
+        // A failed local text extraction should not hide an image explanation.
+        logError(error);
+      }
+    }
+    if (!cached || candidates.length) await assertAreaCurrent();
+    return result;
+  };
+  if (cached) return resultFor(cached);
   let text: string;
   try {
     text = await runResearchWorkspaceAnalysis({
@@ -332,14 +373,7 @@ export async function explainFigure(params: {
     throw new Error(
       "The answer cited visual evidence without an image. Retry with a legible area selection.",
     );
-  await assertAreaCurrent();
-  const result = {
-    explanation,
-    sourceKey,
-    engineLabel,
-    hasImage,
-    cached: false,
-  };
+  const result = await resultFor(explanation);
   if (followUp) return result;
   cache.delete(sourceKey);
   cache.set(sourceKey, explanation);

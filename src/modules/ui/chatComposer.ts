@@ -1,3 +1,4 @@
+import { tr, readerLabel } from "./readerLocale";
 export type ChatSendAction = "send" | "stop" | "stopping";
 
 export function getChatComposerPresentation(params: {
@@ -49,11 +50,24 @@ export function renderChatComposer(params: {
     hasText: Boolean(params.input.value?.trim()),
   });
   params.input.disabled = presentation.inputDisabled;
-  params.input.placeholder = presentation.placeholder;
+  params.input.placeholder = tr(
+    presentation.placeholder,
+    params.busy
+      ? "답변을 기다리는 동안 다음 질문을 작성하세요."
+      : "논문이나 선택한 구절에 대해 질문하세요.",
+  );
+  const actionLabel = tr(
+    presentation.ariaLabel,
+    params.busy
+      ? params.canStop
+        ? "답변 중지"
+        : "현재 작업을 마치는 중입니다"
+      : "질문 보내기",
+  );
   params.button.disabled = presentation.buttonDisabled;
-  params.button.textContent = presentation.label;
-  params.button.setAttribute("aria-label", presentation.ariaLabel);
-  params.button.title = presentation.ariaLabel;
+  params.button.textContent = readerLabel(presentation.label);
+  params.button.setAttribute("aria-label", actionLabel);
+  params.button.title = actionLabel;
   params.button.dataset.action = params.busy ? "stop" : "send";
   // The stylesheet widens the input's inset for the wider "Stopping…" label.
   params.input.dataset.sendAction = presentation.sendAction;

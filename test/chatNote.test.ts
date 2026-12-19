@@ -5,6 +5,7 @@ import {
   buildChatNotePreview,
 } from "../src/modules/note/chatNote";
 import type { MessageRecord } from "../src/modules/message/types";
+import { buildReaderActionQuestion } from "../src/modules/readerActionPrompt";
 
 test("note preview and saved content retain question, answer, source and local citation status", () => {
   const message: MessageRecord = {
@@ -63,4 +64,79 @@ test("note preview and saved content retain question, answer, source and local c
   assert.ok(html.includes("original-session"));
   assert.ok(html.includes("&lt;script&gt;"));
   assert.equal(html.includes("<script>"), false);
+});
+
+test("notes preserve selected passages separately from citations and replace drawing source with readable labels", () => {
+  const sourceID = "zotero:2:PAPER:PDF";
+  const message: MessageRecord = {
+    id: "answer",
+    role: "assistant",
+    status: "done",
+    sourceMode: "codex_cli",
+    createdAt: "2026-09-07",
+    text: [
+      "Before",
+      "~~~pp-draw",
+      "caption Signal path",
+      "flow Input | Output",
+      "~~~",
+      "After",
+      "```pp-draw",
+      "caption Plot",
+      "<svg><script>unsafe</script></svg>",
+      "```",
+    ].join("\n"),
+    requestContext: {
+      sourceID,
+      itemID: 2,
+      attachmentID: 3,
+      contentFingerprint: "v1",
+      paperTitle: "Title",
+      capturedAt: "2026-09-07",
+      source: {
+        libraryID: 2,
+        itemKey: "PAPER",
+        attachmentKey: "PDF",
+        standaloneAttachment: false,
+      },
+      warnings: [],
+      annotations: [
+        {
+          key: "one",
+          quote: "A < B & C",
+          pageIndex: 0,
+          pageLabel: "iv",
+          comment: "Personal notes",
+          kind: "highlight",
+          sourceID,
+        },
+        {
+          key: "two",
+          quote: "D > E",
+          pageIndex: 2,
+          comment: "",
+          kind: "highlight",
+          sourceID,
+        },
+      ],
+    },
+  };
+  const context = { question: buildReaderActionQuestion("explain").question };
+  const preview = buildChatNotePreview(
+    message,
+    { title: "Title", libraryID: 2, sourceID },
+    context,
+  );
+  assert.match(preview, /“A < B & C” · p\. iv/);
+  assert.match(preview, /“D > E” · p\. 3/);
+  assert.match(preview, /Before.*Signal path.*Input → Output.*After.*Plot/s);
+  assert.doesNotMatch(
+    preview,
+    /selected passage in the context|Personal notes|pp-draw|unsafe|PDF location matched/,
+  );
+  const html = buildChatNoteHtml(message, "Title", context);
+  assert.match(html, /A &lt; B &amp; C/);
+  assert.doesNotMatch(html, /unsafe|<script>|<svg>/);
+  const custom = buildChatNoteHtml(message, "Title", { question: "Why?" });
+  assert.match(custom, /Why\?.*D &gt; E/s);
 });

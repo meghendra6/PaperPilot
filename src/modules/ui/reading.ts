@@ -4,7 +4,12 @@ import {
   type RequestContextSnapshot,
 } from "../context/requestContext";
 import type { MessageRecord } from "../message/types";
-import { buildReaderActionQuestion } from "../readerActionPrompt";
+import { readerLabel, tr } from "./readerLocale";
+import { matchesConversationSummary } from "../session/sourceScope";
+import {
+  buildReaderActionQuestion,
+  MATH_WALKTHROUGH,
+} from "../readerActionPrompt";
 import type { PaperSession } from "../session/types";
 import { showChatReviewPanel } from "./chatTools";
 
@@ -17,10 +22,7 @@ const followUps = [
     "Example",
     "Give one small worked example of the selected passage. Label any illustrative values separately from paper results.",
   ],
-  [
-    "Math",
-    "Walk through the mathematics behind the selected passage. Explain the symbols, shapes when known, and purpose of each step. Flag missing assumptions or unreadable notation.",
-  ],
+  ["Math", MATH_WALKTHROUGH],
   ["Evidence", buildReaderActionQuestion("show-evidence").question],
   [
     "Draw",
@@ -31,12 +33,23 @@ const followUps = [
 const readingLabels = new Map<string, string>([
   [buildReaderActionQuestion("explain").question, "Explain"],
   [buildReaderActionQuestion("trace-concept").question, "Trace concept"],
+  [buildReaderActionQuestion("draw").question, "Draw"],
+  [buildReaderActionQuestion("summarize").question, "Summarize"],
+  [buildReaderActionQuestion("critique").question, "Critique"],
   ...followUps.map(([label, text]) => [text, label] as const),
 ]);
 
+export function readingPreset(question: string) {
+  return (
+    readingLabels.get(question) ??
+    (/^Translate the selected passage into [^\n.]{1,64}\.$/.test(question)
+      ? "Translate"
+      : undefined)
+  );
+}
 // Saved conversations can contain incomplete annotation data. Keep the
 // original chat readable without offering actions on an unusable selection.
-function hasReadableSelection(
+export function hasReadableSelection(
   snapshot?: RequestContextSnapshot,
 ): snapshot is RequestContextSnapshot {
   return Boolean(
@@ -58,14 +71,14 @@ export function readingQuestionLabel(
   question: string,
   snapshot?: RequestContextSnapshot,
 ) {
-  const label = readingLabels.get(question);
+  const label = readingPreset(question);
   if (!label || !hasReadableSelection(snapshot)) return question;
   const { selectedText, pageIndex, pageLabel } =
     buildRequestSelection(snapshot);
   if (!selectedText) return question;
   const page =
     pageLabel || (pageIndex === undefined ? "" : String(pageIndex + 1));
-  return `${label}${page ? " · p. " + page : ""}\n“${excerpt(selectedText)}”`;
+  return `${readerLabel(label)}${page ? tr(" · p. " + page, " · " + page + "쪽") : ""}\n“${excerpt(selectedText)}”`;
 }
 
 /** A new selection, even on the same paper, must not redirect a follow-up. */
@@ -74,7 +87,7 @@ export function readingFollowUps(
   snapshot: RequestContextSnapshot,
 ) {
   if (
-    !readingLabels.has(question) ||
+    !readingPreset(question) ||
     !hasReadableSelection(snapshot) ||
     !buildRequestSelection(snapshot).selectedText
   )
@@ -86,7 +99,7 @@ function button(doc: Document, label: string, action: () => void) {
   const node = doc.createElement("button");
   node.type = "button";
   node.className = "pp-btn pp-btn--ghost";
-  node.textContent = label;
+  node.textContent = readerLabel(label);
   node.addEventListener("click", action);
   return node;
 }
@@ -103,11 +116,33 @@ export function appendReadingFollowUps(
   row.className = "pp-reading-actions pp-reading-followups";
   row.setAttribute("role", "group");
   row.setAttribute("aria-label", "Ask about the same passage");
-  for (const [label, text] of actions) {
-    const option = button(target.ownerDocument, label, () => ask(text));
+  const more = target.ownerDocument.createElement("details");
+  const summary = target.ownerDocument.createElement("summary");
+  summary.textContent = readerLabel("More");
+  more.append(summary);
+  const options = new Map<string, string>(actions);
+  const trace = buildReaderActionQuestion("trace-concept").question;
+  if (question !== trace) options.set("Trace concept", trace);
+  const order = [
+    "Simpler",
+    "Math",
+    "Draw",
+    "Example",
+    "Evidence",
+    "Trace concept",
+  ];
+  let count = 0;
+  for (const label of order) {
+    const text = options.get(label);
+    if (!text) continue;
+    const option = button(target.ownerDocument, label, () => {
+      more.open = false;
+      ask(text);
+    });
     option.title = text;
-    row.append(option);
+    (count++ < 3 ? row : more).append(option);
   }
+  if (count > 3) row.append(more);
   target.append(row);
 }
 
@@ -134,6 +169,7 @@ export function renderReadingStart(
   help: HTMLElement,
   title: string,
   onOverview: () => void,
+  onMap?: () => void,
 ) {
   const doc = help.ownerDocument;
   const heading = doc.createElement("div");
@@ -142,14 +178,20 @@ export function renderReadingStart(
   heading.textContent = title || "Start with this paper";
   const body = doc.createElement("div");
   body.className = "pp-chat-help__body";
-  body.textContent =
-    "Select a passage in the PDF and choose Explain, or ask a question below.";
+  body.textContent = tr(
+    "Select a passage in the PDF and choose Explain, or ask a question below.",
+    "PDF에서 구절을 선택해 해설을 열거나 아래에 질문을 입력하세요.",
+  );
   const row = doc.createElement("div");
   row.className = "pp-reading-actions";
   const overview = button(doc, "Paper overview", onOverview);
   overview.className = "pp-btn pp-btn--secondary";
-  overview.title = "Run Research brief in the Workbench";
+  overview.title = tr(
+    "Read the AI overview for this PDF",
+    "이 PDF의 AI 개요 보기",
+  );
   row.append(overview);
+  if (onMap) row.append(button(doc, "Reading map", onMap));
   help.append(heading, body, row);
 }
 
@@ -187,7 +229,7 @@ export function readingCheckpoint(
   return {
     snapshot,
     question: selection.selectedText
-      ? (readingLabels.get(question.text) ?? question.text)
+      ? (readingPreset(question.text) ?? question.text)
       : question.text,
     passage: selection.selectedText,
     pageIndex:
@@ -203,7 +245,10 @@ export function readingCheckpoint(
       : undefined,
     summary:
       summary &&
-      summary.sourceFingerprint === snapshot.contentFingerprint &&
+      matchesConversationSummary(summary, messages, {
+        sourceID: snapshot.sourceID,
+        sourceFingerprint: snapshot.contentFingerprint,
+      }) &&
       answers.some((message) => message.id === summary.basedOnMessageId)
         ? summary.text
         : undefined,
@@ -251,7 +296,8 @@ export function showReadingPanel(params: {
   if (checkpoint.summary) {
     const summary = doc.createElement("div");
     summary.className = "pp-reading-recap";
-    summary.textContent = "Previous AI recap\n" + checkpoint.summary;
+    summary.textContent =
+      tr("Previous AI recap\n", "이전 AI 요약\n") + checkpoint.summary;
     fields.push(summary);
   }
   const row = doc.createElement("div");
@@ -262,7 +308,10 @@ export function showReadingPanel(params: {
   if (pageIndex !== undefined) {
     const go = button(
       doc,
-      `Open p. ${pageLabel || pageIndex + 1}`,
+      tr(
+        `Open p. ${pageLabel || pageIndex + 1}`,
+        `${pageLabel || pageIndex + 1}쪽 열기`,
+      ),
       async () => {
         go.disabled = true;
         try {
@@ -290,11 +339,16 @@ export function showReadingPanel(params: {
     );
   if (params.summaryButton && checkpoint.summaryAnswer)
     row.append(params.summaryButton);
-  fields.push(row, notice);
+  const details = doc.createElement("details");
+  const label = doc.createElement("summary");
+  label.textContent = excerpt(readerLabel(checkpoint.question));
+  label.title = label.textContent;
+  details.append(label, ...fields);
+  fields.splice(0, fields.length, row, notice, details);
   const panel = showChatReviewPanel({
     mount,
-    title: "Last question",
-    body: excerpt(checkpoint.question),
+    title: tr("Last question", "마지막 질문"),
+    body: "",
     fields,
     returnFocus: params.input,
     focus: false,

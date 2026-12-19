@@ -196,12 +196,14 @@ the privileged Zotero bridge, installed XPI behavior, or Word interoperability.
 The pane opens with a reading view. `ui/reading.ts` owns the Tools disclosure,
 the empty conversation actions, passage follow-ups and the Resume panel.
 Tools hides the section stack and its resize handle together while preserving
-the saved state of the three inner sections. Paper overview opens Workbench
-and uses the existing Research brief action. Explicit requests to open a
-workflow reveal its section.
+the saved state of the three inner sections. `ui/readingOverview.ts` presents
+a Research brief in the transcript slot with a direct save-to-note action.
+The brief request captures the active attachment without a selection and
+shares the Workbench runner. Only the matching PDF and fingerprint can reuse
+the result in this pane. Closing it restores the original conversation.
 
 The pane itself uses a bounded flex column. `ui/paneHeader.ts` owns the compact
-engine/model header and its settings popover, while `ui/collapsibleSection.ts`
+reader header with its AI button and its settings popover, while `ui/collapsibleSection.ts`
 owns the accessible Workbench, Related papers (with Find verified prior work),
 and Past sessions surfaces. Critical Read is rendered within Workbench. `ui/chatComposerSizing.ts` preserves textarea auto-sizing
 without changing the pane height. Disclosure state is serialized in the internal
@@ -246,12 +248,43 @@ that are intentionally absent from disk history.
 `ui/selectionPopup.ts` groups PDF actions into a primary row and an
 overflow disclosure. The selection draft keeps its attachment and page.
 `context/requestContext.ts` appends `readerActionPrompt.ts` guidance for
-exact Explain, Trace concept and Show evidence questions in ordinary chat
+exact Explain, Math, Trace concept and Show evidence questions in ordinary chat
 with selected text or annotation quotes. Chat bubbles show a short excerpt
 and page for these actions. The request snapshot retains the complete
 question and attached text for editing and retries. The latest explanation's follow-up
 buttons pass the stored request context with a separate question. These
 controls leave the composer's text and selection alone.
+
+`ui/readingScope.ts` samples the active split view for the paper and shows
+the live selection above the composer. The displayed scope is captured on
+Send. Selecting Pin freezes that passage. Whole PDF clears it and disables
+automatic attachment until Follow or a fresh draft. Explicit annotation
+actions and restored submissions use their recorded context. Korean Zotero
+locales use Korean reading controls through `ui/readerLocale.ts` independently
+of the answer language.
+
+`session/sourceScope.ts` checks the PDF source ID and fingerprint before
+including a turn, pin or summary in a model request. Older summaries without
+a source ID require a matching prefix of the conversation. `session/readingText.ts`
+keeps the original question and selection searchable and reduces drawing
+blocks to labels for continuity, previews and notes. Full chat history keeps
+the original message and controls for replay.
+
+`readingStudy/map.ts` indexes headings, representative passages, numbered
+equations and captions in locally extracted text on demand. It uses page
+markers or page breaks where present. Unpaged excerpts require an exact
+match before navigation. Opening the map has no provider cost. Trace argument
+explicitly starts a grounded whole-paper chat request.
+
+`readingStudy/index.ts` shares the transcript slot with the overview. The
+glossary and question list use editable, explicitly saved entries. The reader
+can return to the page or a retained answer, trace a concept, or reopen a
+resolved question. `readingStudy/notes.ts` keeps these entries separate from
+chat transcripts. Full history with a known revision writes versioned JSON in
+`paperpilot-reading-study/` under the Zotero profile, keyed by library, paper,
+attachment and PDF revision. Other modes and unavailable revision metadata
+use session memory only. Deleting a chat can make an answer link unavailable.
+Use Remove in the study panel to delete an entry.
 
 Resume reading uses the newest saved session with messages for this paper
 when history is enabled. It uses the same guarded transition as Past sessions.
@@ -261,6 +294,21 @@ Displaying a saved recap requires the matching source, fingerprint and
 assistant message as well as permission to retain assistant state.
 Only an explicit Summarize chat request calls a model for a recap. No
 additional reading log or inferred progress is stored.
+
+### Drawing views and chat notes
+
+`components/chatDrawing.ts` opens a movable modeless view. Its controls own
+the displayed parameters and rotation until the view closes. Temporary pen
+marks stay in that view. Message IDs, figure indices and source text guard
+reattachment after a transcript refresh. A drawing's page action opens the
+original question location. Citation chips in adjacent prose refer to the
+supporting evidence.
+
+On Save to note, `components/drawingSnapshot.ts` captures the rendered view
+and control values for the preview. If the reader checks the image option,
+the local renderer rasterizes it to PNG before writing any note.
+`note/chatNote.ts` checks the destination again and uses Zotero embedded
+image attachments. A failed import removes the new, incomplete note.
 
 ## Selection dictionary lookup
 
@@ -340,8 +388,10 @@ image exists, each runner copies it to the runtime-owned
 removes the copy. Codex receives the copy through `--image`; Claude Code opens
 it with its read tool. Antigravity receives the relative path and must report
 when it cannot view the image. Without an image, the prompt switches to a text-only
-contract. `figureExplain/response.ts` validates the JSON, and the window renders
-text nodes only. Explanations stay in memory per annotation revision and
+contract. `figureExplain/response.ts` validates the JSON. The window uses
+`figureExplain/answerView.ts` for text, math and optional bounded drawings.
+Quoted paper passages go through local citation verification before the reader
+can open the match. Explanations stay in memory per annotation revision and
 execution settings (`addon.data.figureExplanations`, at most 24 entries).
 
 The area window accepts follow-up questions on the same chart, table, equation
@@ -350,7 +400,7 @@ and execution settings before reusing the initial explanation. The runner
 rechecks the PDF, area and PNG after staging inputs and again before accepting
 the result. An attachment version change alone is allowed when all v1 file
 metadata is known and unchanged. The initial answer and up to three recent
-exchanges travel in `figure-request.json`.
+exchanges travel in `figure-request.json`. Drawings in that history contribute only their captions.
 Only the initial answer is cached. Changing the selection, regenerating or
 closing the window discards follow-up context. Paper Pilot does not add this
 discussion to chat history, notes or Research Workspace artifacts. Workspace

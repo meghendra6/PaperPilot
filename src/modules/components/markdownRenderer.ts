@@ -56,6 +56,10 @@ function trimBareURL(url: string) {
   return url.slice(0, end);
 }
 
+const INLINE_CODE = /`([^`]+)`/g;
+const PAREN_MATH = /\\\((.+?)\\\)/g;
+const DOLLAR_MATH = /(?<!\$)\$(?![\s$])([^$\n]*?\S)\$(?![$\d])/g;
+
 export function renderInlineMarkdown(value: string) {
   const safeValue = Array.from(value)
     .filter((character) => {
@@ -79,29 +83,23 @@ export function renderInlineMarkdown(value: string) {
   const linkPrefix = `${placeholderPrefix}LINK_`;
   const codePrefix = `${placeholderPrefix}CODE_`;
   // Code spans come first so math syntax inside backticks stays literal.
-  let withMathExtracted = safeValue.replace(/`([^`]+)`/g, (_match, code) => {
+  let withMathExtracted = safeValue.replace(INLINE_CODE, (_match, code) => {
     const token = `${codePrefix}${codePlaceholders.length}__`;
     codePlaceholders.push(`<code>${escapeHtml(code)}</code>`);
     return token;
   });
   // Extract \(...\) inline math first
-  withMathExtracted = withMathExtracted.replace(
-    /\\\((.+?)\\\)/g,
-    (_match, tex) => {
-      const placeholder = `${placeholderPrefix}${mathPlaceholders.length}__`;
-      mathPlaceholders.push(renderKatex(tex, false));
-      return placeholder;
-    },
-  );
+  withMathExtracted = withMathExtracted.replace(PAREN_MATH, (_match, tex) => {
+    const placeholder = `${placeholderPrefix}${mathPlaceholders.length}__`;
+    mathPlaceholders.push(renderKatex(tex, false));
+    return placeholder;
+  });
   // Then extract $...$ inline math
-  withMathExtracted = withMathExtracted.replace(
-    /(?<!\$)\$(?![\s$])([^$\n]*?\S)\$(?![$\d])/g,
-    (_match, tex) => {
-      const placeholder = `${placeholderPrefix}${mathPlaceholders.length}__`;
-      mathPlaceholders.push(renderKatex(tex, false));
-      return placeholder;
-    },
-  );
+  withMathExtracted = withMathExtracted.replace(DOLLAR_MATH, (_match, tex) => {
+    const placeholder = `${placeholderPrefix}${mathPlaceholders.length}__`;
+    mathPlaceholders.push(renderKatex(tex, false));
+    return placeholder;
+  });
 
   const link = (label: string, value: string) => {
     const url = safePublicURL(value);
@@ -167,6 +165,24 @@ function setRenderedHTML(element: Element, html: string, sourceText: string) {
   }
 }
 
+/** Structured fields allow formulas, but never links, markup or Markdown. */
+export function setMathText(element: Element, source: string) {
+  const formulas =
+    /\$\$(.+?)\$\$|\\\[(.+?)\\\]|\\\((.+?)\\\)|(?<!\$)\$(?![\s$])([^$\n]*?\S)\$(?![$\d])/g;
+  let html = "";
+  let from = 0;
+  for (const match of source.matchAll(formulas)) {
+    html += escapeHtml(source.slice(from, match.index));
+    html += renderKatex(
+      match[1] || match[2] || match[3] || match[4],
+      Boolean(match[1] || match[2]),
+    );
+    from = match.index + match[0].length;
+  }
+  if (!from) element.textContent = source;
+  else setRenderedHTML(element, html + escapeHtml(source.slice(from)), source);
+}
+
 function appendHtmlBlock(
   doc: Document,
   fragment: DocumentFragment,
@@ -179,35 +195,13 @@ function appendHtmlBlock(
   fragment.appendChild(element);
 }
 
-interface ListItem {
-  text: string;
-  children: string[];
-}
+const LIST_ITEM = /^(\s*)(?:(\d+)\.|[-*+])\s+(.*)$/;
+const MAX_LIST_DEPTH = 8;
 
-function appendList(
-  doc: Document,
-  fragment: DocumentFragment,
-  items: ListItem[],
-  ordered: boolean,
-  start = 1,
-) {
-  const list = doc.createElement(ordered ? "ol" : "ul");
-  if (ordered && start !== 1) list.setAttribute("start", String(start));
-  for (const item of items) {
-    const li = doc.createElement("li");
-    setRenderedHTML(li, renderInlineMarkdown(item.text), item.text);
-    if (item.children.length) {
-      const nested = doc.createElement("ul");
-      for (const child of item.children) {
-        const childItem = doc.createElement("li");
-        setRenderedHTML(childItem, renderInlineMarkdown(child), child);
-        nested.appendChild(childItem);
-      }
-      li.appendChild(nested);
-    }
-    list.appendChild(li);
-  }
-  fragment.appendChild(list);
+function isDisplayMath(line: string) {
+  return (
+    line === "\\[" || line === "$$" || /^(?:\\\[.+\\\]|\$\$.+\$\$)$/.test(line)
+  );
 }
 
 function parseFenceOpener(line: string) {
@@ -254,7 +248,11 @@ export function renderMarkdownFragment(
   doc: Document,
   options: { chatDrawings?: boolean } = {},
 ) {
-  const fragment = buildMarkdownFragment(text, doc, options.chatDrawings);
+  const fragment = buildMarkdownFragment(
+    text,
+    doc,
+    options.chatDrawings ? { remaining: CHAT_DRAWING_BUDGET } : undefined,
+  );
   guardPublicLinks(fragment, doc);
   return fragment;
 }
@@ -262,12 +260,12 @@ export function renderMarkdownFragment(
 function buildMarkdownFragment(
   text: string,
   doc: Document,
-  chatDrawings = false,
+  drawings: { remaining: number } | undefined,
+  listDepth = 0,
 ) {
   const fragment = doc.createDocumentFragment();
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   let index = 0;
-  let remaining = CHAT_DRAWING_BUDGET;
 
   while (index < lines.length) {
     const line = lines[index];
@@ -375,15 +373,15 @@ function buildMarkdownFragment(
       if (closed) index += 1;
       const source = codeLines.join("\n");
       if (
-        chatDrawings &&
+        drawings &&
         fence.language === "pp-draw" &&
         closed &&
-        remaining > 0
+        drawings.remaining > 0
       ) {
         const drawing = parseChatDrawing(source);
-        if (drawing && drawingCost(drawing) <= remaining) {
+        if (drawing && drawingCost(drawing) <= drawings.remaining) {
           fragment.appendChild(renderChatDrawing(doc, drawing, source));
-          remaining -= drawingCost(drawing);
+          drawings.remaining -= drawingCost(drawing);
           continue;
         }
       }
@@ -391,7 +389,7 @@ function buildMarkdownFragment(
       const code = doc.createElement("code");
       code.textContent = source;
       pre.appendChild(code);
-      if (chatDrawings && fence.language === "pp-draw") {
+      if (drawings && fence.language === "pp-draw") {
         const details = doc.createElement("details");
         const summary = doc.createElement("summary");
         summary.textContent = "Drawing unavailable · View source";
@@ -437,54 +435,49 @@ function buildMarkdownFragment(
       continue;
     }
 
-    const unordered = trimmed.match(/^[-*+]\s+(.*)$/);
-    if (unordered) {
-      const items: ListItem[] = [];
+    const first = line.match(LIST_ITEM);
+    if (first && listDepth < MAX_LIST_DEPTH) {
+      const indent = first[1].length;
+      const ordered = Boolean(first[2]);
+      const list = doc.createElement(ordered ? "ol" : "ul");
+      if (ordered && Number(first[2]) !== 1)
+        list.setAttribute("start", String(Number(first[2])));
       while (index < lines.length) {
-        const match = lines[index].trim().match(/^[-*+]\s+(.*)$/);
-        if (!match) {
+        const match = lines[index].match(LIST_ITEM);
+        if (
+          !match ||
+          match[1].length !== indent ||
+          Boolean(match[2]) !== ordered
+        )
           break;
-        }
-        items.push({ text: match[1], children: [] });
-        index += 1;
-      }
-      appendList(doc, fragment, items, false);
-      continue;
-    }
-
-    const ordered = trimmed.match(/^(\d+)\.\s+(.*)$/);
-    if (ordered) {
-      const items: ListItem[] = [];
-      while (index < lines.length) {
-        const current = lines[index];
-        const match = current.trim().match(/^\d+\.\s+(.*)$/);
-        const last = items.at(-1);
-        if (match) {
-          items.push({ text: match[1], children: [] });
-        } else if (last && /^\s{2,}[-*+]\s+/.test(current)) {
-          // An indented bullet belongs to the numbered item above it.
-          last.children.push(current.trim().replace(/^[-*+]\s+/, ""));
-        } else if (last && /^\s{2,}\S/.test(current)) {
-          last.text = `${last.text} ${current.trim()}`;
-        } else if (!current.trim()) {
-          // A blank line ends the list unless another item or an indented
-          // continuation follows it.
-          let next = index + 1;
-          while (next < lines.length && !lines[next].trim()) next += 1;
-          if (
-            next >= lines.length ||
-            !(
-              /^\d+\.\s+/.test(lines[next].trim()) ||
-              /^\s{2,}\S/.test(lines[next])
-            )
-          )
+        const item = [match[3]];
+        index++;
+        // Keep indented blocks intact, including blank lines inside fences.
+        while (index < lines.length) {
+          const continuation = lines[index];
+          if (continuation.trim() && continuation.search(/\S/) < indent + 2)
             break;
-        } else {
-          break;
+          item.push(continuation.slice(indent + 2));
+          index++;
         }
-        index += 1;
+        while (item.length > 1 && !item.at(-1)?.trim()) item.pop();
+        const li = doc.createElement("li");
+        if (item.length === 1 && !isDisplayMath(item[0].trim())) {
+          setRenderedHTML(li, renderInlineMarkdown(item[0]), item[0]);
+        } else {
+          // All nested drawings draw from the same per-answer budget.
+          li.appendChild(
+            buildMarkdownFragment(
+              item.join("\n"),
+              doc,
+              drawings,
+              listDepth + 1,
+            ),
+          );
+        }
+        list.appendChild(li);
       }
-      appendList(doc, fragment, items, true, Number(ordered[1]));
+      fragment.appendChild(list);
       continue;
     }
 
@@ -512,8 +505,7 @@ function buildMarkdownFragment(
       if (paragraphLines.length > 0) {
         const next = lines[index].trim();
         if (
-          next === "\\[" ||
-          next === "$$" ||
+          isDisplayMath(next) ||
           Boolean(parseFenceOpener(next)) ||
           /^#{1,6}\s/.test(next) ||
           next.startsWith(">") ||
@@ -540,37 +532,33 @@ function buildMarkdownFragment(
   return fragment;
 }
 
+// Match complete inline spans before looking for cell delimiters. This
+// respects the same math and currency boundaries as renderInlineMarkdown.
+const TABLE_TOKENS = new RegExp(
+  [
+    INLINE_CODE.source,
+    PAREN_MATH.source,
+    DOLLAR_MATH.source,
+    /\\\||\|/.source,
+  ].join("|"),
+  "g",
+);
+
 function parseTableCells(row: string): string[] {
   const body = row.slice(1, -1);
   const cells: string[] = [];
   let cell = "";
-  let inCode = false;
-  let inMath = false;
-  for (let index = 0; index < body.length; index++) {
-    const character = body[index];
-    if (character === "\\" && body[index + 1] === "|") {
-      // An escaped pipe is a literal; math keeps it for KaTeX (a norm).
-      cell += inMath ? "\\|" : "|";
-      index += 1;
-      continue;
-    }
-    if (character === "`" && !inMath) inCode = !inCode;
-    else if (
-      character === "$" &&
-      !inCode &&
-      (inMath ||
-        (/\S/.test(body[index + 1] ?? "") &&
-          body.indexOf("$", index + 1) > index))
-    )
-      inMath = !inMath;
-    if (character === "|" && !inCode && !inMath) {
+  let from = 0;
+  for (const match of body.matchAll(TABLE_TOKENS)) {
+    cell += body.slice(from, match.index);
+    const token = match[0];
+    if (token === "|") {
       cells.push(cell.trim());
       cell = "";
-      continue;
-    }
-    cell += character;
+    } else cell += token === "\\|" ? "|" : token;
+    from = match.index + token.length;
   }
-  cells.push(cell.trim());
+  cells.push((cell + body.slice(from)).trim());
   return cells;
 }
 

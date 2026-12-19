@@ -30,6 +30,15 @@ import {
   type ChatResponseLength,
 } from "../message/chatTypes";
 import { buildSessionContinuity } from "./continuity";
+import {
+  compactChatDrawings,
+  readingMessageText,
+  readingSearchExcerpt,
+} from "./readingText";
+import {
+  matchesConversationSource,
+  type ConversationSource,
+} from "./sourceScope";
 import { isLikelySilentToolMessage } from "./silentTurnFilter";
 import { resolveSessionHistoryPrefs } from "./historyPrefs";
 import { getPref } from "../../utils/prefs";
@@ -388,43 +397,46 @@ export class SessionHistoryService {
         messages.some((message) => message.attemptId === params.attemptId)
       )
         return snapshot;
+      const users = messages.filter((message) => message.role === "user");
+      const turn = params.suppressMessage
+        ? undefined
+        : params.turnId
+          ? users.find((message) => message.turnId === params.turnId)
+          : users.at(-1);
+      const attempt = params.attemptId
+        ? turn?.attempts?.find((entry) => entry.id === params.attemptId)
+        : turn?.attempts?.at(-1);
+      if (attempt && isTerminalAttempt(attempt.state)) return snapshot;
+      let added: MessageRecord | undefined;
       if (prefs.persistAssistantMessages && !params.suppressMessage) {
-        messages.push(
-          buildAssistantMessageRecord({
+        added = {
+          ...buildAssistantMessageRecord({
             sessionId: params.sessionId,
             createdAt,
             assistantText,
             mode: params.mode,
             success: params.success,
-            rawEvent: params.rawEvent,
+            rawEvent: params.success ? undefined : params.rawEvent,
             index: messages.length,
           }),
-        );
+          turnId: turn?.turnId ?? params.turnId,
+          attemptId: attempt?.id ?? params.attemptId,
+          requestContext: cloneChatValue(
+            params.requestContext ?? turn?.request?.requestContext,
+          ),
+          executionSettings: cloneChatValue(
+            params.executionSettings ?? turn?.request?.executionSettings,
+          ),
+          ...(citations.length ? { citations } : {}),
+        };
+        messages.push(added);
       }
-      const added = messages.at(-1);
-      if (added?.role === "assistant" && params.attemptId)
-        Object.assign(added, {
-          turnId: params.turnId,
-          attemptId: params.attemptId,
-          requestContext: cloneChatValue(params.requestContext),
-          executionSettings: cloneChatValue(params.executionSettings),
-          citations,
-        });
-      const turn = messages.find(
-        (message) =>
-          message.role === "user" && message.turnId === params.turnId,
-      );
-      const attempt = turn?.attempts?.find(
-        (entry) => entry.id === params.attemptId,
-      );
-      if (attempt && !isTerminalAttempt(attempt.state))
+      if (attempt)
         Object.assign(attempt, {
           state:
             params.attemptState ?? (params.success ? "completed" : "failed"),
           finishedAt: createdAt,
-          ...(prefs.persistAssistantMessages && added?.role === "assistant"
-            ? { assistantMessageId: added.id }
-            : {}),
+          ...(added ? { assistantMessageId: added.id } : {}),
         });
       const updatedSnapshot = {
         ...snapshot,
@@ -757,7 +769,7 @@ export class SessionHistoryService {
             id: `pin:${message.id}`,
             messageId: message.id,
             role: message.role,
-            text: message.text,
+            text: readingMessageText(message),
             createdAt: this.now().toISOString(),
           },
         ];
@@ -784,9 +796,18 @@ export class SessionHistoryService {
     params: Parameters<SessionHistoryService["setSummary"]>[0],
   ) {
     const session = sessionStore.get(params.itemID);
+    const answer =
+      session && messageStore.get(session.sessionId, params.basedOnMessageId);
+    const sourceID = answer?.requestContext?.sourceID;
     if (
       !session ||
-      !messageStore.get(session.sessionId, params.basedOnMessageId)
+      answer?.role !== "assistant" ||
+      answer.status !== "done" ||
+      !sourceID ||
+      !matchesConversationSource(answer, {
+        sourceID,
+        sourceFingerprint: params.sourceFingerprint,
+      })
     )
       throw new Error(
         "The conversation changed before summarization completed.",
@@ -796,8 +817,9 @@ export class SessionHistoryService {
         "Conversation summaries are unavailable in prompts-only mode.",
       );
     session.summary = {
-      text: params.text.slice(0, 12_000),
+      text: compactChatDrawings(params.text).slice(0, 12_000),
       basedOnMessageId: params.basedOnMessageId,
+      sourceID,
       sourceFingerprint: params.sourceFingerprint,
       createdAt: this.now().toISOString(),
       author: "model",
@@ -809,11 +831,9 @@ export class SessionHistoryService {
     return session.summary;
   }
 
-  getContinuityContext(params: {
-    itemID: number;
-    sourceFingerprint?: string;
-    maxChars?: number;
-  }) {
+  getContinuityContext(
+    params: ConversationSource & { itemID: number; maxChars?: number },
+  ) {
     return buildSessionContinuity({
       sessionId: sessionStore.get(params.itemID)?.sessionId ?? "",
       ...params,
@@ -825,7 +845,11 @@ export class SessionHistoryService {
     query: string;
     scope?: "current" | "saved" | "all";
   }) {
-    const query = params.query.trim().normalize("NFKC").toLocaleLowerCase();
+    const query = params.query
+      .trim()
+      .replace(/\s+/g, " ")
+      .normalize("NFKC")
+      .toLocaleLowerCase();
     if (!query) return [];
     const active = sessionStore.get(params.itemID);
     const sessions = new Map<
@@ -856,20 +880,27 @@ export class SessionHistoryService {
     }
     const prefs = resolveSessionHistoryPrefs();
     return [...sessions].flatMap(([sessionId, session]) =>
-      session.messages
-        .filter(
-          (message) =>
-            (message.role === "user" || prefs.mode !== "prompts-only") &&
-            !isLikelySilentToolMessage(message) &&
-            message.text.normalize("NFKC").toLocaleLowerCase().includes(query),
+      session.messages.flatMap((message) => {
+        if (
+          (message.role === "assistant" && prefs.mode === "prompts-only") ||
+          isLikelySilentToolMessage(message)
         )
-        .map((message) => ({
-          sessionId,
-          title: session.title,
-          messageId: message.id,
-          text: message.text,
-          role: message.role,
-        })),
+          return [];
+        const text = readingSearchExcerpt(
+          readingMessageText(message, true),
+          query,
+        );
+        if (!text) return [];
+        return [
+          {
+            sessionId,
+            title: session.title,
+            messageId: message.id,
+            text,
+            role: message.role,
+          },
+        ];
+      }),
     );
   }
 

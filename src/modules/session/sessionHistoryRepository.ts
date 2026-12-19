@@ -204,6 +204,8 @@ function isSessionHistorySnapshot(
       (isPlainObject(value.summary) &&
         typeof value.summary.text === "string" &&
         typeof value.summary.basedOnMessageId === "string" &&
+        (value.summary.sourceID === undefined ||
+          typeof value.summary.sourceID === "string") &&
         typeof value.summary.sourceFingerprint === "string" &&
         value.summary.author === "model"))
   );

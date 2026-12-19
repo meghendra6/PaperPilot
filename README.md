@@ -35,21 +35,33 @@ Open a DOCX (or a saved journal template), choose **Assistant → Draft paper**,
 
 ## Chat workflow
 
-The reader opens with chat in focus. **Paper overview** runs Research brief. **Tools** reveals Workbench, Related papers and Past sessions. In an empty chat, **Resume reading** reopens the most recently saved conversation for this paper.
+In a blank chat, choose **Paper overview** to read an AI brief in the pane, or **Reading map** to browse the extracted text. **Tools** opens Workbench, Related papers and Past sessions. Use **Trace argument** in the map to ask how the research question, method, evidence and limitations fit together.
 
-During a conversation, **Resume** shows the last question and passage with links to the recorded PDF page and answer when available. The page records where you asked a question. **Summarize chat** creates a short recap of concepts and open questions unless history is set to prompts-only.
+- **Ask about a passage.** The preview above the input follows your PDF selection. Choose **Pin** to keep that passage for the next question, **Whole PDF** to leave it out, or **Follow** to track selections again. You can draft while an answer runs, choose a response length or use **/ Actions** to start a question.
+- **Find your place.** Click the page on a question to reopen its source. **Search** finds messages and selected passages in this chat or the paper’s saved conversations. **Resume** links to the last question’s page and answer when available. **Summarize chat** recaps key concepts and open questions unless you save prompts only. In a blank chat, **Resume reading** reopens the latest saved conversation.
+- **Check the evidence.** Citation buttons recheck the quote in the PDF before navigating. A match confirms the location only. Check the interpretation against the surrounding text. **Retry** keeps the original PDF and execution settings. **More** offers editing, branching, pinning context and sending a comparison question to a project.
 
-Draft the next question while a response runs, inspect/remove attached selection context, choose short/default/detailed answers, and open **/ Actions** for Explain, Summarize, Translate, Critique and Draw. Search current or saved conversations for the current paper; jumping to a result can reveal messages outside the visible history window.
+### Study the current PDF
 
-Ask in chat, “Show how changing the width of the kernel shifts the weights. Let me adjust it.” The engine can combine freeform vector drawings, curves, labels and layers with math and citations. It can add sliders or reveal a process step by step. Type `/draw` and press Enter for an editable prompt, or choose **Draw** under a passage explanation. Drag a 3D tensor to turn it or use the arrow keys on **Rotate**. Choose **Expand** to enlarge a drawing and **Pen** to mark it locally until you close the view.
+- **Study → Map** lists sections, figure and table captions, and numbered equations found in the extracted text. Expand an entry to open its page or ask for an explanation. Extraction can miss entries, especially in scans.
+- Choose **More → Add to glossary** to edit the term, its meaning here and an optional tensor shape. Check the linked passage before saving. Save separate entries when the same symbol has several meanings. Revisit them under **Study → Glossary**.
+- Choose **More → Review later**, check the question and save it to **Study → Review**. Reopen the passage or a linked answer when available, ask again, mark it resolved or remove it.
 
-Check AI illustrations and example values against the paper. The viewer blocks scripts and external resources. If a drawing cannot be displayed, inspect its source or ask for a redraw. Full history restores drawings at their initial settings. Copy and Zotero notes preserve the drawing instructions as text.
+With **Save prompts and responses**, glossary entries and review questions are saved locally for the identified PDF version, separately from chat history. Remove them in **Study**. With other history settings or an unknown PDF version, they last only until Zotero restarts.
 
-A submitted question keeps its exact PDF source and execution settings. Retry adds an attempt to that question; **More** offers editing in a separate conversation, branching from an answer, pinning context, a previewed Zotero note, and a comparison question for a chosen project. PDF citation buttons use local quote matching and recheck the source before navigation. A matched location is not a guarantee that the claim is true.
+### Explore a drawing
+
+Ask “Show how changing the width of the kernel shifts the weights. Let me adjust it.” The engine can combine freeform drawings, layers, curves and labels with math and citations, add sliders or reveal steps. Type `/draw` and press Enter for an editable prompt. Drag a 3D tensor or use the arrow keys on **Rotate**.
+
+**Expand** opens a movable view beside the PDF. Drag its title to move it. **Pen** marks disappear when you close the view. Under **More → Save to note** on a chat answer, you can include the current view as a static PNG. Notes summarize drawings in text. **Copy** preserves the drawing instructions. Full history reopens drawings at their initial settings.
+
+Check illustrations and example values against the paper. The viewer blocks scripts and external resources. If a drawing cannot be displayed, inspect its source or ask for a redraw.
+
+### Projects and history
 
 Project inboxes can retain discovery candidates before a PDF is available. Link the intended existing item/PDF explicitly, then manage screening, reading progress and understanding separately. Saved project members can be used without repeating the library selection.
 
-Drafts are memory-only. Full/prompts-only/off history rules also apply to new chat metadata; assistant-derived summaries and pins are excluded from prompts-only continuity. PaperPilot's history setting does not erase external CLI history. Provider availability depends on the installed CLI and account; failures are reported instead of silently using another provider. See the [architecture](./docs/architecture.md#chat-request-identity-and-continuity), [evaluation](./docs/chat-context-evaluation.md), and [runtime checklist](./docs/manual-qa.md).
+Drafts stay in memory. Session history settings also apply to chat metadata. When you save prompts only, follow-ups exclude AI summaries and pinned answers. The CLI manages its own history. Engine availability depends on the installed CLI and your account. Paper Pilot reports failures and never switches engines automatically. See the [architecture](./docs/architecture.md#chat-request-identity-and-continuity), [evaluation](./docs/chat-context-evaluation.md), and [runtime checklist](./docs/manual-qa.md).
 
 ## At a glance
 
@@ -105,7 +117,7 @@ See [`docs/manual-qa.md`](./docs/manual-qa.md) for the current runtime checklist
 - Adds an AI pane to the Zotero reader/item pane
 - Keeps conversations scoped to the active paper
 - Switch between Codex CLI, Claude Code and Antigravity CLI per paper
-- Preserves follow-up continuity within the same paper/session
+- Uses recent questions, pins and summaries from the same PDF version for follow-ups, subject to your history settings
 - Supports **Past sessions** for reopening, renaming, deleting, and clearing saved sessions for the current paper
 - Uses **New session** to preserve the current session and start a blank draft for the same paper; it asks first when Critical Read or Paper Mastery has progress that the current history setting would not keep
 
@@ -113,13 +125,17 @@ See [`docs/manual-qa.md`](./docs/manual-qa.md) for the current runtime checklist
 
 Select text in the PDF for **Explain**, **Translate** and **Ask AI**. Open **⋯** for **Summarize**, **Trace concept** (the earliest definition found and important uses), **Show evidence** (support and limitations for a claim) and **Find prior work**.
 
-**Explain** starts with the meaning and role of a term, sentence, paragraph, equation or result. Use **Simpler**, **Example**, **Math**, **Evidence** or **Draw** below the latest explanation to ask about the same passage while keeping your draft and any new selection. Right-click a text annotation to ask, summarize or explain.
+**Explain** starts with the meaning and role of a term, sentence, paragraph, equation or result. Follow up with **Simpler**, **Math** or **Draw**, or open **More** for **Example**, **Evidence** or **Trace concept**. These actions keep the original passage and preserve your draft and any new selection. **Math** asks for the intuition, symbols, dimensions where known, intermediate steps and the equation’s role. It asks the engine to label illustrative numbers separately from reported results. Right-click a text annotation to ask, summarize or explain.
 
 Select a word or short phrase in a PDF and click **Naver Dictionary**. A separate, modeless Zotero dictionary window shows the matching headword, pronunciation symbols, up to three meanings, and the dictionary source. Inflected words can show their dictionary headword. Keep reading the PDF while the window is open; another lookup updates the same window. Close with **Esc** or **Close dictionary**. **More on Naver** opens the source only when clicked. This online lookup sends only the selected query, starts no AI run, and does not save results to Paper Pilot history. The button accepts up to 80 characters and 8 words. It uses Naver's internal search response, which may change; failures and missing matches are shown in place with a retry option for failures.
 
-To explain a figure, table, or equation, click **Explain figure, table, or equation** (the dashed-frame chart icon) in the PDF reader toolbar, then drag a box around the area. Paper Pilot switches Zotero to its Select Area tool for that one selection. When you release the mouse, a separate, modeless Paper Pilot window opens beside the PDF and explains the area: what it shows, how to read it, key points, its role in the paper, and caveats. Each key point is labeled **Visible** (read from the image), **Paper** (stated in the paper), or **Inference**. The reader then returns to its previous tool. While the mode is on, a short notice over the PDF says what to do. Click the button again or press **Esc** to cancel; the mode also ends by itself after two minutes, and the notice says so. To explain an existing area annotation, click **Explain** on its card in the left sidebar, or right-click it and choose **Explain figure, table, or equation**. The run uses the paper's engine in read-only analysis mode. Codex CLI receives the image as an attachment. Claude Code opens a workspace copy. Paper Pilot asks Antigravity CLI to inspect a workspace copy, but image reading remains unverified. When Zotero has no cached image of the area, the explanation uses only the caption and page text and says so. **Stop** or closing the window requests cancellation. Paper Pilot keeps the initial explanation in a session cache and leaves area discussions out of chat history and notes. The area annotation stays in Zotero; delete it as usual if you do not need it.
+To explain a figure, table or equation, choose **Explain figure, table, or equation** in the PDF toolbar and drag a box over it. Zotero switches to **Select Area** for one selection, then restores your tool. Click again or press **Esc** to cancel. The mode ends after two minutes. For an existing area annotation, click **Explain** on its sidebar card or use the right-click menu. The area annotation remains in Zotero until you delete it.
 
-Equation explanations cover symbols, operation order, dimensions when known and the role of the equation. Type a follow-up in the same window and press **Ask** or Enter. The initial explanation and up to three recent exchanges supply context. **Regenerate**, choosing another area or closing the window clears the follow-ups from the window. If automatic cleanup is off and history is enabled, workspace files can retain these exchanges. The CLI has its own retention settings.
+A separate window beside the PDF shows the explanation, which can include typeset equations and a drawing. Each key point is marked **Visible** (read from the image), **Paper** (attributed to the text), or **Inference**. For a **Paper** point with a locally matched quote, click the page to check it in context. Unverified locations have no link.
+
+Choose **Step by step**, **Example** or **Draw** to draft a follow-up. Edit it and press **Ask** or Enter. The initial explanation and up to three recent exchanges supply context. **Regenerate**, choosing another area or closing the window clears the follow-ups from the window. **Stop** or closing the window requests cancellation.
+
+The run uses the paper’s engine in read-only analysis mode. Codex CLI receives the image as an attachment. Claude Code opens a workspace copy. Paper Pilot asks Antigravity CLI to inspect a copy, but image reading remains unverified. If Zotero has no cached image, the window indicates that only the caption and page text are available. Paper Pilot caches the initial explanation for the session and leaves area discussions out of chat history and notes. Workspace files can retain exchanges when history is enabled and automatic cleanup is off. CLI retention settings apply independently.
 
 ### 3. Paper workbench tools
 
@@ -374,6 +390,7 @@ The preferences UI currently exposes settings across these areas:
 
 Important current details:
 
+- The main chat, selection, Study and area explanation controls follow Zotero’s interface language, using Korean for Korean Zotero and English otherwise.
 - most controls use English labels; Critical Read guidance, step titles and report labels follow the response-language preference
 - response language is normalized to **English**, **Korean**, or **Chinese**
 - Korean answers use natural Korean sentences while retaining English technical terms from the paper or question by default; request a Korean term explicitly when needed

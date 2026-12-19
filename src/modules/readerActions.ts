@@ -1,3 +1,4 @@
+import { tr } from "./ui/readerLocale";
 import { config } from "../../package.json";
 import { getString } from "../utils/locale";
 import {
@@ -251,15 +252,16 @@ function buildSelectionActionButton(params: {
 
 const ANNOTATION_ACTIONS = [
   {
-    label: () => getString("reader-action-annotation-ask"),
+    label: () => tr(getString("reader-action-annotation-ask"), "질문하기"),
     action: "annotation-ask",
   },
   {
-    label: () => getString("reader-action-annotation-summarize"),
+    label: () =>
+      tr(getString("reader-action-annotation-summarize"), "주석 요약"),
     action: "annotation-summarize",
   },
   {
-    label: () => getString("reader-action-annotation-explain"),
+    label: () => tr(getString("reader-action-annotation-explain"), "주석 해설"),
     action: "annotation-explain",
   },
 ] as const;
@@ -276,7 +278,10 @@ const renderTextSelectionPopup = (event: TextSelectionPopupEvent) => {
   const makeAction = (action: ReaderActionName) =>
     buildSelectionActionButton({
       doc: event.doc,
-      label: getString(`reader-action-${action}`),
+      label: tr(
+        getString(`reader-action-${action}`),
+        koreanActionLabels[action] ?? getString(`reader-action-${action}`),
+      ),
       action,
       standaloneWindow,
       text: annotation?.text,
@@ -290,7 +295,7 @@ const renderTextSelectionPopup = (event: TextSelectionPopupEvent) => {
       doc: event.doc,
       dictionary,
       makeAction: pdfReader ? makeAction : undefined,
-      moreLabel: getString("reader-action-more"),
+      moreLabel: tr(getString("reader-action-more"), "더보기"),
     }),
   );
 };
@@ -299,7 +304,7 @@ const createAnnotationContextMenu = (event: AnnotationContextMenuEvent) => {
   const figure = resolveFigureTarget(event.reader?._item, event.params.ids);
   if (figure) {
     event.append({
-      label: getString("reader-action-explain-figure"),
+      label: tr(getString("reader-action-explain-figure"), "영역 해설"),
       onCommand: () => showFigureExplanation(figure),
     });
   }
@@ -384,3 +389,15 @@ export function unregisterReaderActionPlaceholders() {
   );
   Zotero.Reader.unregisterEventListener("renderToolbar", renderToolbar);
 }
+
+const koreanActionLabels: Partial<Record<ReaderActionName, string>> = {
+  "ask-ai": "질문하기",
+  explain: "해설",
+  summarize: "요약",
+  critique: "비평",
+  translate: "번역",
+  draw: "그림으로 보기",
+  "trace-concept": "개념 추적",
+  "show-evidence": "근거 확인",
+  "find-prior-work": "선행 연구 찾기",
+};

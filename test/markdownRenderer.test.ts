@@ -419,3 +419,63 @@ test("expensive scenes share a budget across the answer without limiting simple 
   assert.ok(descendants(fragment, "details").length > 0);
   assert.match(fragment.textContent, /Still here/);
 });
+
+test("numbered explanations render indented math, drawings and nested steps without restarting the list", () => {
+  const answer = [
+    "1. Input",
+    "   $$",
+    "   x^2",
+    "   $$",
+    "   ~~~pp-draw",
+    "   caption The input",
+    "   tensor B | T | D",
+    "   ~~~",
+    "2. Project",
+    "   - Equation",
+    "     \\[ y = W x \\]",
+    "3. $$P(A | B)$$",
+  ].join("\n");
+  const rendered = render(answer, true);
+  const [steps] = descendants(rendered, "ol");
+  assert.equal(steps.children.length, 3);
+  assert.equal(
+    descendants(steps, "div").filter((el) => el.className === "pp-math-block")
+      .length,
+    3,
+  );
+  assert.equal(descendants(steps, "figure").length, 1);
+  assert.equal(descendants(render(answer), "figure").length, 0);
+});
+
+test("conditional probabilities and norms in bracket-delimited math stay in a single table cell", () => {
+  const answer =
+    "| Name | Formula |\n| --- | --- |\n| Probability | \\(P(A|B)\\) |\n| Norm | \\(\\|W\\|_2\\) |";
+  const body = descendants(render(answer), "tbody")[0];
+  for (const row of descendants(body, "tr")) {
+    assert.equal(row.children.length, 2);
+    assert.match(row.children[1].html, /<math/);
+  }
+});
+
+test("indented figures share the top-level drawing budget", () => {
+  const figure =
+    "~~~pp-draw\n<svg viewBox='0 0 500 300'><circle data-repeat='1500' cx='{i%500}' cy='10' r='1'/></svg>\n~~~";
+  const fragment = render(
+    figure +
+      "\n" +
+      Array(4)
+        .fill("- Step\n  " + figure.replace(/\n/g, "\n  "))
+        .join("\n"),
+    true,
+  );
+  assert.ok(descendants(fragment, "figure").length > 0);
+  assert.ok(descendants(fragment, "details").length > 0);
+});
+
+test("currency and incomplete math delimiters do not swallow neighboring table columns", () => {
+  const answer =
+    "| First | Second | Third |\n| --- | --- | --- |\n| $5 | $10 | total |\n| \\(x | y | z |";
+  const body = descendants(render(answer), "tbody")[0];
+  for (const row of descendants(body, "tr"))
+    assert.equal(row.children.length, 3);
+});

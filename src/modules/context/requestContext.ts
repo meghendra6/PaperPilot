@@ -135,7 +135,14 @@ async function availableAttachmentPath(
   return filePath;
 }
 
-/** Capture the exact reader/attachment once; never consult a later active tab. */
+export function activeReaderViewStats(reader: any) {
+  const state = reader?._state;
+  return state?.primary === false
+    ? (state.secondaryViewStats ?? state.primaryViewStats)
+    : state?.primaryViewStats;
+}
+
+/** Capture the exact reader/attachment once, without consulting a later active tab. */
 export async function captureRequestContext(params: {
   itemID: number;
   attachmentID?: number;
@@ -158,7 +165,7 @@ export async function captureRequestContext(params: {
     ? params.reader?._internalReader?._lastView?._selectionPopup?.annotation
     : undefined;
   const stats = readerMatches
-    ? params.reader?._state?.primaryViewStats
+    ? activeReaderViewStats(params.reader)
     : undefined;
   const capturedSelectionText =
     typeof selection?.text === "string" ? selection.text : undefined;
@@ -547,6 +554,7 @@ export async function prepareRunInput(params: {
     const { buildSessionContinuity } = await import("../session/continuity");
     files["conversation-context.md"] = buildSessionContinuity({
       sessionId: params.sessionId,
+      sourceID: context.sourceID,
       sourceFingerprint: context.contentFingerprint,
     }).text;
     files["CONTEXT_INDEX.md"] +=

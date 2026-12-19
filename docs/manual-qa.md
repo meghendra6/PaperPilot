@@ -43,13 +43,13 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 
 ### Reader pane redesign — Phase B layout and density
 
-- [ ] Confirm the reader opens with the engine/model header, Tools, conversation and composer. Workbench, Related papers, Past sessions and the workspace resize handle should all be hidden
-- [ ] Open **Tools**. Confirm Workbench starts expanded while Related papers and Past sessions start collapsed on a fresh profile. Hide the tools and run **Paper overview** from the empty conversation. It should reveal Research brief
+- [ ] Confirm the reader opens with the paper title, current page, AI settings, Tools, conversation and composer. Workbench, Related papers, Past sessions and the workspace resize handle should all be hidden
+- [ ] Open **Tools**. Confirm Workbench starts expanded while Related papers and Past sessions start collapsed on a fresh profile. Hide the tools and run **Paper overview** from the empty conversation. It should show the Research brief in place with Back, Run again and Save to note
 - [ ] After a selection explanation, type a draft and change the PDF selection. Try **Simpler**, **Example**, **Math**, **Evidence** and **Draw**. Each should use the original source and preserve the draft
 - [ ] Save a chat and start a blank session. **Resume reading** should reopen the latest saved conversation for the same paper without a model call. Use **Resume** in an active conversation to check the previous question, quote, page, answer and any recap. Replace the attachment and verify the old link refuses to jump. Repeat with history off and prompts-only
 - [ ] Toggle all three disclosures with mouse, Enter, and Space; restart Zotero and confirm their state persists
 - [ ] Complete a workbench or related-papers action while its section is collapsed and confirm only its summary/update dot changes—the section must not open itself
-- [ ] Open the engine/model popover, switch each engine, click a model/effort option with the mouse, and confirm the popover stays open while you pick; click Save and confirm the preference persists, the popover closes, focus returns to its trigger, and the header chip shows the saved model and effort; repeat with keyboard selection
+- [ ] Open the engine/model popover, switch each engine, click a model/effort option with the mouse, and confirm the popover stays open while you pick; click Save and confirm the preference persists, the popover closes, focus returns to its trigger, and the AI button's accessible name reflects the saved model and effort; repeat with keyboard selection
 - [ ] While a provider run is active, attempt to switch providers and confirm the switch is blocked without clearing the active poller; after completion, switching works normally
 - [ ] During workspace preparation, Retry persistence, a direct Auto Highlight/discovery run, and terminal cleanup, attempt New session and saved-session Open/Delete; confirm session replacement is blocked and no old workflow result appears in a new session
 - [ ] Delay the session-transition cleanup await, then try chat, Retry, Auto Highlight, and Find verified prior work; confirm the transition token blocks every new admission until Open/New/Delete and rerender finish
@@ -118,6 +118,20 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 - [ ] Exercise a non-writable workspace and the timeout lifecycle test seam; confirm they become `workspace_error` and `timeout`, not guessed login/executable failures
 - [ ] Complete a Paper Mastery turn that immediately starts a follow-up; confirm the child stays `Preparing`/`Running`, retains its PID/Cancel action, and the parent does not replace it with `Completed`
 - [ ] Refresh or destroy the pane during a run and confirm only one elapsed timer remains; after a terminal state, no timer continues updating the detached pane
+
+### Reading a paper in a narrow pane
+
+- [ ] Check 280 × 540 and 304 × 660 in both themes. In a Korean Zotero profile, check Korean reading labels even with an English response language. Switch the active half of a split view and compare the page in the header with the PDF.
+- [ ] With a selection A, open the pane and change the selection to B. Send and inspect the question's stored passage. Repeat with Pin and Whole PDF. Only Pin should keep A. Follow should return to the live selection.
+- [ ] Use Map to open a numbered equation and a figure caption. An excerpt with no page must have a unique source match to navigate. Check that browsing and filtering start no provider. Trace argument should use the full current PDF.
+- [ ] Save two meanings for one symbol, search by shape and reopen the previous answer. Add a review question, resolve it, reopen it and remove it. Switch PDFs on one paper and replace an attachment. Entries from another revision must stay separate. Repeat with history off and prompts-only, then restart to check the temporary entries are gone.
+- [ ] Open a saved search result, add a glossary entry, then return to the original chat. Open Resume and verify Search is closed. During a new selection explanation the answer must be visible, and a hidden entry in progress should reopen under Study.
+- [ ] Select an equation as an area. Inspect the step-by-step explanation, worked example, optional drawing and source labels. Verify an ambiguous quote offers no jump. Check that preset follow-ups open for editing.
+- [ ] Save an answer that contains a picture, with and without image export. Change a slider in the floating view before opening the note preview. Check the embedded PNG, caption and question against the chosen view. Reopen the note after restart.
+
+On 2026-12-19 a temporary harness ran the packaged pane in isolated Zotero 10.0.11 macOS profiles. It used a fixture PDF, a simulated reader selection, a synthetic answer and a stub brief. The check exercised Korean light and English dark UI, saving glossary and review entries, resolving a question, opening the local map, returning to chat, changing a selection and pinning one. A modeless drawing moved by keyboard. An actual Zotero child note referenced an embedded PNG with the selected radius and caption. At 304 × 660 the Korean transcript measured 415 CSS pixels high and 325 with Resume open. These checks intercepted model requests before execution.
+
+<img src="./images/reader-study.png" width="285" alt="Korean passage explanation with the page link and actions"> <img src="./images/reader-glossary.png" width="285" alt="A saved symbol with its definition, excerpt and page">
 
 ### Inline chat drawings
 

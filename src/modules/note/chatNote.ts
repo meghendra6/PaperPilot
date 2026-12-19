@@ -1,6 +1,11 @@
+import type { DrawingSnapshot } from "../components/drawingSnapshot";
 import type { MessageRecord } from "../message/types";
 import { citationForDisplay } from "../message/chatCitations";
 import { assertRequestContextCurrent } from "../context/requestContext";
+import {
+  compactChatDrawings,
+  readingQuestionText,
+} from "../session/readingText";
 
 declare const Zotero: any;
 const escape = (value: string) =>
@@ -32,12 +37,22 @@ export async function resolveChatNoteTarget(message: MessageRecord) {
 export interface ChatNoteContext {
   question?: string;
   sessionID?: string;
+  drawings?: DrawingSnapshot[];
 }
 export function buildChatNotePreview(
   message: MessageRecord,
   target: { title: string; libraryID: number; sourceID: string },
   context: ChatNoteContext = {},
 ): string {
+  const question = readingQuestionText(
+    context.question ||
+      message.request?.question ||
+      (message.role === "user"
+        ? message.text
+        : "Original question unavailable"),
+    message.requestContext ?? message.request?.requestContext,
+    true,
+  );
   const passages = message.citations
     ?.map(citationForDisplay)
     .map((citation) => {
@@ -56,8 +71,8 @@ export function buildChatNotePreview(
     `Source: ${target.sourceID}`,
     `Conversation: ${context.sessionID || message.provenance?.sessionId || "unavailable"}\nMessage: ${message.id}${message.provenance ? `\nOriginal conversation: ${message.provenance.sessionId}\nOriginal message: ${message.provenance.messageId}` : ""}`,
     "AI interpretation. A matched PDF passage confirms its location, not the claim's truth.",
-    `Question\n${context.question || message.request?.question || (message.role === "user" ? message.text : "Original question unavailable")}`,
-    `Answer\n${message.text}`,
+    `Question\n${question}`,
+    `Answer\n${compactChatDrawings(message.text)}`,
     `Source passages\n${passages?.join("\n\n") || "No locally matched passage was attached to this answer."}`,
   ].join("\n\n");
 }
@@ -67,13 +82,17 @@ export function buildChatNoteHtml(
   context: ChatNoteContext = {},
 ): string {
   const snapshot = message.requestContext ?? message.request?.requestContext;
-  return `<h1>Paper Pilot conversation</h1><pre>${escape(buildChatNotePreview(message, { title: sourceTitle, libraryID: snapshot?.source.libraryID ?? 0, sourceID: snapshot?.sourceID ?? "unavailable" }, context))}</pre>`;
+  return `<h1>Paper Pilot conversation</h1><pre>${escape(buildChatNotePreview(message, { title: sourceTitle, libraryID: snapshot?.source?.libraryID ?? 0, sourceID: snapshot?.sourceID ?? "unavailable" }, context))}</pre>`;
 }
 export async function saveChatMessageToNote(
   message: MessageRecord,
   expected: { itemID: number; libraryID: number; sourceID: string },
   context: ChatNoteContext = {},
 ) {
+  // Rasterize before writing anything. The user can retry without images.
+  const images = [];
+  for (const drawing of context.drawings ?? [])
+    images.push({ drawing, blob: await drawing.png() });
   const target = await resolveChatNoteTarget(message);
   if (
     target.itemID !== expected.itemID ||
@@ -84,7 +103,29 @@ export async function saveChatMessageToNote(
   const note = new Zotero.Item("note");
   note.libraryID = target.libraryID;
   note.parentID = target.itemID;
-  note.setNote(buildChatNoteHtml(message, target.title, context));
+  const html = buildChatNoteHtml(message, target.title, context);
+  note.setNote(html);
   await note.saveTx();
+  if (images.length) {
+    try {
+      const figures: string[] = [];
+      for (const { drawing, blob } of images) {
+        const image = await Zotero.Attachments.importEmbeddedImage({
+          blob,
+          parentItemID: note.id,
+        });
+        const width = Math.min(drawing.width, 640);
+        figures.push(
+          `<p><img data-attachment-key="${escape(image.key)}" width="${width}" height="${Math.round((width * drawing.height) / drawing.width)}" alt="${escape(drawing.caption)}"></p><p>${escape(drawing.caption)}</p>`,
+        );
+      }
+      note.setNote(html + figures.join(""));
+      await note.saveTx();
+    } catch (error) {
+      // Only the just-created child note and its embedded images are ours.
+      await note.eraseTx();
+      throw error;
+    }
+  }
   return note.id as number;
 }

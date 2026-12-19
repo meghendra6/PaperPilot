@@ -129,21 +129,28 @@ export function parseChatDrawing(source: string): ChatDrawing | undefined {
   return { kind: "sketch", marks, caption };
 }
 
-export function drawingInstructions() {
+export function drawingInstructions(
+  field: "answerMarkdown" | "drawing" = "answerMarkdown",
+) {
+  const inChat = field === "answerMarkdown";
   const example = [
-    "```pp-draw",
     "caption Moving the focus changes which locations are emphasized.",
     "slider t 0 1 0.01 0.35 Focus",
     "<svg viewBox='0 0 400 100'>",
     "<circle data-repeat='19' cx='{20+20*i}' cy='50' r='{4+12*exp(-pow(i-18*t,2)/8)}' fill='#087f78'/>",
     "</svg>",
-    "```",
   ].join("\n");
   return [
-    "When asked to draw (including /draw), or a picture makes a concept much clearer, design the visual that best explains this particular idea. Choose any visual form, layout, scale and colors. Compose multiple views or interleave drawings and prose as needed. Keep routine answers concise. Explain what to notice, distinguish illustrative assumptions from evidence and mark unknown dimensions. Never invent paper data. Keep citations and LaTeX outside drawings.",
-    "In answerMarkdown put each drawing in a pp-draw fence. Start with caption and a brief takeaway in the reader's language. Use a complete inline SVG with viewBox, readable at narrow widths, on a light background. Use single quotes for attributes. Use ordinary paths, curves, shapes, g transforms, text/tspan, gradient fills, clip paths and markers in defs. Use presentation attributes, local url(#id) references only. No style, links, scripts, images, CSS, foreignObject, use or files.",
+    "When asked to draw (including /draw), or a picture makes a concept much clearer, design the visual that best explains this particular idea. Choose any visual form, layout, scale and colors. Keep routine answers concise. Explain what to notice, distinguish illustrative assumptions from evidence and mark unknown dimensions. Never invent paper data. Keep citations and LaTeX outside drawings.",
+    inChat
+      ? "In answerMarkdown put each drawing in a pp-draw fence. Compose multiple views or interleave drawings and prose as needed. When paper text supports a visual, cite that passage in a sentence next to the drawing."
+      : "In drawing put one pp-draw body without fences, or an empty string when unnecessary. This is an explanatory illustration, never direct visual evidence. Cite supporting paper passages in keyPoints.",
+    "Start with caption and a brief takeaway in the reader's language. Use a complete inline SVG with viewBox on a light background. Keep labels short, separated and readable in a 300px-wide pane. Use single quotes for attributes. Use ordinary paths, curves, shapes, g transforms, text/tspan, gradient fills, clip paths and markers in defs. Use presentation attributes, local url(#id) references only. No style, links, scripts, images, CSS, foreignObject, use or files.",
     "For useful interaction, add lines before the SVG: slider NAME MIN MAX STEP INITIAL Label or steps NAME First | Next | Last (1-based). Use a single word in the reader's language for the visible step name. Interpolate numbers as {expression} in text and attributes. data-repeat='N' repeats an element N times using zero-based i (nested j, k). data-if='s>=2' shows a layer conditionally. Use + - * / % comparisons, parentheses, pi, sin cos tan atan2 sqrt pow exp log abs min max floor ceil round. XML-escape & and <.",
     "Optional shortcuts in place of SVG: tensor B | T | D for a rotatable three-axis shape or flow A | B | C for 2–6 short steps. Compose other forms directly with SVG. Escape newlines inside JSON.",
-    "Example answerMarkdown value: " + JSON.stringify(example),
+    `Example ${field} value: ` +
+      JSON.stringify(
+        inChat ? ["```pp-draw", example, "```"].join("\n") : example,
+      ),
   ].join("\n");
 }

@@ -4,6 +4,7 @@ import {
   readerActionGuidance,
 } from "../src/modules/readerActionPrompt";
 import * as assert from "node:assert/strict";
+import { messageStore } from "../src/modules/message/messageStore";
 import {
   buildRequestSelection,
   captureRequestContext,
@@ -239,6 +240,57 @@ test("reader guidance reaches only selection chat and keeps the exact PDF, lengt
       );
     }
   } finally {
+    env.restore();
+  }
+});
+
+test("chat workspace continuity excludes sibling PDFs even if their fingerprints match", async () => {
+  const env = install();
+  const sessionId = "workspace-scope";
+  try {
+    const context = await captureRequestContext({
+      itemID: 1,
+      attachmentID: 22,
+      annotationIDs: ["NOTE_B"],
+    });
+    for (const [text, snapshot] of [
+      ["Selected", context],
+      ["Other PDF", { ...context, sourceID: "zotero:1:PAPER:PDF_A" }],
+      ["Earlier version", { ...context, contentFingerprint: "old" }],
+    ] as const) {
+      const message = {
+        sourceMode: "codex_cli" as const,
+        status: "done" as const,
+        turnId: text,
+        requestContext: snapshot,
+      };
+      messageStore.append(sessionId, { ...message, text, role: "user" });
+      messageStore.append(sessionId, {
+        ...message,
+        text: "History off",
+        role: "assistant",
+      });
+    }
+    const result = await prepareRunInput({
+      itemID: 1,
+      sessionId,
+      question: "Next?",
+      requestContext: context,
+      settings: {
+        mode: "codex_cli",
+        model: "test",
+        responseLanguage: "English",
+      },
+      timings: { preparingAt: 1 },
+    });
+    const history = result.files["conversation-context.md"];
+    assert.match(history, /Selected.*PDF B selected quote/s);
+    assert.doesNotMatch(
+      history,
+      /Other PDF|Earlier version|My concern|History off/,
+    );
+  } finally {
+    messageStore.clear(sessionId);
     env.restore();
   }
 });

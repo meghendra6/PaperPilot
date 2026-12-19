@@ -1,3 +1,4 @@
+import { tr, readerLabel } from "./readerLocale";
 import type { ChatResponseLength } from "../message/chatTypes";
 import type { ReaderActionName } from "../readerActionPrompt";
 
@@ -69,6 +70,8 @@ export function createChatTools(params: {
   onResult(result: ChatSearchResult): Promise<void>;
   onSearchClose(): boolean | void | Promise<boolean | void>;
   onSummary(): Promise<void>;
+  onStudy?(): void;
+  onHideStudy?(): void;
   onReading?(summaryButton: HTMLButtonElement): void;
   /** Wait after the last keystroke before searching. Tests pass 0. */
   searchDelayMs?: number;
@@ -82,7 +85,7 @@ export function createChatTools(params: {
     const el = doc.createElement("button");
     el.type = "button";
     el.className = "pp-btn pp-btn--ghost";
-    el.textContent = label;
+    el.textContent = readerLabel(label);
     el.addEventListener("click", action);
     return el;
   };
@@ -128,11 +131,11 @@ export function createChatTools(params: {
   const length = doc.createElement("select");
   length.className = "pp-chat-length";
   length.setAttribute("aria-label", "Response length");
-  length.title = "Response length";
+  length.title = readerLabel("Response length");
   for (const value of ["short", "default", "detailed"] as const) {
     const option = doc.createElement("option");
     option.value = value;
-    option.textContent = value[0].toUpperCase() + value.slice(1);
+    option.textContent = readerLabel(value[0].toUpperCase() + value.slice(1));
     length.append(option);
   }
   length.value = params.getLength();
@@ -144,7 +147,10 @@ export function createChatTools(params: {
   search.className = "pp-chat-search";
   const query = doc.createElement("input");
   query.type = "search";
-  query.placeholder = "Search this paper’s conversations";
+  query.placeholder = tr(
+    "Search this paper’s conversations",
+    "질문·답변·인용 구절 검색",
+  );
   query.setAttribute("aria-label", "Search messages");
   const scope = doc.createElement("select");
   scope.setAttribute("aria-label", "Search scope");
@@ -154,7 +160,7 @@ export function createChatTools(params: {
   ]) {
     const option = doc.createElement("option");
     option.value = value;
-    option.textContent = label;
+    option.textContent = readerLabel(label);
     scope.append(option);
   }
   const results = doc.createElement("div");
@@ -188,12 +194,15 @@ export function createChatTools(params: {
     resultStatus.textContent = found.length
       ? `${found.length} matching message${found.length === 1 ? "" : "s"}.`
       : query.value.trim()
-        ? "No matching messages."
+        ? tr("No matching messages.", "일치하는 메시지가 없습니다.")
         : "";
     if (!found.length) {
       results.textContent = query.value.trim()
-        ? "No matching messages."
-        : "Search includes messages outside the visible history.";
+        ? tr("No matching messages.", "일치하는 메시지가 없습니다.")
+        : tr(
+            "Search includes messages outside the visible history.",
+            "이전 대화의 구절도 검색할 수 있습니다.",
+          );
       return;
     }
     for (const result of found.slice(0, 100))
@@ -243,7 +252,7 @@ export function createChatTools(params: {
   };
   query.addEventListener("input", onSearchInput);
   scope.addEventListener("change", onSearchInput);
-  const closeSearch = () => {
+  const closeSearch = (after?: () => void) => {
     if (closingSearch) return;
     cancelPendingSearch();
     closingSearch = true;
@@ -259,6 +268,7 @@ export function createChatTools(params: {
         searchButton.setAttribute("aria-expanded", "false");
         searchRevision++;
         params.input.focus();
+        after?.();
       })
       .catch((error) => {
         if (ownsSearch(revision)) results.textContent = errorText(error);
@@ -273,7 +283,7 @@ export function createChatTools(params: {
   search.append(
     query,
     scope,
-    button("Return to reading", closeSearch),
+    button("Return to reading", () => closeSearch()),
     results,
     resultStatus,
   );
@@ -297,8 +307,35 @@ export function createChatTools(params: {
   });
   summary.title =
     "Summarize this conversation as context for later questions. The summary is shown here and is not paper evidence.";
+  // A message selected in a search result belongs to the visited chat.
+  // Keep the search origin intact, so Search → Return can still restore it.
+  function suspendSearch() {
+    if (closingSearch) return false;
+    if (!search.hidden) {
+      cancelPendingSearch();
+      search.hidden = true;
+      searchButton.setAttribute("aria-expanded", "false");
+      searchRevision++;
+    }
+    return true;
+  }
+  function openPanel(action: () => void) {
+    setCommandsOpen(false);
+    root.querySelector?.(".pp-reading-panel")?.remove();
+    if (search.hidden) action();
+    else closeSearch(action);
+  }
+  function showReading() {
+    openPanel(() => {
+      params.onHideStudy?.();
+      params.onReading?.(summary);
+    });
+  }
   const searchButton = button("Search", () => {
     if (search.hidden) {
+      params.onHideStudy?.();
+      root.querySelector?.(".pp-reading-panel")?.remove();
+      setCommandsOpen(false);
       search.hidden = false;
       searchButton.setAttribute("aria-expanded", "true");
       query.focus();
@@ -306,13 +343,18 @@ export function createChatTools(params: {
     } else closeSearch();
   });
   searchButton.setAttribute("aria-expanded", "false");
-  const reading = button("Resume", () => params.onReading?.(summary));
+  const reading = button("Resume", () => {
+    const panel = root.querySelector?.(".pp-reading-panel");
+    if (panel) panel.remove();
+    else showReading();
+  });
   reading.title =
     "Return to the last question, reopen its PDF page or summarize the chat";
   reading.hidden = true;
   bar.append(
     actionButton,
     length,
+    ...(params.onStudy ? [button("Study", params.onStudy)] : []),
     searchButton,
     params.onReading ? reading : summary,
   );
@@ -344,7 +386,9 @@ export function createChatTools(params: {
   params.input.addEventListener("keydown", onKey);
   return {
     root,
-    showReading: () => params.onReading?.(summary),
+    showReading,
+    openPanel,
+    suspendSearch,
     setReadingAvailable(available: boolean) {
       reading.hidden = !available;
     },
@@ -425,7 +469,7 @@ export function showChatReviewPanel(params: {
   const cancel = doc.createElement("button");
   cancel.type = "button";
   cancel.className = "pp-btn pp-btn--ghost";
-  cancel.textContent = "Close";
+  cancel.textContent = readerLabel("Close");
   const closePanel = () => {
     const hadFocus = panel.contains?.(doc.activeElement ?? null) ?? false;
     panel.remove();

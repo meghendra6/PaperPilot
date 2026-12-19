@@ -1,10 +1,14 @@
 import { DialogHelper } from "zotero-plugin-toolkit";
+import { readerLabel, tr } from "./readerLocale";
 import { getString } from "../../utils/locale";
+import { pluginStylesheetURL } from "../../utils/stylesheet";
+import {
+  figureElement as element,
+  renderExplanation,
+} from "../figureExplain/answerView";
 import { figureWindowPosition } from "../figureExplain/explainMode";
 import { FIGURE_LIMITS } from "../figureExplain/prompt";
 import type {
-  FigureEvidenceBasis,
-  FigureExplanation,
   FigureFollowUp,
   FigureKind,
   FigureRegion,
@@ -22,8 +26,8 @@ import {
 declare const IOUtils: any;
 
 const ROOT_ID = "paperpilot-figure-window";
-const HTML_NS = "http://www.w3.org/1999/xhtml";
-const WINDOW_TITLE = "Explain selection · Paper Pilot";
+const windowTitle = () =>
+  tr("Explain selection · Paper Pilot", "선택 영역 해설 · Paper Pilot");
 const WINDOW_SIZE = { width: 500, height: 660 };
 /** A request this soon after an abort may find the reservation still held. */
 const RECENT_ABORT_MS = 60_000;
@@ -31,22 +35,6 @@ const RECENT_ABORT_MS = 60_000;
 // still holds the engine slot, so a reopened window waits for its release.
 let lastFigureAbortAt = 0;
 const RESERVATION_WAIT_MS = 15_000;
-const FALLBACK_HEADING = "Selected area";
-
-const KIND_LABELS: Record<FigureKind, string> = {
-  table: "Table",
-  chart: "Chart",
-  diagram: "Diagram",
-  image: "Image",
-  equation: "Equation",
-  other: "Page area",
-};
-
-const BASIS_LABELS: Record<FigureEvidenceBasis, [string, string]> = {
-  visual: ["Visible", "Read from the selected image"],
-  "paper-text": ["Paper", "Stated in the paper text"],
-  inference: ["Inference", "The engine's interpretation"],
-};
 
 export type FigureExplainWindowState = {
   dialog: DialogHelper;
@@ -55,27 +43,21 @@ export type FigureExplainWindowState = {
   dispose: () => void;
 };
 
-function element<K extends keyof HTMLElementTagNameMap>(
-  doc: Document,
-  tag: K,
-  text = "",
-  className = "",
-): HTMLElementTagNameMap[K] {
-  const node = doc.createElementNS(HTML_NS, tag) as HTMLElementTagNameMap[K];
-  node.textContent = text;
-  node.className = className;
-  return node;
-}
-
 function button(doc: Document, label: string, className = "") {
-  const node = element(doc, "button", label, className);
+  const node = element(doc, "button", readerLabel(label), className);
   node.type = "button";
   return node;
 }
 
 function errorMessage(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  return message.trim() || "The figure explanation failed. Retry the request.";
+  return (
+    message.trim() ||
+    tr(
+      "The figure explanation failed. Retry the request.",
+      "선택 영역을 설명하지 못했습니다. 다시 시도해 주세요.",
+    )
+  );
 }
 
 function formatElapsed(milliseconds: number) {
@@ -131,8 +113,17 @@ const STYLE = `
   h3 { margin: 16px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em;
     text-transform: uppercase; color: GrayText; }
   p { margin: 0; }
-  ul { margin: 0; padding-left: 18px; }
+  ul, ol { margin: 0; padding-left: 18px; }
   li { margin: 4px 0; }
+  .figure-body .katex { display: inline-block; max-width: 100%; overflow-x: auto; vertical-align: middle; }
+  .figure-body .katex-display { display: block; text-align: center; margin-block: 5px; }
+  .figure-body .katex-display > .katex { display: block; }
+  .figure-points li > div { min-width: 0; }
+  .figure-passage { display: block; margin-top: 3px; font-size: 11px; color: GrayText; }
+  button.figure-passage { color: LinkText; }
+  .figure-suggestions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 18px 6px; }
+  .figure-suggestions[hidden] { display: none; }
+  .figure-suggestions button { padding: 3px 8px; border-color: color-mix(in srgb, GrayText 45%, transparent); }
   .figure-points { list-style: none; padding: 0; }
   .figure-points li { display: flex; align-items: baseline; gap: 8px; }
   .figure-basis { flex: none; min-width: 64px; padding: 0 6px; border: 1px solid; border-radius: 999px;
@@ -152,72 +143,16 @@ const STYLE = `
   button[hidden] { display: none; }
 `;
 
-function renderList(doc: Document, items: readonly string[]) {
-  const list = element(doc, "ul");
-  for (const item of items) list.append(element(doc, "li", item));
-  return list;
-}
-
-function renderSection(doc: Document, heading: string, content: Node) {
-  const section = element(doc, "section");
-  section.append(element(doc, "h3", heading), content);
-  return section;
-}
-
-function renderExplanation(
-  doc: Document,
-  explanation: FigureExplanation,
-  question?: string,
-) {
-  const article = element(doc, "article");
-  article.append(
-    element(
-      doc,
-      "h2",
-      question || explanation.title || FALLBACK_HEADING,
-      question ? "figure-question" : "",
-    ),
-    element(doc, "p", explanation.summary, "figure-summary"),
-  );
-  if (explanation.howToRead.length)
-    article.append(
-      renderSection(
-        doc,
-        explanation.kind === "equation" ? "Symbols and steps" : "How to read",
-        renderList(doc, explanation.howToRead),
-      ),
-    );
-  const points = element(doc, "ul", "", "figure-points");
-  for (const point of explanation.keyPoints) {
-    const [label, description] = BASIS_LABELS[point.basis];
-    const badge = element(
-      doc,
-      "span",
-      label,
-      `figure-basis figure-basis--${point.basis}`,
-    );
-    badge.title = description;
-    const row = element(doc, "li");
-    row.append(badge, element(doc, "span", point.text));
-    points.append(row);
-  }
-  article.append(renderSection(doc, "Key points", points));
-  if (explanation.paperContext)
-    article.append(
-      renderSection(
-        doc,
-        "In the paper",
-        element(doc, "p", explanation.paperContext),
-      ),
-    );
-  if (explanation.caveats.length)
-    article.append(
-      renderSection(doc, "Caveats", renderList(doc, explanation.caveats)),
-    );
-  return article;
-}
-
 function mountFigureWindow(state: FigureExplainWindowState) {
+  const KIND_LABELS: Record<FigureKind, string> = {
+    table: tr("Table", "표"),
+    chart: tr("Chart", "그래프"),
+    diagram: tr("Diagram", "도식"),
+    image: tr("Image", "이미지"),
+    equation: tr("Equation", "수식"),
+    other: tr("Page area", "페이지 영역"),
+  };
+
   const win = state.dialog.window;
   const doc = win.document;
   const root = doc.getElementById(ROOT_ID);
@@ -233,13 +168,21 @@ function mountFigureWindow(state: FigureExplainWindowState) {
   doc.body.replaceChildren(root);
   const style = element(doc, "style");
   style.textContent = STYLE;
-  doc.head.append(style);
+  const paneStyle = element(doc, "link");
+  paneStyle.rel = "stylesheet";
+  paneStyle.href = pluginStylesheetURL("zoteroPane.css");
+  doc.head.append(paneStyle, style);
 
-  const heading = element(doc, "h1", FALLBACK_HEADING);
+  const heading = element(doc, "h1", tr("Selected area", "선택 영역"));
   const meta = element(doc, "div", "", "figure-meta");
   const headingGroup = element(doc, "div", "", "figure-heading");
   headingGroup.append(
-    element(doc, "div", "Paper Pilot · Explain selection", "figure-eyebrow"),
+    element(
+      doc,
+      "div",
+      tr("Paper Pilot · Explain selection", "Paper Pilot · 선택 영역 해설"),
+      "figure-eyebrow",
+    ),
     heading,
     meta,
   );
@@ -250,7 +193,7 @@ function mountFigureWindow(state: FigureExplainWindowState) {
 
   const preview = element(doc, "figure", "", "figure-preview");
   const image = element(doc, "img");
-  image.alt = "The selected area of the PDF page";
+  image.alt = tr("The selected area of the PDF page", "선택한 PDF 영역");
   const caption = element(doc, "figcaption");
   preview.hidden = true;
 
@@ -277,17 +220,31 @@ function mountFigureWindow(state: FigureExplainWindowState) {
   const input = element(doc, "textarea");
   input.rows = 2;
   input.maxLength = FIGURE_LIMITS.question;
-  input.placeholder = "Ask about this selection…";
-  input.setAttribute("aria-label", "Follow-up question about this selection");
-  const ask = button(doc, "Ask");
-  ask.title = "Send with Enter. Shift+Enter adds a line.";
+  input.placeholder = tr(
+    "Ask about this selection…",
+    "이 영역에 대해 질문하세요…",
+  );
+  input.setAttribute(
+    "aria-label",
+    tr("Follow-up question about this selection", "선택 영역에 대한 추가 질문"),
+  );
+  const ask = button(doc, tr("Ask", "질문"));
+  ask.title = tr(
+    "Send with Enter. Shift+Enter adds a line.",
+    "Enter로 전송하고 Shift+Enter로 줄을 바꿉니다.",
+  );
   composer.append(input, ask);
   const footerText = element(doc, "div", "", "figure-footer-text");
-  const regenerate = button(doc, "Regenerate");
-  regenerate.title = "Start a fresh explanation and clear follow-up questions";
+  const regenerate = button(doc, tr("Regenerate", "다시 생성"));
+  regenerate.title = tr(
+    "Start a fresh explanation and clear follow-up questions",
+    "추가 질문을 지우고 설명을 새로 만듭니다.",
+  );
   const footer = element(doc, "footer", "", "figure-footer");
   footer.append(footerText, regenerate);
-  root.replaceChildren(header, scroll, status, composer, footer);
+  const suggestions = element(doc, "div", "", "figure-suggestions");
+  suggestions.hidden = true;
+  root.replaceChildren(header, scroll, status, suggestions, composer, footer);
 
   let discussion:
     | {
@@ -299,7 +256,41 @@ function mountFigureWindow(state: FigureExplainWindowState) {
     | undefined;
   const syncAsk = () => {
     ask.disabled = input.readOnly || !input.value.trim();
+    suggestions.hidden = !discussion || input.readOnly || Boolean(input.value);
   };
+  for (const [label, question] of [
+    [
+      tr("Step by step", "단계별 풀이"),
+      tr(
+        "Walk through the selected area step by step. Explain the notation and intermediate steps in the paper’s terms.",
+        "논문의 표기법에 맞춰 선택한 부분을 중간 과정까지 단계별로 설명해 주세요.",
+      ),
+    ],
+    [
+      "Example",
+      tr(
+        "Show a small worked example. Clearly label hypothetical values and distinguish them from reported results.",
+        "간단한 예시를 풀어 주세요. 가정한 값과 논문에 보고된 결과를 구분해 주세요.",
+      ),
+    ],
+    [
+      "Draw",
+      tr(
+        "Draw an illustration to explain this selection. Explain what to look for and mark any assumptions.",
+        "이 부분을 그림으로 설명해 주세요. 무엇에 주목해야 하는지 알려 주고 가정은 따로 표시해 주세요.",
+      ),
+    ],
+  ]) {
+    const suggestion = button(doc, label);
+    suggestion.title = question;
+    suggestion.addEventListener("click", () => {
+      if (input.readOnly || input.value || !discussion) return;
+      input.value = question;
+      input.focus();
+      syncAsk();
+    });
+    suggestions.append(suggestion);
+  }
   input.addEventListener("input", syncAsk);
   let active = true;
   let generation = 0;
@@ -349,14 +340,14 @@ function mountFigureWindow(state: FigureExplainWindowState) {
   };
 
   const showRegion = (region: FigureRegion) => {
-    meta.textContent = `Page ${region.pageLabel}`;
+    meta.textContent = tr(`Page ${region.pageLabel}`, `${region.pageLabel}쪽`);
   };
   const showPrepared = async (
     prepared: PreparedFigure,
     isCurrent: () => boolean,
   ) => {
     caption.textContent = prepared.hints.caption
-      ? `Nearby text · ${prepared.hints.caption}`
+      ? tr("Nearby text", "주변 텍스트") + ` · ${prepared.hints.caption}`
       : "";
     releaseImage();
     preview.hidden = false;
@@ -365,7 +356,10 @@ function mountFigureWindow(state: FigureExplainWindowState) {
         element(
           doc,
           "p",
-          "Zotero has no image of this area yet. The explanation uses the caption and page text only.",
+          tr(
+            "Zotero has no image of this area yet. The explanation uses the caption and page text only.",
+            "Zotero에 이 영역의 이미지가 아직 없어 캡션과 본문만으로 설명합니다.",
+          ),
           "figure-no-image",
         ),
         caption,
@@ -397,7 +391,7 @@ function mountFigureWindow(state: FigureExplainWindowState) {
     question?: string,
   ) => {
     const { explanation } = result;
-    const article = renderExplanation(doc, explanation, question);
+    const article = renderExplanation(doc, result, question);
     if (question && discussion) {
       discussion.recent.push({ question, answer: explanation });
       if (discussion.recent.length > FIGURE_LIMITS.recentTurns) {
@@ -416,8 +410,10 @@ function mountFigureWindow(state: FigureExplainWindowState) {
           ? `${kind} ${explanation.label}`
           : explanation.label || kind;
       heading.textContent = title;
-      meta.textContent = `Page ${region.pageLabel}${title.startsWith(kind) ? "" : ` · ${kind}`}`;
-      doc.title = `${title} · ${WINDOW_TITLE}`;
+      meta.textContent =
+        tr(`Page ${region.pageLabel}`, `${region.pageLabel}쪽`) +
+        (title.startsWith(kind) ? "" : ` · ${kind}`);
+      doc.title = `${title} · ${windowTitle()}`;
       if (explanation.kind === "equation") caption.textContent = "";
       body.replaceChildren(article);
       scroll.scrollTop = 0;
@@ -426,12 +422,17 @@ function mountFigureWindow(state: FigureExplainWindowState) {
     stopTimer();
     footerText.textContent = [
       result.engineLabel,
-      result.hasImage ? "Image supplied" : "Text only",
+      result.hasImage
+        ? tr("Image supplied", "이미지 포함")
+        : tr("Text only", "텍스트만 사용"),
       question
-        ? `Last ${FIGURE_LIMITS.recentTurns} questions only`
+        ? tr(
+            `Last ${FIGURE_LIMITS.recentTurns} questions only`,
+            `최근 질문 ${FIGURE_LIMITS.recentTurns}개만 포함`,
+          )
         : result.cached
-          ? "Reused from this session"
-          : "Not in chat history",
+          ? tr("Reused from this session", "이 세션의 설명 재사용")
+          : tr("Not in chat history", "채팅 기록에 저장 안 함"),
     ].join(" · ");
     composer.hidden = false;
   };
@@ -446,7 +447,7 @@ function mountFigureWindow(state: FigureExplainWindowState) {
     const isCurrent = () => active && current === generation;
     let stopFailed = false;
     inFlight = true;
-    setStatus("Reading the selected area…");
+    setStatus(tr("Reading the selected area…", "선택 영역을 읽는 중…"));
     startTimer();
     try {
       // A follow-up stays bound to the original selection, even if the
@@ -454,12 +455,12 @@ function mountFigureWindow(state: FigureExplainWindowState) {
       const prior = followUp ? discussion : undefined;
       const region = prior?.region ?? (await resolveFigureRegion(target));
       if (!isCurrent()) return;
-      if (signal.aborted) throw new Error("Stopped.");
+      if (signal.aborted) throw new Error(tr("Stopped.", "중지했습니다."));
       if (!prior) showRegion(region);
       const prepared = prior?.prepared ?? (await prepareFigure(region));
       if (!isCurrent()) return;
       if (!followUp) await showPrepared(prepared, isCurrent);
-      if (signal.aborted) throw new Error("Stopped.");
+      if (signal.aborted) throw new Error(tr("Stopped.", "중지했습니다."));
       const result = await explainFigure({
         region,
         prepared,
@@ -482,12 +483,12 @@ function mountFigureWindow(state: FigureExplainWindowState) {
       });
       // A result that lands after Stop must not replace the stopped state.
       if (isCurrent() && !stopFailed) {
-        if (signal.aborted) setStatus("Stopped.", "idle");
+        if (signal.aborted) setStatus(tr("Stopped.", "중지했습니다."), "idle");
         else showResult(region, prepared, result, followUp?.question);
       }
     } catch (error) {
       if (!isCurrent() || stopFailed) return;
-      if (signal.aborted) setStatus("Stopped.", "idle");
+      if (signal.aborted) setStatus(tr("Stopped.", "중지했습니다."), "idle");
       else setStatus(errorMessage(error), "error");
     } finally {
       inFlight = false;
@@ -502,11 +503,11 @@ function mountFigureWindow(state: FigureExplainWindowState) {
 
   const resetView = () => {
     discussion = undefined;
-    composer.hidden = true;
+    composer.hidden = suggestions.hidden = true;
     input.value = "";
-    heading.textContent = FALLBACK_HEADING;
+    heading.textContent = tr("Selected area", "선택 영역");
     meta.textContent = "";
-    doc.title = WINDOW_TITLE;
+    doc.title = windowTitle();
     preview.hidden = true;
     releaseImage();
     body.replaceChildren();
@@ -515,8 +516,8 @@ function mountFigureWindow(state: FigureExplainWindowState) {
     stop.disabled = false;
     setStatus(
       inFlight
-        ? "Stopping the previous explanation…"
-        : "Reading the selected area…",
+        ? tr("Stopping the previous explanation…", "이전 해설을 중지하는 중…")
+        : tr("Reading the selected area…", "선택 영역을 읽는 중…"),
     );
   };
 
@@ -575,18 +576,22 @@ function mountFigureWindow(state: FigureExplainWindowState) {
     if (startedGeneration !== generation) {
       // The request still waits for the previous run; never start it.
       generation++;
-      setStatus("Stopped.", "idle");
+      setStatus(tr("Stopped.", "중지했습니다."), "idle");
       return;
     }
     stop.disabled = true;
-    statusText.textContent = "Stopping…";
+    statusText.textContent = tr("Stopping…", "중지 중…");
   });
   const retryCurrent = () => request(state.target, true);
   retry.addEventListener("click", retryCurrent);
   regenerate.addEventListener("click", retryCurrent);
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") {
+    if (
+      event.key === "Escape" &&
+      !event.defaultPrevented &&
+      !doc.querySelector("dialog[open]")
+    ) {
       event.preventDefault();
       win.close();
     }
@@ -632,7 +637,7 @@ export function openFigureExplainPopup(target: FigureExplainTarget) {
     tag: "div",
     namespace: "html",
     id: ROOT_ID,
-    attributes: { "aria-label": WINDOW_TITLE },
+    attributes: { "aria-label": windowTitle() },
   });
   const state: FigureExplainWindowState = {
     dialog,
@@ -650,7 +655,7 @@ export function openFigureExplainPopup(target: FigureExplainTarget) {
         beforeUnloadCallback: () => state.dispose(),
         unloadCallback: () => state.dispose(),
       })
-      .open(WINDOW_TITLE, {
+      .open(windowTitle(), {
         ...WINDOW_SIZE,
         ...(windowPosition() ?? {}),
         centerscreen: !windowPosition(),
@@ -672,8 +677,11 @@ function openSafely(target: FigureExplainTarget) {
     Zotero.logError(error instanceof Error ? error : new Error(String(error)));
     Zotero.alert(
       Zotero.getMainWindow(),
-      WINDOW_TITLE,
-      "Paper Pilot could not open the figure explanation window.",
+      windowTitle(),
+      tr(
+        "Paper Pilot could not open the figure explanation window.",
+        "선택 영역 해설 창을 열지 못했습니다.",
+      ),
     );
   }
 }
