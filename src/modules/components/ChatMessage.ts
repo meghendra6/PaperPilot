@@ -332,10 +332,12 @@ export function bindMessageActions(
   const canStudy =
     hasReadableSelection(context) &&
     (message.role === "user" || message.status === "done");
-  footer.querySelector?.(".pp-original-page")?.remove();
+  messageDiv
+    .querySelectorAll?.(".pp-original-page")
+    .forEach((el) => el.remove());
   if (canStudy && actions.onSource) {
-    const { pageIndex, pageLabel, selectedText } =
-      buildRequestSelection(context);
+    const { pageIndex, pageLabel, selectedText, firstOfMany } =
+      buildRequestSelection(context).sourceTarget;
     const bars =
       message.role === "user"
         ? [footer]
@@ -346,15 +348,16 @@ export function bindMessageActions(
           ) as HTMLElement[]);
     if (pageIndex !== undefined || selectedText)
       for (const bar of bars) {
-        bar.querySelector?.(".pp-original-page")?.remove();
         const source = messageDiv.ownerDocument.createElement("button");
         source.type = "button";
         source.className = "pp-btn pp-btn--ghost pp-original-page";
         const page =
           pageLabel || (pageIndex !== undefined ? String(pageIndex + 1) : "");
-        source.textContent = page
-          ? tr("p. " + page + " ↗", page + "쪽 ↗")
-          : tr("Source ↗", "원문 ↗");
+        const label = page ? tr("p. " + page, page + "쪽") : "";
+        source.textContent =
+          (firstOfMany
+            ? [tr("First source", "첫 원문"), label].filter(Boolean).join(" · ")
+            : label || tr("Source", "원문")) + " ↗";
         source.title =
           selectedText || tr("Open original PDF page", "원문 페이지 열기");
         source.addEventListener("click", async () => {

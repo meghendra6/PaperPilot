@@ -13,6 +13,7 @@ import {
 import { parseFigureExplanationResponse } from "../src/modules/figureExplain/response";
 import {
   explainFigure,
+  prepareFigure,
   resolveFigureRegion,
 } from "../src/modules/figureExplain/workflow";
 
@@ -403,3 +404,88 @@ test("late PDF verification cannot attach evidence to a changed area", async (t)
   });
   await assert.rejects(explainFigure({ region, prepared }), /Regenerate/);
 });
+
+test("malformed area metadata never defaults to page zero", async (t) => {
+  const { annotation, region } = await setup(t);
+  for (const pageIndex of [null, false, "", []]) {
+    annotation.annotationPosition = JSON.stringify({
+      pageIndex,
+      rects: [[0, 10, 100, 80]],
+    });
+    await assert.rejects(
+      resolveFigureRegion(region),
+      /no readable page position/,
+    );
+  }
+  annotation.annotationPosition = JSON.stringify({
+    pageIndex: 0,
+    rects: [[0, 10, 100, 80]],
+  });
+  assert.equal((await resolveFigureRegion(region)).pageIndex, 0);
+});
+
+for (const phase of ["reading hints", "checking evidence"]) {
+  test(
+    "Stop during " +
+      phase +
+      " releases the area window even if PDF reading stalls",
+    { timeout: 2000 },
+    async (t) => {
+      const { region, prepared, run } = await setup(t);
+      const controller = new AbortController();
+      run.mock.mockImplementation(async () =>
+        JSON.stringify({
+          ...initial,
+          keyPoints: [
+            {
+              basis: "paper-text",
+              text: "Paper claim",
+              quote: "The dot product is scaled by the square root of d.",
+            },
+          ],
+        }),
+      );
+      t.mock.method(pdfMatch, "extractPdfTextPages", () => {
+        controller.abort();
+        return new Promise<never>(() => {});
+      });
+      const request =
+        phase === "reading hints"
+          ? prepareFigure(region, controller.signal)
+          : explainFigure({ region, prepared, signal: controller.signal });
+      await assert.rejects(request, { name: "AbortError" });
+      assert.equal(controller.signal.aborted, true);
+      assert.equal(
+        (globalThis as any).addon.data.figureExplanations?.size ?? 0,
+        0,
+      );
+    },
+  );
+}
+
+for (const phase of ["annotation", "image metadata"]) {
+  test(
+    "Stop interrupts a stalled " + phase + " read before a figure request",
+    { timeout: 2000 },
+    async (t) => {
+      const { region, prepared, run, pdfStat } = await setup(t);
+      const controller = new AbortController();
+      const stall = () => {
+        controller.abort();
+        return new Promise<never>(() => {});
+      };
+      const runtime = globalThis as any;
+      if (phase === "annotation") runtime.Zotero.Items.getAsync = stall;
+      else
+        runtime.IOUtils.stat = async (path: string) =>
+          path.endsWith(".png") ? stall() : pdfStat;
+      await assert.rejects(
+        phase === "annotation"
+          ? resolveFigureRegion(region, controller.signal)
+          : explainFigure({ region, prepared, signal: controller.signal }),
+        { name: "AbortError" },
+      );
+      assert.equal(run.mock.callCount(), 0);
+    },
+  );
+}

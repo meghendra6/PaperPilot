@@ -109,6 +109,75 @@ test("request snapshot binds explicit PDF B and real annotations, never parent P
   }
 });
 
+test("an annotation keeps its printed page in chat and workspace even if the live reader is elsewhere", async () => {
+  const env = install();
+  try {
+    const reader = {
+      itemID: 22,
+      _state: { primaryViewStats: { pageIndex: 8, pageLabel: "9" } },
+      _internalReader: {
+        _lastView: {
+          _selectionPopup: {
+            annotation: {
+              text: "Unrelated text",
+              position: { pageIndex: 7 },
+              pageLabel: "8",
+            },
+          },
+        },
+      },
+    };
+    const binding = { itemID: 1, attachmentID: 22, annotationIDs: ["NOTE_B"] };
+    for (const context of [
+      await captureRequestContext(binding),
+      await captureRequestContext({ ...binding, reader }),
+    ]) {
+      const selection = buildRequestSelection(context);
+      assert.equal(selection.pageIndex, 3);
+      assert.equal(selection.pageLabel, "iv");
+      assert.equal(selection.selectedText, env.annotation.annotationText);
+      const { files } = await prepareRunInput({
+        itemID: 1,
+        sessionId: "selected-annotation",
+        question: "Explain",
+        requestContext: context,
+        settings: { responseLanguage: "Korean" } as never,
+        timings: { preparingAt: 0 },
+      });
+      const captured = JSON.parse(files["selection.json"]);
+      assert.equal(captured.pageLabel, "iv");
+      assert.equal(captured.pageIndex, 3);
+      assert.equal(captured.pageNumber, 4);
+      assert.doesNotMatch(files["selection.json"], /Unrelated text/);
+      assert.equal(
+        buildRequestSelection({ ...context, pageLabel: "" }).pageLabel,
+        "iv",
+      );
+    }
+    const whole = await captureRequestContext({
+      itemID: 1,
+      reader,
+      selectedText: "",
+    });
+    assert.equal(whole.pageIndex, undefined);
+    assert.equal(whole.pageLabel, undefined);
+    const recorded = await captureRequestContext({
+      itemID: 1,
+      reader,
+      selectedText: "Recorded",
+      pageIndex: 3,
+    });
+    assert.equal(recorded.pageIndex, 3);
+    assert.equal(recorded.pageLabel, undefined);
+    reader._internalReader._lastView._selectionPopup.annotation.pageLabel = "";
+    const live = await captureRequestContext({ itemID: 1, reader });
+    assert.equal(live.pageIndex, 7);
+    assert.equal(live.pageLabel, undefined);
+  } finally {
+    env.restore();
+  }
+});
+
 test("request freshness admits version-only sync drift but rejects changed or unknown PDF metadata", async () => {
   const env = install();
   const runtime = globalThis as any;
@@ -393,6 +462,65 @@ test("removed PDF fails source revalidation even when metadata fingerprint is un
     );
   } finally {
     runtime.IOUtils = oldIO;
+    env.restore();
+  }
+});
+
+test("a multi-page annotation question keeps all quotes but jumps to its first passage", async () => {
+  const env = install();
+  try {
+    const note = { ...env.annotation, key: "NOTE", annotationText: " " };
+    const later = {
+      ...env.annotation,
+      key: "LATER",
+      annotationText: "Second passage",
+      annotationPageLabel: "7",
+      annotationPosition: JSON.stringify({ pageIndex: 10 }),
+    };
+    env.b.getAnnotations = () => [later, note, env.annotation];
+    const context = await captureRequestContext({
+      itemID: 1,
+      attachmentID: 22,
+      annotationIDs: ["NOTE", "NOTE_B", "LATER"],
+    });
+    const selection = buildRequestSelection(context);
+    assert.deepEqual(selection.sourceTarget, {
+      firstOfMany: true,
+      selectedText: env.annotation.annotationText,
+      pageIndex: 3,
+      pageLabel: "iv",
+    });
+    assert.deepEqual(selection.nearbyQueries, [
+      { text: env.annotation.annotationText, pageIndex: 3 },
+      { text: later.annotationText, pageIndex: 10 },
+    ]);
+    const { files } = await prepareRunInput({
+      itemID: 1,
+      sessionId: "multiple-annotations",
+      question: "Compare these passages",
+      requestContext: context,
+      settings: { responseLanguage: "Korean" } as never,
+      timings: { preparingAt: 0 },
+    });
+    const captured = JSON.parse(files["selection.json"]);
+    assert.equal(
+      captured.selectedText,
+      "PDF B selected quote\n\nSecond passage",
+    );
+    assert.equal(captured.pageIndex, undefined);
+    assert.equal(captured.pageLabel, undefined);
+    const explicit = buildRequestSelection({
+      ...context,
+      selectedText: "Explicit selection",
+      pageIndex: 0,
+    });
+    assert.deepEqual(explicit.sourceTarget, {
+      selectedText: "Explicit selection",
+      pageIndex: 0,
+      pageLabel: undefined,
+      firstOfMany: false,
+    });
+  } finally {
     env.restore();
   }
 });

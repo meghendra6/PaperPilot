@@ -93,7 +93,7 @@ export function createChatTools(params: {
   commands.hidden = true;
   commands.className = "pp-chat-commands";
   commands.setAttribute("role", "group");
-  commands.setAttribute("aria-label", "Paper actions");
+  commands.setAttribute("aria-label", tr("Paper actions", "논문 작업"));
   const setCommandsOpen = (open: boolean) => {
     commands.hidden = !open;
     actionButton.setAttribute("aria-expanded", String(open));
@@ -130,7 +130,7 @@ export function createChatTools(params: {
   actionButton.setAttribute("aria-expanded", "false");
   const length = doc.createElement("select");
   length.className = "pp-chat-length";
-  length.setAttribute("aria-label", "Response length");
+  length.setAttribute("aria-label", tr("Response length", "답변 길이"));
   length.title = readerLabel("Response length");
   for (const value of ["short", "default", "detailed"] as const) {
     const option = doc.createElement("option");
@@ -151,9 +151,9 @@ export function createChatTools(params: {
     "Search this paper’s conversations",
     "질문·답변·인용 구절 검색",
   );
-  query.setAttribute("aria-label", "Search messages");
+  query.setAttribute("aria-label", tr("Search messages", "대화 검색"));
   const scope = doc.createElement("select");
-  scope.setAttribute("aria-label", "Search scope");
+  scope.setAttribute("aria-label", tr("Search scope", "검색 범위"));
   for (const [value, label] of [
     ["current", "This conversation"],
     ["saved", "Saved conversations"],
@@ -192,7 +192,10 @@ export function createChatTools(params: {
     if (!ownsSearch(revision)) return;
     results.replaceChildren();
     resultStatus.textContent = found.length
-      ? `${found.length} matching message${found.length === 1 ? "" : "s"}.`
+      ? tr(
+          `${found.length} matching message${found.length === 1 ? "" : "s"}.`,
+          `메시지 ${found.length}개를 찾았습니다.`,
+        )
       : query.value.trim()
         ? tr("No matching messages.", "일치하는 메시지가 없습니다.")
         : "";
@@ -205,22 +208,32 @@ export function createChatTools(params: {
           );
       return;
     }
-    for (const result of found.slice(0, 100))
+    for (const result of found.slice(0, 100)) {
+      const title = scope.value === "saved" ? result.title.trim() : "";
+      const role = tr(
+        result.role === "user" ? "Question" : "Answer",
+        result.role === "user" ? "질문" : "답변",
+      );
+      const prefix = title.length > 42 ? title.slice(0, 41) + "…" : title;
       results.append(
         button(
-          `${result.title} · ${result.role}: ${result.text.slice(0, 160)}`,
+          [prefix, role, result.text.slice(0, 160)].filter(Boolean).join(" · "),
           () => {
-            if (closingSearch) return;
+            if (closingSearch || !ownsSearch(revision)) return;
             void params.onResult(result).catch((error) => {
               if (ownsSearch(revision)) results.textContent = errorText(error);
             });
           },
         ),
       );
+    }
     if (found.length > 100)
       results.append(
         doc.createTextNode(
-          `${found.length} results. Refine your search to show fewer.`,
+          tr(
+            `${found.length} results. Refine your search to show fewer.`,
+            `결과 ${found.length}개 중 100개만 표시합니다. 검색어를 더 구체적으로 입력하세요.`,
+          ),
         ),
       );
   };
@@ -239,9 +252,13 @@ export function createChatTools(params: {
     const key = `${scope.value}\u0000${query.value.trim()}`;
     if (key === lastSearchKey) return;
     lastSearchKey = key;
+    // Invalidate stale matches now, including while the next query is debounced.
+    searchRevision++;
+    results.replaceChildren();
+    resultStatus.textContent = "";
     if (searchTimer !== undefined) clearTimeout(searchTimer);
     searchTimer = undefined;
-    if (searchDelayMs <= 0) {
+    if (searchDelayMs <= 0 || !query.value.trim()) {
       void runSearch();
       return;
     }
@@ -305,8 +322,10 @@ export function createChatTools(params: {
         summary.disabled = false;
       });
   });
-  summary.title =
-    "Summarize this conversation as context for later questions. The summary is shown here and is not paper evidence.";
+  summary.title = tr(
+    "Summarize this conversation as context for later questions. The summary is shown here and is not paper evidence.",
+    "다음 질문에 참고할 대화 요약을 만듭니다. 논문의 근거와 구분해 사용하세요.",
+  );
   // A message selected in a search result belongs to the visited chat.
   // Keep the search origin intact, so Search → Return can still restore it.
   function suspendSearch() {
@@ -348,8 +367,10 @@ export function createChatTools(params: {
     if (panel) panel.remove();
     else showReading();
   });
-  reading.title =
-    "Return to the last question, reopen its PDF page or summarize the chat";
+  reading.title = tr(
+    "Return to the last question, reopen its PDF page or summarize the chat",
+    "마지막 질문과 원문을 열거나 대화를 요약합니다.",
+  );
   reading.hidden = true;
   bar.append(
     actionButton,

@@ -2,6 +2,7 @@ import type { DrawingSnapshot } from "../components/drawingSnapshot";
 import type { MessageRecord } from "../message/types";
 import { citationForDisplay } from "../message/chatCitations";
 import { assertRequestContextCurrent } from "../context/requestContext";
+import { tr } from "../ui/readerLocale";
 import {
   compactChatDrawings,
   readingQuestionText,
@@ -18,19 +19,33 @@ export async function resolveChatNoteTarget(message: MessageRecord) {
   const snapshot = message.requestContext ?? message.request?.requestContext;
   if (!snapshot)
     throw new Error(
-      "This older message has no captured PDF source. Ask again before saving a source-linked note.",
+      tr(
+        "This older message has no captured PDF source. Ask again before saving a source-linked note.",
+        "이전 메시지에 원본 PDF 정보가 없습니다. 다시 질문한 뒤 노트로 저장해 주세요.",
+      ),
     );
   await assertRequestContextCurrent(snapshot);
   const item = await Zotero.Items.getAsync(snapshot.itemID);
   if (item?.isAttachment?.())
     throw new Error(
-      "Create a parent bibliographic item before saving this answer as its note.",
+      tr(
+        "Create a parent bibliographic item before saving this answer as its note.",
+        "노트를 저장하려면 먼저 PDF의 상위 서지 항목을 만들어 주세요.",
+      ),
     );
-  if (!item) throw new Error("The original source paper is unavailable.");
+  if (!item)
+    throw new Error(
+      tr(
+        "The original source paper is unavailable.",
+        "원본 논문을 찾을 수 없습니다.",
+      ),
+    );
   return {
     itemID: Number(item.id),
     libraryID: Number(item.libraryID),
-    title: String(item.getField("title") || "Untitled paper"),
+    title: String(
+      item.getField("title") || tr("Untitled paper", "제목 없는 논문"),
+    ),
     sourceID: snapshot.sourceID,
   };
 }
@@ -49,31 +64,62 @@ export function buildChatNotePreview(
       message.request?.question ||
       (message.role === "user"
         ? message.text
-        : "Original question unavailable"),
+        : tr("Original question unavailable", "원래 질문을 찾을 수 없습니다.")),
     message.requestContext ?? message.request?.requestContext,
     true,
   );
   const passages = message.citations
     ?.map(citationForDisplay)
     .map((citation) => {
-      const status =
+      const status = tr(
         citation.status === "verified"
           ? "PDF location matched"
-          : `Location ${citation.status}`;
+          : `Location ${citation.status}`,
+        {
+          verified: "PDF 위치 확인됨",
+          unverified: "위치 미확인",
+          "not-found": "원문에서 찾지 못함",
+          "source-unavailable": "원문을 열 수 없음",
+          stale: "원문 변경으로 재확인 필요",
+        }[citation.status] || "위치 미확인",
+      );
       const page =
         citation.pageIndex === undefined
           ? ""
-          : ` · PDF page ${citation.pageIndex + 1}`;
+          : tr(
+              ` · PDF page ${citation.pageIndex + 1}`,
+              ` · PDF ${citation.pageIndex + 1}쪽`,
+            );
       return `[${citation.id}] ${status} · ${citation.sourceID}${page}\n${citation.quote}`;
     });
+  const conversation =
+    context.sessionID ||
+    message.provenance?.sessionId ||
+    tr("unavailable", "알 수 없음");
+  const source = [
+    `${tr("Source", "출처")}: ${target.sourceID}`,
+    `${tr("Conversation", "대화")}: ${conversation}`,
+    `${tr("Message", "메시지")}: ${message.id}`,
+  ];
+  if (message.provenance) {
+    source.push(
+      `${tr("Original conversation", "원래 대화")}: ${message.provenance.sessionId}`,
+      `${tr("Original message", "원래 메시지")}: ${message.provenance.messageId}`,
+    );
+  }
   return [
-    `Destination: ${target.title} (library ${target.libraryID})`,
-    `Source: ${target.sourceID}`,
-    `Conversation: ${context.sessionID || message.provenance?.sessionId || "unavailable"}\nMessage: ${message.id}${message.provenance ? `\nOriginal conversation: ${message.provenance.sessionId}\nOriginal message: ${message.provenance.messageId}` : ""}`,
-    "AI interpretation. A matched PDF passage confirms its location, not the claim's truth.",
-    `Question\n${question}`,
-    `Answer\n${compactChatDrawings(message.text)}`,
-    `Source passages\n${passages?.join("\n\n") || "No locally matched passage was attached to this answer."}`,
+    tr(
+      `Destination: ${target.title} (library ${target.libraryID})`,
+      `저장 위치 · ${target.title} (라이브러리 ${target.libraryID})`,
+    ),
+    `${tr("Question", "질문")}\n${question}`,
+    `${tr("Answer", "AI 답변")}\n${compactChatDrawings(message.text, tr("Illustration", "그림"))}`,
+    tr(
+      "AI interpretation. A matched PDF passage confirms its location, not the claim's truth.",
+      "AI가 해석한 내용입니다. PDF 위치가 일치해도 답변의 정확성은 원문과 대조해 주세요.",
+    ),
+    `${tr("Source passages", "근거 구절")}\n${passages?.join("\n\n") || tr("No locally matched passage was attached to this answer.", "이 답변에 첨부된 원문 구절이 없습니다.")}`,
+    source.join("\n"),
   ].join("\n\n");
 }
 export function buildChatNoteHtml(
@@ -82,7 +128,7 @@ export function buildChatNoteHtml(
   context: ChatNoteContext = {},
 ): string {
   const snapshot = message.requestContext ?? message.request?.requestContext;
-  return `<h1>Paper Pilot conversation</h1><pre>${escape(buildChatNotePreview(message, { title: sourceTitle, libraryID: snapshot?.source?.libraryID ?? 0, sourceID: snapshot?.sourceID ?? "unavailable" }, context))}</pre>`;
+  return `<h1>${tr("Paper Pilot conversation", "Paper Pilot 대화")}</h1><pre>${escape(buildChatNotePreview(message, { title: sourceTitle, libraryID: snapshot?.source?.libraryID ?? 0, sourceID: snapshot?.sourceID ?? tr("unavailable", "알 수 없음") }, context))}</pre>`;
 }
 export async function saveChatMessageToNote(
   message: MessageRecord,
@@ -99,7 +145,12 @@ export async function saveChatMessageToNote(
     target.libraryID !== expected.libraryID ||
     target.sourceID !== expected.sourceID
   )
-    throw new Error("The note destination changed. Preview it again.");
+    throw new Error(
+      tr(
+        "The note destination changed. Preview it again.",
+        "저장 위치가 변경되었습니다. 미리보기를 다시 확인해 주세요.",
+      ),
+    );
   const note = new Zotero.Item("note");
   note.libraryID = target.libraryID;
   note.parentID = target.itemID;

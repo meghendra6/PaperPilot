@@ -68,7 +68,7 @@ export function studyControls(doc: Document, ko: boolean) {
             "",
             [page(anchor), short(anchor.excerpt, 42)]
               .filter(Boolean)
-              .join(" · "),
+              .join(" · ") || t("Whole PDF", "논문 전체"),
           ),
         );
       }

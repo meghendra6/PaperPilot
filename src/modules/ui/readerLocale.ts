@@ -9,6 +9,36 @@ export function tr(english: string, korean: string) {
 }
 
 const labels: Record<string, string> = {
+  "Preparing paper context": "논문 준비 중",
+  "Waiting for answer": "답변 생성 중",
+  "Finishing answer": "답변 정리 중",
+  Completed: "완료",
+  Cancelled: "취소됨",
+  Failed: "실패",
+  "Open settings": "설정 열기",
+  "Login help": "로그인 도움말",
+  "Raw logs": "실행 로그",
+  Dismiss: "닫기",
+  "Research brief": "논문 요약",
+  Contributions: "주요 기여",
+  Methods: "연구 방법",
+  Limitations: "한계",
+  "Follow-up questions": "후속 질문",
+  "Search queries": "추천 검색어",
+  "Paper-grounded": "논문에 근거",
+  Inference: "AI 추론",
+  Mixed: "근거와 추론",
+  Unlabeled: "미분류",
+  "Directly grounded in the paper": "논문에 직접 근거한 내용입니다.",
+  "Mixed evidence: paper-grounded + inference":
+    "논문에 근거한 내용과 AI 추론이 섞여 있습니다.",
+  "Model inference / extrapolation": "AI가 추론한 내용입니다.",
+  "Grounded in the active paper context. Limitations and follow-ups may include model-assisted inference.":
+    "현재 논문에 기반한 요약입니다. 한계와 후속 질문에는 AI 추론이 포함될 수 있습니다.",
+  "Native conversation resume": "기존 대화 이어가기",
+  "Fresh provider conversation with saved context": "저장한 맥락으로 새 대화",
+  "Fresh provider conversation; prior context unavailable":
+    "이전 맥락 없이 새 대화",
   Explain: "해설",
   Simpler: "쉽게",
   Example: "예시",

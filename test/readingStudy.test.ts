@@ -12,6 +12,7 @@ import {
 } from "../src/modules/readingStudy/notes";
 import { buildPaperMap } from "../src/modules/readingStudy/map";
 import { showStudyPanel } from "../src/modules/readingStudy";
+import { MATH_WALKTHROUGH } from "../src/modules/readerActionPrompt";
 
 const context: RequestContextSnapshot = {
   itemID: 42,
@@ -536,6 +537,12 @@ test("reading map reads on demand, preserves page jumps, and ignores a delayed r
     prompts[0],
     /research question.*method.*equations.*results.*figures.*tables.*limitations.*interpretation.*exact PDF passages/,
   );
+  await click("Math");
+  assert.equal(prompts[1], MATH_WALKTHROUGH);
+  assert.equal(asked[1].selectedText, "E = mc² (3)");
+  assert.equal(asked[1].pageIndex, 1);
+  assert.equal(asked[1].pageLabel, undefined);
+  assert.deepEqual(asked[1].annotations, []);
   stat.size += 1;
   await click("p. 2");
   assert.deepEqual(pages, [[65, 1]]);
@@ -606,4 +613,221 @@ test("saving and cancelling clear the editing flag and restricted UI makes its s
   assert.equal(panel.dataset.editing, undefined);
   assert.equal(files.size, 0);
   assert.match(panel.textContent || "", /Is the estimate unbiased/);
+});
+
+test("a save that finishes while Study is hidden clears the draft without taking focus", async (t) => {
+  const { options, files, mount, click, doc } = ui(t);
+  const panel = showStudyPanel({
+    ...options,
+    tab: "glossary",
+    message,
+    question,
+  });
+  await tick();
+  let release = () => {};
+  const delay = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const write = IOUtils.writeUTF8;
+  const pending = t.mock.method(
+    IOUtils,
+    "writeUTF8",
+    async (...args: Parameters<typeof write>) => {
+      await delay;
+      return write(...args);
+    },
+  );
+  await click("Save");
+  assert.equal(pending.mock.callCount(), 1);
+  mount.hidden = true;
+  options.input.focus();
+  release();
+  await tick();
+  assert.equal(files.size, 1);
+  assert.equal(mount.hidden, true);
+  assert.equal(doc.activeElement, options.input);
+  assert.equal(panel.dataset.editing, undefined);
+  mount.hidden = false;
+  assert.equal(panel.querySelector("textarea"), null);
+  assert.equal(panel.querySelectorAll("details").length, 1);
+  await click("Edit");
+  await click("Save");
+  assert.equal(panel.dataset.editing, undefined);
+  assert.equal(panel.querySelectorAll("details").length, 1);
+});
+
+test("a delayed selection lookup cannot replace the editor opened in the meantime", async (t) => {
+  const { options, mount, click } = ui(t);
+  let release = () => {};
+  const delay = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let loading = false;
+  showStudyPanel({
+    ...options,
+    tab: "review",
+    message,
+    question,
+    getContext: async () => {
+      if (loading) await delay;
+      return context;
+    },
+  });
+  await tick();
+  await click("Save");
+  loading = true;
+  await click("+ Question");
+  await click("Edit");
+  const field = mount.querySelector("textarea");
+  assert.ok(field);
+  field.value = "Which estimates should be compared?";
+  loading = false;
+  release();
+  await tick();
+  assert.equal(mount.querySelector("textarea")?.value, field.value);
+  await click("Save");
+  const notes = await studyNotebook(context).read();
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].kind, "review");
+  assert.equal(notes[0].question, field.value);
+});
+
+test("editing the search term keeps the saved glossary entry visible", async (t) => {
+  const { options, mount, click, doc } = ui(t);
+  showStudyPanel({ ...options, tab: "glossary", message, question });
+  await tick();
+  await click("Save");
+  const search = mount.querySelector<HTMLInputElement>('input[type="search"]');
+  assert.ok(search && doc.defaultView);
+  search.value = "input";
+  search.dispatchEvent(new doc.defaultView.Event("input"));
+  await click("Edit");
+  const field = mount.querySelector("textarea");
+  assert.ok(field);
+  field.value = "A single observation";
+  await click("Save");
+  assert.ok(
+    mount
+      .querySelector("details[open]")
+      ?.textContent?.includes("A single observation"),
+  );
+  assert.equal(search.value, "");
+});
+
+test("switching tabs or entering an edit cancels a pending re-ask or page jump", async (t) => {
+  const { options, click, asked, pages } = ui(t);
+  let release = () => {};
+  const delay = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let loading = false;
+  showStudyPanel({
+    ...options,
+    tab: "review",
+    message,
+    question,
+    getContext: async () => {
+      if (loading) await delay;
+      return context;
+    },
+  });
+  await tick();
+  await click("Save");
+  loading = true;
+  await click("Ask");
+  await click("p. iii");
+  await click("Edit");
+  release();
+  await tick();
+  assert.equal(asked.length, 0);
+  assert.equal(pages.length, 0);
+});
+
+test("the reading map joins a standalone equation tag only with the preceding formula on the same page", () => {
+  const fullText = [
+    "<!-- page 3 -->",
+    "A = B + C",
+    "(7)",
+    "H = W X",
+    "\\tag{A.2}",
+    "z = 1",
+    "<!-- page 4 -->",
+    "(8)",
+    "Unrelated prose without a formula",
+    "(9)",
+    "y = x",
+    "(10) A sentence mentioning another formula.",
+    "L = a",
+    "",
+    "(11)",
+  ].join("\n");
+  const map = buildPaperMap({
+    fullText,
+    extractionMethod: "opendataloader-pdf",
+  });
+  assert.deepEqual(
+    map.entries.filter((entry) => entry.kind === "equation"),
+    [
+      {
+        kind: "equation",
+        title: "(7)",
+        pageIndex: 2,
+        excerpt: "A = B + C\n(7)",
+      },
+      {
+        kind: "equation",
+        title: "(A.2)",
+        pageIndex: 2,
+        excerpt: "H = W X\n\\tag{A.2}",
+      },
+    ],
+  );
+  assert.deepEqual(
+    buildPaperMap({
+      fullText: "A = B + C\f(7)",
+      extractionMethod: "zotero-attachment-text",
+    }).entries,
+    [],
+  );
+});
+
+test("a changed privacy setting prevents stale full-mode entries from reopening in a search or editor", async (t) => {
+  const { options, click, mount, doc, pref } = ui(t);
+  showStudyPanel({ ...options, tab: "review", question, message });
+  await tick();
+  await click("Save");
+  pref.mode = "prompts-only";
+  await click("Edit");
+  assert.equal(mount.querySelector("textarea"), null);
+  const search = mount.querySelector<HTMLInputElement>("input[type=search]");
+  assert.ok(search && doc.defaultView);
+  search.value = "normalize";
+  search.dispatchEvent(new doc.defaultView.Event("input"));
+  assert.equal(mount.querySelector(".pp-study-item"), null);
+  assert.match(mount.textContent || "", /settings changed/);
+});
+
+test("a whole-paper question stays distinct from its verified citation in the anchor picker", async (t) => {
+  const { options, click, mount, asked } = ui(t);
+  const unselected = {
+    ...context,
+    pageIndex: undefined,
+    pageLabel: undefined,
+    selectedText: undefined,
+  };
+  showStudyPanel({
+    ...options,
+    tab: "review",
+    message: { ...message, requestContext: unselected },
+    question: { ...question, requestContext: unselected },
+  });
+  await tick();
+  const select = mount.querySelector("select");
+  assert.ok(select);
+  assert.equal(select.options[0].textContent, "Whole PDF");
+  assert.ok(select.options[1].textContent?.includes(quote));
+  await click("Save");
+  await click("Ask");
+  assert.equal(asked[0].selectedText, undefined);
+  assert.equal(asked[0].pageIndex, undefined);
 });

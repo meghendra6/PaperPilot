@@ -104,6 +104,52 @@ test("matching does not discard mathematical operators or require spaces around 
   }
 });
 
+test("PDF extraction spacing around comparisons cannot change which expression is selected", () => {
+  for (const selectedText of ["α>0", "α > 0", "α> 0"]) {
+    assert.equal(
+      findNearbyContext({ fullText: "Before α >0 after.", selectedText }),
+      "Before selection: Before\nAfter selection: after.",
+    );
+    assert.equal(
+      findNearbyContext({ fullText: "α>0 first. α > 0 second.", selectedText }),
+      undefined,
+    );
+    assert.equal(
+      findNearbyContext({ fullText: "α >= 0 here.", selectedText }),
+      undefined,
+    );
+  }
+  for (const selectedText of [">", "=", "<", "α >"])
+    assert.equal(
+      findNearbyContext({ fullText: "α >= 0, β <= 1, a -> b", selectedText }),
+      undefined,
+    );
+  assert.equal(
+    findNearbyContext({
+      fullText: "Before α >= 0, β > 0 here.",
+      selectedText: ">",
+    }),
+    "Before selection: Before α >= 0, β\nAfter selection: 0 here.",
+  );
+});
+
+test("a discretionary hyphen may be absent from the selection, a real minus may not", () => {
+  assert.equal(
+    findNearbyContext({
+      fullText: "An extracted coeffi\u00adcient here.",
+      selectedText: "coefficient",
+    }),
+    "Before selection: An extracted\nAfter selection: here.",
+  );
+  assert.equal(
+    findNearbyContext({
+      fullText: "An extracted coeffi-cient here.",
+      selectedText: "coefficient",
+    }),
+    undefined,
+  );
+});
+
 test("ambiguous and wrong-page selections never inherit another passage's context", () => {
   const fullText =
     "<!-- page 1 -->\nT means time. T varies.\n<!-- page 2 -->\nT means temperature.\n<!-- page 3 -->\nU varies.";

@@ -5,7 +5,10 @@ import {
 } from "../context/requestContext";
 import type { MessageRecord } from "../message/types";
 import { readerLabel, tr } from "./readerLocale";
-import { matchesConversationSummary } from "../session/sourceScope";
+import {
+  matchesConversationSource,
+  matchesConversationSummary,
+} from "../session/sourceScope";
 import {
   buildReaderActionQuestion,
   MATH_WALKTHROUGH,
@@ -115,7 +118,10 @@ export function appendReadingFollowUps(
   const row = target.ownerDocument.createElement("div");
   row.className = "pp-reading-actions pp-reading-followups";
   row.setAttribute("role", "group");
-  row.setAttribute("aria-label", "Ask about the same passage");
+  row.setAttribute(
+    "aria-label",
+    tr("Ask about the same passage", "이 구절에 이어서 질문하기"),
+  );
   const more = target.ownerDocument.createElement("details");
   const summary = target.ownerDocument.createElement("summary");
   summary.textContent = readerLabel("More");
@@ -158,8 +164,11 @@ export function createToolsToggle(
     resize.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
     toggle.title = open
-      ? "Hide tools to focus on reading"
-      : "Show Workbench, Related papers and Past sessions";
+      ? tr("Hide tools to focus on reading", "도구 접기")
+      : tr(
+          "Show Workbench, Related papers and Past sessions",
+          "연구 도구와 이전 대화 열기",
+        );
   }
   setOpen(false);
   return { toggle, setOpen };
@@ -217,8 +226,10 @@ export function readingCheckpoint(
     (message) =>
       message.role === "assistant" &&
       message.status === "done" &&
-      message.requestContext?.sourceID === snapshot.sourceID &&
-      message.requestContext.contentFingerprint === snapshot.contentFingerprint,
+      matchesConversationSource(message, {
+        sourceID: snapshot.sourceID,
+        sourceFingerprint: snapshot.contentFingerprint,
+      }),
   );
   // A cancelled question has no answer to jump to. Earlier answers on this
   // PDF can still ground a summary of the conversation.
@@ -315,7 +326,11 @@ export function showReadingPanel(params: {
       async () => {
         go.disabled = true;
         try {
-          await openReadingPage(checkpoint, params.isCurrent, params.onPage);
+          await openReadingPage(
+            checkpoint,
+            () => panel.parentElement === mount && params.isCurrent(),
+            params.onPage,
+          );
         } catch (error) {
           notice.textContent =
             error instanceof Error

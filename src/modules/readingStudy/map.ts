@@ -14,7 +14,26 @@ const section =
   /^(?:abstract|summary|introduction|background|motivation|problem (?:statement|formulation|definition)|(?:our |proposed )?(?:approach|model|method|architecture|framework)|methods|methodology|materials and methods|related work|preliminaries|experiments?|experimental (?:setup|results)|(?:main )?results?(?: and discussion)?|evaluation|ablation stud(?:y|ies)|analysis|discussion|limitations?(?: and future work)?|conclusions?(?: and future work)?|future work|appendix|초록|요약|서론|연구 배경|연구 방법|관련 연구|제안 방법|실험(?: 결과)?|결과|논의|한계(?:점)?|결론|摘要|引言|方法|实验|结果|讨论|结论|概要|はじめに|実験|結果|結論)$/iu;
 const number = /^(?:\d{1,2}(?:\.\d{1,2})*\.?|[IVX]+\.)\s+(?=\p{L})/u;
 const equationNumber =
-  /(?:\\tag\{([A-Z]?\d+(?:\.\d+)*[a-z]?)\}|\(([A-Z]?\d+(?:\.\d+)*[a-z]?)\))\s*(?:\$\$|\\\])?$/u;
+  /(?:\\tag\{((?:[A-Z]\.?)?\d+(?:\.\d+)*[a-z]?)\}|\(((?:[A-Z]\.?)?\d+(?:\.\d+)*[a-z]?)\))\s*(?:\$\$|\\\])?$/u;
+const operator = /[=≈≡≤≥∑∫∝]|\\(?:sum|int|frac)\b/u;
+
+// PDF extraction can place a right-aligned equation number on the next
+// line. Accept only an adjacent tag, never a new paragraph or page.
+function numberedFormula(body: string, text: string, end: number) {
+  if (body.length > MAX_EXCERPT || !operator.test(body)) return;
+  let match = equationNumber.exec(body);
+  if (!match) {
+    const next = /^(?:\r\n?|\n)([^\n\r\f]+)/.exec(
+      text.slice(end, end + MAX_EXCERPT + 1),
+    );
+    if (!next || body.length + next[0].length > MAX_EXCERPT) return;
+    match = equationNumber.exec(next[1].trim());
+    if (match?.index !== 0) return;
+    body += next[0];
+  }
+  return { title: "(" + (match[1] || match[2]) + ")", excerpt: body.trim() };
+}
+
 const signals = [
   /^(?:in this (?:paper|work),? )?we (?:address|study|investigate|consider)\b/i,
   /^(?:in this (?:paper|work),? )?we (?:propose|introduce|present|develop)\b/i,
@@ -54,8 +73,9 @@ export function buildPaperMap(
     return entry;
   };
 
-  const lines = text.slice(0, MAX_TEXT).matchAll(/[^\n\r\f]+|\f/g);
-  for (const [raw] of lines) {
+  const input = text.slice(0, MAX_TEXT);
+  for (const row of input.matchAll(/[^\n\r\f]+|\f/g)) {
+    const raw = row[0];
     if (!markdown && raw === "\f") {
       pageIndex = (pageIndex ?? 0) + 1;
       pending = undefined;
@@ -97,9 +117,9 @@ export function buildPaperMap(
       pending = undefined;
       continue;
     }
-    const equation = body.length <= MAX_EXCERPT && equationNumber.exec(body);
-    if (equation && /[=≈≡≤≥∑∫∝]|\\(?:sum|int|frac)\b/u.test(body)) {
-      append("equation", `(${equation[1] || equation[2]})`, excerpt);
+    const equation = numberedFormula(body, input, row.index + raw.length);
+    if (equation) {
+      append("equation", equation.title, equation.excerpt);
       pending = undefined;
       continue;
     }

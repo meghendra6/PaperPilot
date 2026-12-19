@@ -10,7 +10,13 @@ const expandedDrawings = new WeakMap<Element, HTMLDialogElement>();
 
 const expandedSource = new WeakMap<
   HTMLDialogElement,
-  { key?: string; index: number; source?: string; release: () => void }
+  {
+    figure: HTMLElement;
+    key?: string;
+    index: number;
+    source?: string;
+    release: () => void;
+  }
 >();
 
 export function chatDrawingSnapshots(message: HTMLElement) {
@@ -27,10 +33,12 @@ export function chatDrawingSnapshots(message: HTMLElement) {
       const view =
         dialog &&
         expanded &&
-        key &&
-        key === expanded.key &&
-        index === expanded.index &&
-        drawingSources.get(figure) === expanded.source
+        // Live replies can be shown before the transcript assigns a key.
+        (figure === expanded.figure ||
+          (key &&
+            key === expanded.key &&
+            index === expanded.index &&
+            drawingSources.get(figure) === expanded.source))
           ? dialog
           : figure;
       return snapshotDrawing(view);
@@ -81,6 +89,7 @@ function mountDialog(figure: HTMLElement, dialog: HTMLDialogElement) {
   const changes = new win.MutationObserver(reconnect);
   changes.observe(transcript, { childList: true, subtree: true });
   expandedSource.set(dialog, {
+    figure,
     key,
     index,
     source: drawingSources.get(figure),
@@ -160,8 +169,10 @@ function addParameters(
         values[index] = next[index];
         status.textContent = "";
       } catch {
-        status.textContent =
-          "This value is undefined. The previous view is still shown.";
+        status.textContent = tr(
+          "This value is undefined. The previous view is still shown.",
+          "이 값에서는 계산할 수 없어 이전 그림을 유지합니다.",
+        );
       }
       refresh();
     });
@@ -231,8 +242,10 @@ function addDrawingView(
   const marks: SVGPathElement[] = [];
   const rotate = control(doc, "Rotate", () => turn(Math.PI / 8));
   if (tensor) {
-    rotate.title =
-      "Drag the tensor or use the left and right arrow keys on this button";
+    rotate.title = tr(
+      "Drag the tensor or use the left and right arrow keys on this button",
+      "텐서를 드래그하거나 이 버튼에서 좌우 방향키로 회전하세요.",
+    );
     rotate.addEventListener("keydown", (event) => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
@@ -267,15 +280,30 @@ function addDrawingView(
       for (const { slider } of sliders) slider.disabled = rotate.disabled;
       notice.textContent =
         marks.length >= 100
-          ? "Pen limit reached. Undo or clear a stroke."
+          ? tr(
+              "Pen limit reached. Undo or clear a stroke.",
+              "펜 획수 제한에 도달했습니다. 실행을 취소하거나 지우세요.",
+            )
           : marks.length || penActive
-            ? "Pen marks are temporary and disappear when you close this view." +
+            ? tr(
+                "Pen marks are temporary and disappear when you close this view.",
+                "확대창을 닫으면 펜 표시가 사라집니다.",
+              ) +
               (tensor || sliders.length
-                ? " Clear marks and switch off Pen to change the view."
+                ? tr(
+                    " Clear marks and switch off Pen to change the view.",
+                    " 그림을 조절하려면 표시를 지우고 펜을 끄세요.",
+                  )
                 : "")
             : tensor
-              ? "Drag to rotate. Use Pen to mark this view."
-              : "Use Pen to mark this view temporarily.";
+              ? tr(
+                  "Drag to rotate. Use Pen to mark this view.",
+                  "드래그하면 회전합니다. 펜으로 그려 보세요.",
+                )
+              : tr(
+                  "Use Pen to mark this view temporarily.",
+                  "펜으로 그림 위에 임시 표시를 할 수 있습니다.",
+                );
       svg.style.cursor = penActive
         ? "crosshair"
         : tensor && !marks.length
@@ -308,6 +336,7 @@ function addDrawingView(
       svg.setPointerCapture(event.pointerId);
       points = [];
       stroke = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+      stroke.setAttribute("data-pp-pen", "");
       stroke.setAttribute("stroke", "var(--pp-draw-rose)");
       stroke.setAttribute("stroke-width", "2.3");
       stroke.setAttribute("vector-effect", "non-scaling-stroke");
@@ -331,7 +360,12 @@ function addDrawingView(
         return;
       }
       const transcript = root.closest("#chat-messages");
-      const previous = transcript && expandedDrawings.get(transcript);
+      // All follow-ups in the area window share one floating view.
+      const previous = transcript
+        ? expandedDrawings.get(transcript)
+        : root
+            .closest(".figure-body")
+            ?.querySelector<HTMLDialogElement>("dialog.pp-drawing-large[open]");
       if (previous) {
         const source = expandedSource.get(previous);
         const wrapper = root.closest<HTMLElement>("[data-pp-transcript-key]");

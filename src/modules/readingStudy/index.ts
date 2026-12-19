@@ -9,7 +9,10 @@ import {
 import { openChatCitation } from "../message/chatCitations";
 import { messageStore } from "../message/messageStore";
 import type { MessageRecord } from "../message/types";
-import { buildReaderActionQuestion } from "../readerActionPrompt";
+import {
+  buildReaderActionQuestion,
+  MATH_WALKTHROUGH,
+} from "../readerActionPrompt";
 import { studyContext, studyDraft } from "./draft";
 import { buildPaperMap } from "./map";
 import { studyControls, short } from "./controls";
@@ -25,10 +28,15 @@ interface PanelOptions {
   sessionId: string;
   isCurrent(): boolean;
   input: HTMLElement;
-  onAnswer(sessionId: string, messageId: string): void | Promise<unknown>;
+  onAnswer(
+    sessionId: string,
+    messageId: string,
+    stillRequested: () => boolean,
+  ): void | Promise<unknown>;
   onAsk(
     question: string,
     context: RequestContextSnapshot,
+    stillRequested: () => boolean,
   ): void | Promise<unknown>;
   message?: MessageRecord;
   question?: MessageRecord;
@@ -48,8 +56,10 @@ export function showStudyPanel(options: PanelOptions) {
   const body = element("div", "pp-study-body");
   panel.append(tabs, status, body);
   mount.replaceChildren(panel);
-  const active = () => panel.parentElement === mount && options.isCurrent();
+  const ownsPanel = () => panel.parentElement === mount && options.isCurrent();
+  const active = () => !mount.hidden && ownsPanel();
   let version = 0;
+  let latestAction = 0;
   let saving = false;
   let hasEdits = () => false;
   let mapRequest:
@@ -76,7 +86,11 @@ export function showStudyPanel(options: PanelOptions) {
         ? error.message
         : t("Could not complete the action.", "작업을 완료할 수 없습니다.");
   };
-  function button(label: string, action: () => unknown, primary = false) {
+  function button(
+    label: string,
+    action: (stillRequested: () => boolean) => unknown,
+    primary = false,
+  ) {
     const node = element(
       "button",
       primary ? "pp-btn pp-btn--primary" : "pp-btn pp-btn--ghost",
@@ -92,12 +106,20 @@ export function showStudyPanel(options: PanelOptions) {
       )
         return;
       const token = version;
+      // PDF lookups can finish after an edit replaces the list. A later
+      // click supersedes a pending lookup even if it reuses the same button.
+      const request = ++latestAction;
+      const stillRequested = () =>
+        request === latestAction &&
+        token === version &&
+        active() &&
+        panel.contains(node);
       status.textContent = "";
       node.setAttribute("aria-busy", "true");
       try {
-        await action();
+        await action(stillRequested);
       } catch (error) {
-        if (active() && token === version) report(error);
+        if (stillRequested()) report(error);
       } finally {
         node.removeAttribute("aria-busy");
       }
@@ -177,22 +199,27 @@ export function showStudyPanel(options: PanelOptions) {
           );
         return fresh;
       }
-      async function contextAction(action: () => unknown) {
-        if (await livePDF()) await action();
+      async function contextAction(
+        stillRequested: () => boolean,
+        action: () => unknown,
+      ) {
+        if ((await livePDF()) && stillRequested()) await action();
       }
       function reference(row: HTMLElement, anchor: StudyAnchor) {
         const { pageIndex, excerpt } = anchor;
         if (pageIndex !== undefined) {
           row.append(
-            button(page(anchor), async () => {
+            button(page(anchor), async (stillRequested) => {
               await assertRequestContextCurrent(snapshot);
-              if (current() && (await livePDF()))
-                await Zotero.Reader.open(snapshot.attachmentID, { pageIndex });
+              if (stillRequested())
+                await contextAction(stillRequested, () =>
+                  Zotero.Reader.open(snapshot.attachmentID, { pageIndex }),
+                );
             }),
           );
         } else if (excerpt) {
           row.append(
-            button(t("Find in PDF", "PDF에서 찾기"), () =>
+            button(t("Find in PDF", "PDF에서 찾기"), (stillRequested) =>
               openChatCitation(
                 {
                   id: "study",
@@ -205,7 +232,9 @@ export function showStudyPanel(options: PanelOptions) {
                 {
                   navigation: {
                     openReader: (id, location) =>
-                      contextAction(() => Zotero.Reader.open(id, location)),
+                      contextAction(stillRequested, () =>
+                        Zotero.Reader.open(id, location),
+                      ),
                   },
                 },
               ),
@@ -214,9 +243,13 @@ export function showStudyPanel(options: PanelOptions) {
         }
       }
       function ask(label: string, question: string, anchor: StudyAnchor) {
-        return button(label, () =>
-          contextAction(() =>
-            options.onAsk(question, studyContext(snapshot, anchor)),
+        return button(label, (stillRequested) =>
+          contextAction(stillRequested, () =>
+            options.onAsk(
+              question,
+              studyContext(snapshot, anchor),
+              stillRequested,
+            ),
           ),
         );
       }
@@ -289,11 +322,13 @@ export function showStudyPanel(options: PanelOptions) {
                   : entry.title;
             const { details, row } = card(title, entry);
             row.append(
-              ask(
-                t("Explain", "해설"),
-                buildReaderActionQuestion("explain").question,
-                entry,
-              ),
+              entry.kind === "equation"
+                ? ask(t("Math", "수식 풀이"), MATH_WALKTHROUGH, entry)
+                : ask(
+                    t("Explain", "해설"),
+                    buildReaderActionQuestion("explain").question,
+                    entry,
+                  ),
             );
             const link = element("div", "pp-study-map-row");
             link.append(details);
@@ -345,12 +380,20 @@ export function showStudyPanel(options: PanelOptions) {
       search.placeholder = t("Search", "검색");
       search.setAttribute("aria-label", names[tab] + " " + search.placeholder);
       const list = element("div", "pp-study-list");
-      search.addEventListener("input", () => renderList());
+      search.addEventListener("input", () => {
+        try {
+          book.check();
+          renderList();
+        } catch (error) {
+          list.replaceChildren();
+          report(error);
+        }
+      });
       const add = button(
         tab === "glossary" ? t("+ Term", "+ 용어") : t("+ Question", "+ 질문"),
-        async () => {
+        async (stillRequested) => {
           const fresh = await livePDF();
-          if (!fresh) return;
+          if (!fresh || !stillRequested()) return;
           edit(
             studyDraft({
               context: fresh,
@@ -382,10 +425,12 @@ export function showStudyPanel(options: PanelOptions) {
           saving = false;
           body.inert = false;
         }
-        if (!current()) return;
+        // A write may finish after chat hides this editor. Retire the saved
+        // draft so reopening Study cannot add the same note twice.
+        if (token !== version || !ownsPanel()) return;
         if (!previous) search.value = "";
         browse(next?.id);
-        if (!next) add.focus();
+        if (!next && !mount.hidden) add.focus();
         status.textContent = next
           ? book.persistent
             ? t("Saved", "저장됨")
@@ -415,6 +460,11 @@ export function showStudyPanel(options: PanelOptions) {
               .toLowerCase()
               .includes(query),
         );
+        if (query && focusId && !matches.some((note) => note.id === focusId)) {
+          search.value = "";
+          renderList(focusId);
+          return;
+        }
         matches.sort((a, b) =>
           a.kind === "review" && b.kind === "review"
             ? Number(a.resolved) - Number(b.resolved)
@@ -464,9 +514,13 @@ export function showStudyPanel(options: PanelOptions) {
           const answer = note.answer;
           if (answer && book.persistent)
             row.append(
-              button(t("Answer", "이전 답변"), () =>
-                contextAction(() =>
-                  options.onAnswer(answer.sessionId, answer.messageId),
+              button(t("Answer", "이전 답변"), (stillRequested) =>
+                contextAction(stillRequested, () =>
+                  options.onAnswer(
+                    answer.sessionId,
+                    answer.messageId,
+                    stillRequested,
+                  ),
                 ),
               ),
             );
@@ -515,7 +569,7 @@ export function showStudyPanel(options: PanelOptions) {
           list.append(details);
           if (note.id === focusId) {
             details.open = true;
-            details.querySelector("summary")?.focus();
+            if (!mount.hidden) details.querySelector("summary")?.focus();
           }
         }
       }
@@ -524,6 +578,7 @@ export function showStudyPanel(options: PanelOptions) {
         draft: ReturnType<typeof studyDraft>,
         previous?: StudyNote,
       ) {
+        book.check();
         panel.dataset.editing = "true";
         controls.forEach(({ control }) => (control.disabled = true));
         body.replaceChildren(muted(privacy));

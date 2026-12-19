@@ -383,6 +383,10 @@ test("Send is the only filled chat control and Stop reads differently", () => {
 
 test("Jump to latest floats without shifting the layout", () => {
   const jump = rule(".pp-chat-new-response");
+  assert.match(
+    css,
+    /\.pp-study-mount:not\(\[hidden\]\):not\(:empty\) ~ \.pp-chat-new-response\s*\{\s*display: none;/,
+  );
   assert.match(jump, /height: 28px;/);
   assert.match(jump, /margin: -42px auto 14px;/);
   assert.match(jump, /color: var\(--pp-text-accent\);/);

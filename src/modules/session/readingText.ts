@@ -3,6 +3,7 @@ import {
   type RequestContextSnapshot,
 } from "../context/requestContext";
 import type { MessageRecord } from "../message/types";
+import { boundedSelectionIndex } from "../context/nearbyContext";
 import { hasReadableSelection, readingQuestionLabel } from "../ui/reading";
 
 function pageSuffix(page: { pageIndex?: number; pageLabel?: string }) {
@@ -44,7 +45,12 @@ export function readingQuestionText(
 
 // History search can visit many saved answers. Read just the visible headers
 // without constructing SVG scene graphs or evaluating any expressions.
-function illustrationText(lines: string[], start: number, end: number) {
+function illustrationText(
+  lines: string[],
+  start: number,
+  end: number,
+  label: string,
+) {
   const parts: string[] = [];
   for (let index = start; index < end && index < start + 10; index++) {
     const line = lines[index].trim();
@@ -68,13 +74,13 @@ function illustrationText(lines: string[], start: number, end: number) {
     else break;
   }
   const description = parts.join(" · ");
-  if (!description) return "[Illustration]";
-  return `[Illustration · ${description.length > 600 ? description.slice(0, 599) + "…" : description}]`;
+  if (!description) return `[${label}]`;
+  return `[${label} · ${description.length > 600 ? description.slice(0, 599) + "…" : description}]`;
 }
 
 /** Keep the prose on either side of a drawing, even if its SVG is larger
  * than the entire context budget. Literal examples inside code stay literal. */
-export function compactChatDrawings(text: string) {
+export function compactChatDrawings(text: string, label = "Illustration") {
   if (!/pp-draw/i.test(text)) return text;
   const lines = text.split(/\r?\n/);
   const result: string[] = [];
@@ -92,7 +98,9 @@ export function compactChatDrawings(text: string) {
       if (close.startsWith(open[2]) && /^(`+|~+)$/.test(close)) break;
     }
     if (open[3]?.toLowerCase() === "pp-draw")
-      result.push((open[1] || "") + illustrationText(lines, start + 1, index));
+      result.push(
+        (open[1] || "") + illustrationText(lines, start + 1, index, label),
+      );
     else result.push(lines.slice(start, index + 1).join("\n"));
   }
   return result.join("\n");
@@ -114,8 +122,17 @@ export function readingMessageText(
 /** Find by normalized text, but preserve the original symbols in the result. */
 export function readingSearchExcerpt(text: string, normalizedQuery: string) {
   const plain = text.replace(/\s+/g, " ").trim();
-  const normalized = plain.normalize("NFKC").toLocaleLowerCase();
-  const match = normalized.indexOf(normalizedQuery);
+  const symbol = /^[\p{Script=Latin}\p{Script=Greek}<>=]$/u.test(
+    normalizedQuery,
+  );
+  const normalize = (value: string) =>
+    symbol
+      ? value.normalize("NFKC")
+      : value.normalize("NFKC").toLocaleLowerCase();
+  const normalized = normalize(plain);
+  const match = symbol
+    ? boundedSelectionIndex(normalized, normalizedQuery)
+    : normalized.indexOf(normalizedQuery.toLocaleLowerCase());
   if (match < 0) return;
   if (plain.length <= 160) return plain;
   // Ligatures and combined characters can shift a match far into the text.
@@ -125,10 +142,7 @@ export function readingSearchExcerpt(text: string, normalizedQuery: string) {
     let high = plain.length;
     while (low < high) {
       const mid = (low + high) >>> 1;
-      if (
-        plain.slice(0, mid).normalize("NFKC").toLocaleLowerCase().length < match
-      )
-        low = mid + 1;
+      if (normalize(plain.slice(0, mid)).length < match) low = mid + 1;
       else high = mid;
     }
     at = low;

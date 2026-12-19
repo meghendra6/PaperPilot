@@ -140,3 +140,34 @@ test("notes preserve selected passages separately from citations and replace dra
   const custom = buildChatNoteHtml(message, "Title", { question: "Why?" });
   assert.match(custom, /Why\?.*D &gt; E/s);
 });
+
+test("the note preview places the question and answer before provenance IDs in Korean", (t) => {
+  const runtime = globalThis as any;
+  const previous = runtime.Zotero;
+  runtime.Zotero = { locale: "ko-KR" };
+  t.after(() => {
+    runtime.Zotero = previous;
+  });
+  const message: MessageRecord = {
+    id: "answer-id",
+    role: "assistant",
+    text: "a < b",
+    status: "done",
+    sourceMode: "codex_cli",
+    createdAt: "2026-12-20",
+  };
+  const context = { question: "Why?", sessionID: "session-id" };
+  const preview = buildChatNotePreview(
+    message,
+    { title: "Paper", libraryID: 2, sourceID: "pdf-id" },
+    context,
+  );
+  assert.match(
+    preview,
+    /저장 위치.*Paper.*질문\nWhy\?.*AI 답변\na < b.*원문.*pdf-id.*session-id.*answer-id/s,
+  );
+  assert.match(
+    buildChatNoteHtml(message, "Paper", context),
+    /Paper Pilot 대화.*a &lt; b/s,
+  );
+});

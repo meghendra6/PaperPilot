@@ -14,7 +14,11 @@ import {
   runResearchWorkspaceAnalysis,
   WorkspaceAnalysisRunError,
 } from "../researchWorkspace/analysisRunner";
-import { throwIfPDFReadAborted } from "../tools/pdfReadDeadline";
+import {
+  throwIfPDFReadAborted,
+  waitForPDFRead,
+} from "../tools/pdfReadDeadline";
+import { PDF_READ_TIMEOUTS } from "../tools/paperWorkspaceContent";
 import { locateFigureContext, normalizePdfRect } from "./locator";
 import {
   buildFigureExplainQuestion,
@@ -91,8 +95,16 @@ export function resolveFigureTarget(
 
 export async function resolveFigureRegion(
   target: FigureExplainTarget,
+  signal?: AbortSignal,
 ): Promise<FigureRegion> {
-  const attachment = await Zotero.Items.getAsync(target.attachmentID);
+  const attachment = await waitForPDFRead(
+    () => Zotero.Items.getAsync(target.attachmentID),
+    {
+      signal,
+      timeoutMs: PDF_READ_TIMEOUTS.stageMs,
+      stage: "Reading the area annotation",
+    },
+  );
   if (!attachment?.isPDFAttachment?.())
     throw new Error("The selected area is not in an available PDF.");
   const annotation = findAnnotation(attachment, target.annotationKey);
@@ -108,9 +120,16 @@ export async function resolveFigureRegion(
   } catch {
     position = undefined;
   }
-  const pageIndex = Number(position?.pageIndex);
+  const page = position?.pageIndex;
+  const pageIndex =
+    typeof page === "string" && /^\d+$/.test(page) ? Number(page) : page;
   const rect = normalizePdfRect(position?.rects?.[0]);
-  if (!Number.isInteger(pageIndex) || pageIndex < 0 || !rect)
+  if (
+    typeof pageIndex !== "number" ||
+    !Number.isSafeInteger(pageIndex) ||
+    pageIndex < 0 ||
+    !rect
+  )
     throw new Error("The selected area has no readable page position.");
   return {
     itemID: Number(attachment.parentItemID) || Number(attachment.id),
@@ -130,7 +149,7 @@ function logError(error: unknown) {
 }
 
 /** Zotero keeps a PNG per area annotation and renders missing ones on request. */
-async function resolveFigureImage(region: FigureRegion) {
+async function resolveFigureImage(region: FigureRegion, signal?: AbortSignal) {
   const annotations = Zotero.Annotations;
   if (typeof annotations?.getCacheImagePath !== "function") return undefined;
   const path = String(
@@ -144,8 +163,10 @@ async function resolveFigureImage(region: FigureRegion) {
     Date.now() < deadline;
     await Zotero.Promise.delay(NEW_IMAGE_POLL_MS)
   ) {
+    throwIfPDFReadAborted(signal);
     if (await IOUtils.exists(path)) return path;
   }
+  throwIfPDFReadAborted(signal);
   try {
     await Zotero.PDFWorker?.renderAttachmentAnnotations?.(region.attachmentID);
   } catch (error) {
@@ -174,13 +195,29 @@ async function collectFigureHints(
 
 export async function prepareFigure(
   region: FigureRegion,
+  signal?: AbortSignal,
 ): Promise<PreparedFigure> {
+  // Zotero and PDF.js reads may outlive a dismissed selection. Stop waiting
+  // immediately so the next selected area can reach the runner.
   const [imagePath, hints] = await Promise.all([
-    resolveFigureImage(region).catch((error) => {
+    waitForPDFRead(() => resolveFigureImage(region, signal), {
+      signal,
+      timeoutMs: PDF_READ_TIMEOUTS.stageMs,
+      stage: "Reading the selected image",
+    }).catch((error) => {
+      throwIfPDFReadAborted(signal);
       logError(error);
       return undefined;
     }),
-    collectFigureHints(region),
+    waitForPDFRead(() => collectFigureHints(region), {
+      signal,
+      timeoutMs: PDF_READ_TIMEOUTS.stageMs,
+      stage: "Reading nearby PDF text",
+    }).catch((error) => {
+      throwIfPDFReadAborted(signal);
+      logError(error);
+      return {};
+    }),
   ]);
   return { imagePath, hints };
 }
@@ -218,15 +255,25 @@ async function captureArea(
     annotationIDs: [region.annotationKey],
     signal,
   });
-  const current = await resolveFigureRegion(region);
+  const current = await resolveFigureRegion(region, signal);
   if (JSON.stringify(region) !== JSON.stringify(current))
     throw new Error(SOURCE_CHANGED);
-  const image = prepared.imagePath
-    ? await IOUtils.stat(prepared.imagePath).catch(() => {
-        throw new Error(
-          "The selected image is unavailable. Regenerate the explanation.",
-        );
-      })
+  const imagePath = prepared.imagePath;
+  const image = imagePath
+    ? await waitForPDFRead(
+        () =>
+          IOUtils.stat(imagePath).catch(() => {
+            throwIfPDFReadAborted(signal);
+            throw new Error(
+              "The selected image is unavailable. Regenerate the explanation.",
+            );
+          }),
+        {
+          signal,
+          timeoutMs: PDF_READ_TIMEOUTS.stageMs,
+          stage: "Checking the selected image",
+        },
+      )
     : undefined;
   throwIfPDFReadAborted(signal);
   const revision = [
@@ -315,7 +362,14 @@ export async function explainFigure(params: {
       throwIfPDFReadAborted(params.signal);
       params.onStatus?.("Checking passages against the PDF…");
       try {
-        const citations = await verifyChatCitations(candidates, requestContext);
+        const citations = await waitForPDFRead(
+          () => verifyChatCitations(candidates, requestContext),
+          {
+            signal: params.signal,
+            timeoutMs: PDF_READ_TIMEOUTS.stageMs,
+            stage: "Checking selected-area passages",
+          },
+        );
         result.evidence = {
           snapshot: requestContext,
           byPoint: new Map(
@@ -323,6 +377,7 @@ export async function explainFigure(params: {
           ),
         };
       } catch (error) {
+        throwIfPDFReadAborted(params.signal);
         // A failed local text extraction should not hide an image explanation.
         logError(error);
       }

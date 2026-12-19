@@ -23,6 +23,11 @@ export function snapshotDrawing(view: Element): DrawingSnapshot {
   if (!win || !original || !viewBox)
     throw new Error("The drawing view is no longer available.");
   const svg = original.cloneNode(true) as SVGSVGElement;
+  // The pen is an ephemeral overlay, even if the enlarged view is open.
+  for (const mark of Array.from(
+    svg.querySelectorAll("[data-pp-pen]"),
+  ) as Element[])
+    mark.remove();
   const [, , vw, vh] = viewBox
     .trim()
     .split(/[\s,]+/)

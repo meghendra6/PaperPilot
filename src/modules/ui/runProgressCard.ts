@@ -1,3 +1,4 @@
+import { readerLabel, tr } from "./readerLocale";
 import { getEngineLabel } from "../ai/runFailure";
 import { isRunProgressActive, type RunProgressState } from "../ai/runProgress";
 
@@ -84,7 +85,7 @@ export function createRunProgressCard(params: {
     const button = params.container.ownerDocument.createElement("button");
     button.type = "button";
     button.className = "pp-btn pp-btn--secondary";
-    button.textContent = label;
+    button.textContent = readerLabel(label);
     let busy = false;
     button.addEventListener("click", () => {
       if (busy) return;
@@ -141,7 +142,7 @@ export function createRunProgressCard(params: {
     const label = doc.createElement("strong");
     label.textContent = getEngineLabel(state.engine);
     const phase = doc.createElement("span");
-    phase.textContent = PHASE_LABELS[state.phase];
+    phase.textContent = readerLabel(PHASE_LABELS[state.phase]);
     const elapsed = doc.createElement("time");
     elapsed.setAttribute("aria-live", "off");
     elapsedElement = elapsed;
@@ -162,7 +163,7 @@ export function createRunProgressCard(params: {
       if (state.failure.rawError) {
         const details = doc.createElement("details");
         const summary = doc.createElement("summary");
-        summary.textContent = "Raw logs";
+        summary.textContent = readerLabel("Raw logs");
         const raw = doc.createElement("pre");
         raw.textContent = state.failure.rawError;
         details.append(summary, raw);
@@ -173,7 +174,14 @@ export function createRunProgressCard(params: {
     if (!state.failure && isRunProgressActive(state)) {
       const guidance = doc.createElement("div");
       guidance.className = "pp-run-progress__message";
-      guidance.textContent = getRunProgressGuidance(state);
+      guidance.textContent = tr(
+        getRunProgressGuidance(state),
+        state.quiet
+          ? "시작한 도구에서 결과를 확인할 수 있습니다."
+          : state.phase === "finishing"
+            ? "답변을 저장하고 있습니다."
+            : "완료되면 여기에 답변이 표시됩니다. 다음 질문을 미리 작성할 수 있습니다.",
+      );
       body.appendChild(guidance);
     }
     const actions = doc.createElement("div");

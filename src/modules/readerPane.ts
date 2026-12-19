@@ -57,7 +57,10 @@ import {
 } from "./ui/reading";
 import { showStudyPanel, type StudyTab } from "./readingStudy";
 import { createReadingOverview } from "./ui/readingOverview";
-import { installReadingScope } from "./ui/readingScope";
+import {
+  installReadingScope,
+  readingSelectionChanged,
+} from "./ui/readingScope";
 import { tr, isReaderKorean } from "./ui/readerLocale";
 import { captureChatSearchReturn } from "./ui/chatSearchReturn";
 import { getStatusLabel } from "./ai/statusLabels";
@@ -142,6 +145,8 @@ import {
   restoreChatDraft,
   createChatDraftSubmission,
   recordedContextForRun,
+  draftForEdit,
+  matchesEditedSource,
   shouldReadLiveSelection,
   type ChatDraftSubmission,
 } from "./ui/chatDraft";
@@ -2602,9 +2607,9 @@ export function registerPaperPilotPaneSection() {
               input,
               question,
               message,
-              onAnswer: async (target, messageId) => {
+              onAnswer: async (target, messageId, stillRequested) => {
                 const context = await currentPDF(true);
-                if (!isCurrent()) return;
+                if (!stillRequested()) return;
                 if (target !== id) {
                   if (
                     !resolveSessionHistoryPrefs().persistAssistantMessages ||
@@ -2643,9 +2648,9 @@ export function registerPaperPilotPaneSection() {
                 hideStudy();
                 jumpToChatMessage(chatMessages, messageId);
               },
-              onAsk: async (question, requestContext) => {
+              onAsk: async (question, requestContext, stillRequested) => {
                 await assertRequestContextCurrent(requestContext);
-                if (!isCurrent()) return;
+                if (!stillRequested()) return;
                 if (isReaderChatBusy(item.id))
                   throw new Error(
                     getBusySubmitHint(getComposerRunFlags(item.id)),
@@ -2903,10 +2908,16 @@ export function registerPaperPilotPaneSection() {
                     return;
                   }
                   const keptNote = resolveSessionHistoryPrefs().persistHistory
-                    ? "Saved with this session."
-                    : "Kept in memory for this Zotero session.";
+                    ? tr("Saved with this session.", "이 대화에 저장했습니다.")
+                    : tr(
+                        "Kept in memory for this Zotero session.",
+                        "Zotero를 종료할 때까지 유지합니다.",
+                      );
                   chatTools.setStatus(
-                    `Conversation summary ready. ${keptNote}`,
+                    tr(
+                      `Conversation summary ready. ${keptNote}`,
+                      `대화 요약이 준비되었습니다. ${keptNote}`,
+                    ),
                   );
                   if (!isCurrentRender()) return;
                   const summaryBody = body.ownerDocument.createElement("div");
@@ -2926,8 +2937,11 @@ export function registerPaperPilotPaneSection() {
                   showChatReviewPanel({
                     mount: chatTools.root,
                     returnFocus: input,
-                    title: "Conversation summary",
-                    body: `Model-generated context for later questions in this conversation, not paper evidence. ${keptNote}`,
+                    title: tr("Conversation summary", "대화 요약"),
+                    body: tr(
+                      `Model-generated context for later questions in this conversation, not paper evidence. ${keptNote}`,
+                      `다음 질문에 참고할 AI 요약입니다. 원문 근거와 구분해 주세요. ${keptNote}`,
+                    ),
                     fields: [summaryBody],
                     focus: chatTools.root.contains(
                       body.ownerDocument.activeElement,
@@ -3018,7 +3032,7 @@ export function registerPaperPilotPaneSection() {
                 message.request?.requestContext ?? message.requestContext;
               if (!snapshot || snapshot.itemID !== item.id) return;
               const { pageIndex, selectedText } =
-                buildRequestSelection(snapshot);
+                buildRequestSelection(snapshot).sourceTarget;
               if (selectedText) {
                 try {
                   await openChatCitation(
@@ -3074,21 +3088,12 @@ export function registerPaperPilotPaneSection() {
                   kind: "edit",
                   paperTitle: String(item.getField("title") || ""),
                 });
-                const context = user.request?.requestContext;
+                const context =
+                  user.request?.requestContext ?? user.requestContext;
                 updateChatDraft(item.id, branch.sessionId, {
                   text: user.text,
                   responseLength: user.request?.responseLength ?? "default",
-                  context: context
-                    ? {
-                        attachmentID: context.attachmentID,
-                        text: context.selectedText,
-                        annotationIDs: context.annotations.map(
-                          (annotation) => annotation.key,
-                        ),
-                        pageIndex: context.pageIndex,
-                        pageLabel: context.pageLabel,
-                      }
-                    : undefined,
+                  context: context ? draftForEdit(context) : undefined,
                 });
               });
               await rerenderPane();
@@ -3143,9 +3148,22 @@ export function registerPaperPilotPaneSection() {
                     await refreshPaneState();
                   },
             onSaveNote: async (_record, bubble) => {
+              const sessionID = draftSessionID;
               const drawings = chatDrawingSnapshots(bubble);
               const target = await resolveChatNoteTarget(message);
-              const sessionID = sessionStore.get(item.id)!.sessionId;
+              // Capture the source turn before a delayed lookup can cross sessions.
+              if (
+                !isCurrentRender() ||
+                sessionStore.get(item.id)?.sessionId !== sessionID ||
+                !bubble.isConnected ||
+                !chatTools.suspendSearch() ||
+                resumeEditor()
+              )
+                return;
+              chatTools.root.querySelector(".pp-reading-panel")?.remove();
+              tools.setOpen(false);
+              studyMount.hidden = false;
+              studyMount.replaceChildren();
               const question =
                 message.role === "user"
                   ? message.text
@@ -3169,8 +3187,8 @@ export function registerPaperPilotPaneSection() {
                   .join(" · ");
                 label.append(caption);
               }
-              showChatReviewPanel({
-                mount: chatTools.root,
+              const preview = showChatReviewPanel({
+                mount: studyMount,
                 returnFocus: input,
                 title: tr(
                   "Save answer to Zotero note",
@@ -3180,16 +3198,33 @@ export function registerPaperPilotPaneSection() {
                 fields: drawings.length ? [label] : [],
                 confirmLabel: tr("Save note", "노트 저장"),
                 onConfirm: async () => {
-                  await saveChatMessageToNote(message, target, {
-                    ...noteContext,
-                    drawings: include.checked ? drawings : undefined,
-                  });
+                  if (
+                    sessionStore.get(item.id)?.sessionId !== sessionID ||
+                    !isCurrentRender()
+                  )
+                    throw new Error(
+                      tr(
+                        "Reopen the original answer before saving.",
+                        "저장하려는 답변을 다시 열어 주세요.",
+                      ),
+                    );
+                  include.disabled = true;
+                  try {
+                    await saveChatMessageToNote(message, target, {
+                      ...noteContext,
+                      drawings: include.checked ? drawings : undefined,
+                    });
+                  } catch (error) {
+                    include.disabled = false;
+                    throw error;
+                  }
                   return tr(
                     `Saved under ${target.title}.`,
                     `${target.title}에 저장했습니다.`,
                   );
                 },
               });
+              preview.classList.add("pp-note-preview");
             },
             onSendToProject: async () => {
               const home = await loadResearchWorkspaceHome();
@@ -5242,10 +5277,7 @@ export function registerPaperPilotPaneSection() {
           if (input.value.trim()) {
             const before = scope.current();
             scope.render();
-            if (
-              before.text !== scope.current().text ||
-              before.attachmentID !== scope.current().attachmentID
-            ) {
+            if (readingSelectionChanged(before, scope.current())) {
               showComposerHint(
                 tr(
                   "The PDF selection changed. Check it before sending again.",
@@ -6765,7 +6797,10 @@ export async function handleUserInput(
           status,
           withChatContextTiming(
             requestContextStatus,
-            `Preparation ${seconds(t.contextReadyAt, t.admittedAt)} · First answer ${seconds(t.firstAssistantAt, t.spawnedAt)} · Final display ${seconds(t.displayedAt, t.spawnedAt)} · Total ${seconds(t.displayedAt, t.admittedAt)}`,
+            tr(
+              `Preparation ${seconds(t.contextReadyAt, t.admittedAt)} · First answer ${seconds(t.firstAssistantAt, t.spawnedAt)} · Final display ${seconds(t.displayedAt, t.spawnedAt)} · Total ${seconds(t.displayedAt, t.admittedAt)}`,
+              `총 ${seconds(t.displayedAt, t.admittedAt)} · 준비 ${seconds(t.contextReadyAt, t.admittedAt)} · 첫 답변 ${seconds(t.firstAssistantAt, t.spawnedAt)} · 최종 표시 ${seconds(t.displayedAt, t.spawnedAt)}`,
+            ),
           ),
         );
       }
@@ -6842,6 +6877,13 @@ export async function handleUserInput(
       }));
     sourceCapturedAt = Date.now();
     if (isChatPreparationCancelled(itemID)) return;
+    if (!boundContext && !matchesEditedSource(context, requestContext))
+      throw new Error(
+        tr(
+          "The original PDF changed. Choose Follow to select the source again before sending.",
+          "원본 PDF가 변경되었습니다. ‘선택 반영’을 눌러 원문을 다시 선택한 뒤 보내세요.",
+        ),
+      );
     if (!options?.silentUserMessage)
       submission ??= createChatDraftSubmission({
         question,

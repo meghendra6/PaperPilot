@@ -259,16 +259,29 @@ controls leave the composer's text and selection alone.
 the live selection above the composer. The displayed scope is captured on
 Send. Selecting Pin freezes that passage. Whole PDF clears it and disables
 automatic attachment until Follow or a fresh draft. Explicit annotation
-actions and restored submissions use their recorded context. Korean Zotero
+actions and restored submissions use their recorded context. A changed
+passage, annotation list or selected page requires another Send. Edits
+keep the original PDF identity and revision until the reader chooses a
+different scope. When several annotations are attached, First source
+opens the first quoted passage and retrieval still uses each quote on its
+own page. Korean Zotero
 locales use Korean reading controls through `ui/readerLocale.ts` independently
 of the answer language.
 
 `session/sourceScope.ts` checks the PDF source ID and fingerprint before
-including a turn, pin or summary in a model request. Older summaries without
-a source ID require a matching prefix of the conversation. `session/readingText.ts`
-keeps the original question and selection searchable and reduces drawing
-blocks to labels for continuity, previews and notes. Full chat history keeps
-the original message and controls for replay.
+including a turn, pin or summary in a model request. A sync-only version
+change is accepted for local context when the source, file size, file
+modification time and attachment modification date still match. Native
+provider resume requires the original exact binding. Older summaries without
+a source ID require a matching prefix of the conversation.
+
+`session/readingText.ts` makes preset labels, free-form questions and
+the full selected passages searchable. It reduces drawing blocks to labels
+for continuity, previews and notes. Full chat history keeps the original
+message and controls for replay. Saved search discards results if the
+history mode changes during a read. Session persistence rechecks the
+history and path-redaction settings before starting the snapshot write.
+After the write begins it finishes the matching index update.
 
 `readingStudy/map.ts` indexes headings, representative passages, numbered
 equations and captions in locally extracted text on demand. It uses page
@@ -304,8 +317,10 @@ reattachment after a transcript refresh. A drawing's page action opens the
 original question location. Citation chips in adjacent prose refer to the
 supporting evidence.
 
-On Save to note, `components/drawingSnapshot.ts` captures the rendered view
-and control values for the preview. If the reader checks the image option,
+On Save to note, the preview uses the transcript area and suspends search.
+The destination, question and answer appear before the conversation IDs.
+`components/drawingSnapshot.ts` captures the rendered view and control
+values with temporary pen strokes removed. If the reader checks the image option,
 the local renderer rasterizes it to PNG before writing any note.
 `note/chatNote.ts` checks the destination again and uses Zotero embedded
 image attachments. A failed import removes the new, incomplete note.
@@ -1030,8 +1045,9 @@ changes leave the last valid frame visible. `components/chatDrawing.ts`
 handles controls, tensor rotation and an expanded dialog. Closing the dialog
 returns the current parameters and angle to the inline view. Replaying the
 Markdown restores initial settings. Pen marks disappear on close and never
-enter model input, shared files, notes or saved transcripts. Copy and note
-export preserve the original fences as text.
+enter model input, shared files, notes or saved transcripts. Copy Markdown
+preserves the original drawing fences. Chat notes use readable descriptions
+and can include PNGs of the current views.
 
 `silentTurnFilter.ts` hides assistant turns that are raw tool JSON. Structured
 workflows pass `suppressChatMessages`, but sessions saved before that existed

@@ -1,3 +1,4 @@
+import { readerLabel } from "./readerLocale";
 import { getModeForItem } from "../ai/modeStore";
 import { isReaderChatBusy } from "../ai/readerBusy";
 import { getDiscoveryAvailability } from "../discovery/capabilities";
@@ -193,7 +194,7 @@ export function buildPaperArtifactCardElement(
   const titleRow = doc.createElement("div");
   titleRow.className = "pp-artifact-card__header";
   const title = doc.createElement("div");
-  title.textContent = card.title;
+  title.textContent = readerLabel(card.title);
   title.className = "pp-artifact-card__title";
   const updated = doc.createElement("div");
   updated.textContent = new Date(card.updatedAt).toLocaleTimeString();
@@ -207,7 +208,7 @@ export function buildPaperArtifactCardElement(
   root.appendChild(summary);
 
   const sourceLabel = doc.createElement("div");
-  sourceLabel.textContent = card.sourceLabel;
+  sourceLabel.textContent = readerLabel(card.sourceLabel);
   sourceLabel.className = "pp-artifact-card__source";
   root.appendChild(sourceLabel);
 
@@ -219,7 +220,7 @@ export function buildPaperArtifactCardElement(
     headingRow.className = "pp-artifact-card__section-header";
 
     const heading = doc.createElement("div");
-    heading.textContent = section.heading;
+    heading.textContent = readerLabel(section.heading);
     heading.className = "pp-artifact-card__section-heading";
     headingRow.appendChild(heading);
 
@@ -229,8 +230,8 @@ export function buildPaperArtifactCardElement(
         section.evidence,
       );
       const evidence = doc.createElement("span");
-      evidence.textContent = presentation.shortLabel;
-      evidence.title = presentation.label;
+      evidence.textContent = readerLabel(presentation.shortLabel);
+      evidence.title = readerLabel(presentation.label);
       evidence.dataset.tone = presentation.tone;
       evidence.className = "pp-artifact-card__evidence";
       headingRow.appendChild(evidence);
@@ -289,7 +290,7 @@ export function buildPaperArtifactCardElement(
 
   if (card.searchQueries?.length) {
     const queriesHeading = doc.createElement("div");
-    queriesHeading.textContent = "Search queries";
+    queriesHeading.textContent = readerLabel("Search queries");
     queriesHeading.className = "pp-artifact-card__section-heading";
     root.appendChild(queriesHeading);
 

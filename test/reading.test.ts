@@ -1,6 +1,8 @@
 import * as assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import { buildReaderActionQuestion } from "../src/modules/readerActionPrompt";
+import * as requestContext from "../src/modules/context/requestContext";
 import type { RequestContextSnapshot } from "../src/modules/context/requestContext";
 import type { MessageRecord } from "../src/modules/message/types";
 import type { PaperSession } from "../src/modules/session/types";
@@ -10,6 +12,7 @@ import {
   readingCheckpoint,
   readingFollowUps,
   readingQuestionLabel,
+  showReadingPanel,
 } from "../src/modules/ui/reading";
 
 const snapshot: RequestContextSnapshot = {
@@ -135,6 +138,47 @@ test("reading keeps page zero and a real quote, without treating the annotation 
     /changed/,
   );
   assert.deepEqual(opened, [[22, 0]]);
+});
+
+test("closing Resume cancels a page jump still validating the PDF", async (t) => {
+  const { JSDOM } = createRequire(__filename)("jsdom");
+  const dom = new JSDOM("<main></main><textarea></textarea>");
+  t.after(() => dom.window.close());
+  const doc: Document = dom.window.document;
+  const mount = doc.querySelector("main");
+  const input = doc.querySelector("textarea");
+  const checkpoint = readingCheckpoint(session, [question, answer], true);
+  assert.ok(mount && input && checkpoint);
+  let release = () => {};
+  const delay = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const validate = t.mock.method(
+    requestContext,
+    "assertRequestContextCurrent",
+    () => delay,
+  );
+  const onPage = t.mock.fn(async () => {});
+  const panel = showReadingPanel({
+    mount,
+    input,
+    checkpoint,
+    isCurrent: () => true,
+    onPage,
+    onAnswer: () => {},
+  });
+  const go = panel.querySelector<HTMLButtonElement>(
+    ".pp-reading-actions button",
+  );
+  const close = panel.querySelector<HTMLButtonElement>(":scope > button");
+  assert.ok(go && close);
+  go.click();
+  assert.equal(validate.mock.callCount(), 1);
+  close.click();
+  assert.equal(panel.isConnected, false);
+  release();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(onPage.mock.callCount(), 0);
 });
 
 test("a different source, disabled assistant history, a missing turn or a failed answer cannot supply a recap", () => {

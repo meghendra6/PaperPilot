@@ -36,6 +36,27 @@ export function activeScope(
   return live ?? { attachmentID: recorded?.attachmentID, text: "" };
 }
 
+/** Scrolling alone does not change an unselected, whole-paper request. */
+export function readingSelectionChanged(
+  before: ChatDraftContext,
+  after: ChatDraftContext,
+) {
+  if (
+    before.attachmentID !== after.attachmentID ||
+    (before.text ?? "") !== (after.text ?? "")
+  )
+    return true;
+  const prev = before.annotationIDs ?? [];
+  const next = after.annotationIDs ?? [];
+  if (prev.length !== next.length || prev.some((id, i) => id !== next[i]))
+    return true;
+  return (
+    Boolean(before.text || prev.length) &&
+    (before.pageIndex !== after.pageIndex ||
+      before.pageLabel !== after.pageLabel)
+  );
+}
+
 export function scopePage(context: ChatDraftContext) {
   const value =
     context.pageLabel ||
@@ -149,8 +170,8 @@ export function installReadingScope(params: {
             )
           : fixed
             ? tr(
-                "Selections are ignored until you turn them back on.",
-                "다시 켤 때까지 선택을 반영하지 않습니다.",
+                "Selected passages will be left out of this question.",
+                "이번 질문에는 선택한 구절을 첨부하지 않습니다.",
               )
             : tr(
                 "Select text in this PDF to attach it to your next question.",

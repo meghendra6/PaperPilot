@@ -1,3 +1,4 @@
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 import type { ConversationSummary } from "../message/chatTypes";
 import type { MessageRecord } from "../message/types";
 
@@ -6,7 +7,8 @@ export interface ConversationSource {
   sourceFingerprint: string;
 }
 
-/** A parent item can have several PDFs and an attachment can be replaced. */
+/** Local context follows the reader's PDF revision check. Native provider
+ * resume independently requires the exact original binding. */
 export function matchesConversationSource(
   message: MessageRecord,
   source: ConversationSource,
@@ -21,7 +23,10 @@ export function matchesConversationSource(
       (entry) =>
         !entry ||
         (entry.sourceID === source.sourceID &&
-          entry.contentFingerprint === source.sourceFingerprint),
+          matchesRequestContentFingerprint(
+            source.sourceFingerprint,
+            entry.contentFingerprint,
+          )),
     )
   );
 }
@@ -31,7 +36,13 @@ export function matchesConversationSummary(
   messages: readonly MessageRecord[],
   source: ConversationSource,
 ) {
-  if (summary.sourceFingerprint !== source.sourceFingerprint) return false;
+  if (
+    !matchesRequestContentFingerprint(
+      source.sourceFingerprint,
+      summary.sourceFingerprint,
+    )
+  )
+    return false;
   const index = messages.findIndex(
     (message) => message.id === summary.basedOnMessageId,
   );

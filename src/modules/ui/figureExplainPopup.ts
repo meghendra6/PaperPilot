@@ -7,6 +7,8 @@ import {
   renderExplanation,
 } from "../figureExplain/answerView";
 import { figureWindowPosition } from "../figureExplain/explainMode";
+import { waitForPDFRead } from "../tools/pdfReadDeadline";
+import { PDF_READ_TIMEOUTS } from "../tools/paperWorkspaceContent";
 import { FIGURE_LIMITS } from "../figureExplain/prompt";
 import type {
   FigureFollowUp,
@@ -115,6 +117,8 @@ const STYLE = `
   p { margin: 0; }
   ul, ol { margin: 0; padding-left: 18px; }
   li { margin: 4px 0; }
+  /* A 500px area window is already narrower than the main reader. */
+  #${ROOT_ID} dialog.pp-drawing-floating { width: 94vw; }
   .figure-body .katex { display: inline-block; max-width: 100%; overflow-x: auto; vertical-align: middle; }
   .figure-body .katex-display { display: block; text-align: center; margin-block: 5px; }
   .figure-body .katex-display > .katex { display: block; }
@@ -345,6 +349,7 @@ function mountFigureWindow(state: FigureExplainWindowState) {
   const showPrepared = async (
     prepared: PreparedFigure,
     isCurrent: () => boolean,
+    signal: AbortSignal,
   ) => {
     caption.textContent = prepared.hints.caption
       ? tr("Nearby text", "주변 텍스트") + ` · ${prepared.hints.caption}`
@@ -367,7 +372,14 @@ function mountFigureWindow(state: FigureExplainWindowState) {
       return;
     }
     try {
-      const bytes = await IOUtils.read(prepared.imagePath);
+      const bytes = await waitForPDFRead<Uint8Array<ArrayBuffer>>(
+        () => IOUtils.read(prepared.imagePath),
+        {
+          signal,
+          timeoutMs: PDF_READ_TIMEOUTS.stageMs,
+          stage: "Reading the image preview",
+        },
+      );
       if (!isCurrent()) return;
       const blob = new win.Blob([new win.Uint8Array(bytes)], {
         type: "image/png",
@@ -377,7 +389,7 @@ function mountFigureWindow(state: FigureExplainWindowState) {
       image.src = url;
       preview.replaceChildren(image, caption);
     } catch (error) {
-      if (!isCurrent()) return;
+      if (!isCurrent() || signal.aborted) return;
       Zotero.logError(
         error instanceof Error ? error : new Error(String(error)),
       );
@@ -453,13 +465,14 @@ function mountFigureWindow(state: FigureExplainWindowState) {
       // A follow-up stays bound to the original selection, even if the
       // active reader changes. The workflow rechecks its revision.
       const prior = followUp ? discussion : undefined;
-      const region = prior?.region ?? (await resolveFigureRegion(target));
+      const region =
+        prior?.region ?? (await resolveFigureRegion(target, signal));
       if (!isCurrent()) return;
       if (signal.aborted) throw new Error(tr("Stopped.", "중지했습니다."));
       if (!prior) showRegion(region);
-      const prepared = prior?.prepared ?? (await prepareFigure(region));
+      const prepared = prior?.prepared ?? (await prepareFigure(region, signal));
       if (!isCurrent()) return;
-      if (!followUp) await showPrepared(prepared, isCurrent);
+      if (!followUp) await showPrepared(prepared, isCurrent, signal);
       if (signal.aborted) throw new Error(tr("Stopped.", "중지했습니다."));
       const result = await explainFigure({
         region,
@@ -706,11 +719,14 @@ export function buildFigureExplainButton(
   const node = element(
     doc,
     "button",
-    getString("figure-explain-button"),
+    tr(getString("figure-explain-button"), "해설"),
     "pp-annotation-explain",
   );
   node.type = "button";
-  node.title = getString("figure-explain-button-hint");
+  node.title = tr(
+    getString("figure-explain-button-hint"),
+    "그림, 표 또는 수식 해설",
+  );
   node.setAttribute("aria-haspopup", "dialog");
   // The sidebar card selects its annotation on click; keep that selection.
   const swallow = (event: Event) => event.stopPropagation();

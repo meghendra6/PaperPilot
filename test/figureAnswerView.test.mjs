@@ -113,3 +113,30 @@ test("Korean reader labels distinguish illustrative steps from matched paper tex
     "위치 미확인",
   );
 });
+
+test("expanding a later area answer closes the previous floating view and restores its controls", () => {
+  const { window } = new JSDOM('<div class="figure-body"></div>');
+  const doc = window.document;
+  window.HTMLDialogElement.prototype.show = function () {
+    this.open = true;
+  };
+  window.HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  const answers = doc.querySelector(".figure-body");
+  for (const question of [undefined, "What happens next?"]) {
+    answers.append(renderExplanation(doc, { explanation }, question));
+  }
+  const figures = answers.querySelectorAll("figure.pp-drawing");
+  const expand = (index) =>
+    figures[index]
+      .querySelector(".pp-drawing-bar button:not([data-turn])")
+      .click();
+  expand(0);
+  assert.equal(figures[0].querySelector("button[data-turn]").disabled, true);
+  expand(1);
+  assert.equal(figures[0].querySelector("button[data-turn]").disabled, false);
+  assert.equal(answers.querySelectorAll("dialog[open]").length, 1);
+  assert.ok(figures[1].querySelector("dialog[open]"));
+  window.close();
+});

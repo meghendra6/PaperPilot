@@ -5,9 +5,12 @@ import { test } from "node:test";
 import { JSDOM } from "jsdom";
 
 const load = createRequire(import.meta.url);
-const { installReadingScope, liveReaderContext, activeScope } = load(
-  "../src/modules/ui/readingScope",
-);
+const {
+  installReadingScope,
+  liveReaderContext,
+  activeScope,
+  readingSelectionChanged,
+} = load("../src/modules/ui/readingScope");
 const { clearChatDrafts, getChatDraft, updateChatDraft } = load(
   "../src/modules/ui/chatDraft",
 );
@@ -113,6 +116,7 @@ test("scope follows selection, supports explicit pin and clear, and can abandon 
   assert.equal(scope.current().text, "Alpha");
   byText(mount, "논문 전체").click();
   assert.equal(scope.current().text, "");
+  assert.match(mount.textContent, /이번 질문에는/);
   byText(mount, "선택 반영").click();
   assert.equal(scope.current().text, "Beta");
   updateChatDraft(9, "one", {
@@ -270,4 +274,111 @@ test("three visible shortcuts retain the original math preset and its stepwise g
     "unreadable",
   ])
     assert.ok(guidance.includes(term));
+});
+
+test("sending checks the page and precise annotation list without treating scrolling as a new selection", () => {
+  const a = { attachmentID: 42, pageIndex: 0, pageLabel: "i", text: "T" };
+  assert.ok(readingSelectionChanged(a, { ...a, pageIndex: 3 }));
+  assert.ok(readingSelectionChanged(a, { ...a, pageLabel: "1" }));
+  assert.ok(readingSelectionChanged(a, { ...a, attachmentID: 41 }));
+  assert.ok(
+    readingSelectionChanged(
+      { annotationIDs: ["key"] },
+      { annotationIDs: ["another"] },
+    ),
+  );
+  assert.ok(
+    !readingSelectionChanged(
+      { ...a, text: "" },
+      { ...a, text: "", pageIndex: 4 },
+    ),
+  );
+  assert.ok(!readingSelectionChanged(a, { ...a }));
+});
+
+test("Korean overview labels distinguish evidence while preserving model text", (t) => {
+  const { doc } = ui(t);
+  globalThis.Zotero = { locale: "ko-KR" };
+  t.after(() => {
+    delete globalThis.Zotero;
+  });
+  const { buildPaperArtifactCardElement } = load(
+    "../src/modules/ui/readerWorkbench",
+  );
+  const card = buildPaperArtifactCardElement(
+    doc,
+    {
+      kind: "research-brief",
+      title: "Research brief",
+      summary: "Research brief",
+      sourceLabel: "PDF",
+      sections: [
+        { heading: "Methods", evidence: "explicit", items: ["Methods"] },
+        {
+          heading: "Limitations",
+          evidence: "inference",
+          items: ["Limitations"],
+        },
+      ],
+      updatedAt: new Date().toISOString(),
+    },
+    9,
+  );
+  assert.equal(
+    card.querySelector(".pp-artifact-card__title").textContent,
+    "논문 요약",
+  );
+  assert.equal(
+    card.querySelector(".pp-artifact-card__summary").textContent,
+    "Research brief",
+  );
+  assert.match(card.textContent, /연구 방법논문에 근거Methods/);
+  assert.match(card.textContent, /한계AI 추론Limitations/);
+});
+
+test("editing a query retires old buttons and in-flight results before the debounce fires", async (t) => {
+  const { window, doc, input, mount } = ui(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let finish;
+  const tools = createChatTools({
+    doc,
+    input,
+    getLength: () => "default",
+    onLength() {},
+    onAction() {},
+    onSummary: async () => {},
+    searchDelayMs: 20,
+    onSearch: async (query) =>
+      query === "second"
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : [{ role: "assistant", text: query, title: "A long title" }],
+    onResult: async () => assert.fail("stale navigation"),
+  });
+  t.after(() => tools.dispose());
+  mount.append(tools.root);
+  byText(mount, "Search").click();
+  const query = mount.querySelector(".pp-chat-search input");
+  const results = mount.querySelector(".pp-chat-search__results");
+  const change = (value) => {
+    query.value = value;
+    query.dispatchEvent(new window.Event("input"));
+  };
+  change("first");
+  t.mock.timers.tick(20);
+  await tick();
+  assert.equal(results.textContent, "Answer · first");
+  const stale = results.querySelector("button");
+  change("second");
+  assert.equal(results.textContent, "");
+  stale.click();
+  t.mock.timers.tick(20);
+  change("last");
+  finish([{ role: "assistant", text: "stale answer", title: "A title" }]);
+  await tick();
+  assert.equal(results.textContent, "");
+  t.mock.timers.tick(20);
+  await tick();
+  assert.equal(results.textContent, "Answer · last");
 });

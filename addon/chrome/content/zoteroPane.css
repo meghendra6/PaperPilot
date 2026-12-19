@@ -397,6 +397,27 @@
   white-space: normal;
 }
 
+/* Keep a successful run on one line while the confirmation is visible. */
+.pp-run-state[data-phase="completed"] {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  padding-block: 2px;
+  margin-block: 3px;
+  background: transparent;
+  border: 0;
+}
+.pp-run-state[data-phase="completed"] .pp-run-progress__body:empty {
+  display: none;
+}
+.pp-run-state[data-phase="completed"] .pp-run-progress__actions {
+  margin: 0;
+}
+.pp-run-state[data-phase="completed"] .pp-run-progress__actions button {
+  min-height: 24px;
+  padding: 2px 6px;
+}
 .pp-run-progress__header,
 .pp-run-progress__actions {
   display: flex;
@@ -4817,6 +4838,19 @@ button.pprw-render-evidence-link {
   background: var(--pp-bg-secondary);
 }
 .pp-chat-search input,
+.pp-chat-search select,
+.pp-chat-review input,
+.pp-chat-review select,
+.pp-chat-review textarea {
+  margin-inline: 0;
+  min-width: 0;
+}
+.pp-chat-search,
+.pp-chat-review {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pp-chat-search input,
 .pp-chat-review textarea {
   width: 100%;
   min-height: 30px;
@@ -5002,7 +5036,8 @@ button.pprw-render-evidence-link {
 }
 .pp-reader-page:empty,
 .pp-study-mount:empty,
-.pp-study-mount:not([hidden]):not(:empty) + #chat-messages {
+.pp-study-mount:not([hidden]):not(:empty) + #chat-messages,
+.pp-study-mount:not([hidden]):not(:empty) ~ .pp-chat-new-response {
   display: none;
 }
 .pp-reader-title ~ .pp-pane-header__trigger {
@@ -5296,4 +5331,50 @@ dialog.pp-drawing-floating {
   .pp-chat-tools__bar .pp-chat-length {
     padding-inline-start: 2px;
   }
+}
+
+/* Show the exact note and keep the destination actions visible together. */
+.pp-study-mount .pp-note-preview {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(3em, 1fr);
+  min-height: 0;
+  flex: 1 1 auto;
+  align-items: start;
+  gap: 7px;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  overflow-y: auto;
+}
+.pp-note-preview > :not(button) {
+  grid-column: 1/-1;
+  overflow-wrap: anywhere;
+}
+.pp-note-preview .pp-chat-review__body {
+  max-height: none;
+  min-height: 0;
+  align-self: stretch;
+  line-height: 1.5;
+  font-size: var(--pp-font-size-sm);
+  padding: 6px;
+  background: var(--pp-bg-secondary);
+  border-radius: var(--pp-radius-sm);
+}
+.pp-note-preview > button {
+  justify-self: start;
+  white-space: nowrap;
+  min-width: max-content;
+}
+.pp-note-preview .pp-note-drawings {
+  margin: 0;
+  max-height: 5em;
+  overflow: auto;
+}
+.pp-note-preview > [role="status"]:empty {
+  display: none;
+}
+.pp-note-preview .pp-note-drawings input {
+  width: auto;
+  margin-inline: 0 5px;
 }

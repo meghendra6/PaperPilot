@@ -123,15 +123,32 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 
 - [ ] Check 280 × 540 and 304 × 660 in both themes. In a Korean Zotero profile, check Korean reading labels even with an English response language. Switch the active half of a split view and compare the page in the header with the PDF.
 - [ ] With a selection A, open the pane and change the selection to B. Send and inspect the question's stored passage. Repeat with Pin and Whole PDF. Only Pin should keep A. Follow should return to the live selection.
+- [ ] Select the same symbol on a different page just before Send. Check the preview and submitted page agree. With multiple annotations across pages, verify First source opens the first quoted passage. Edit the question after replacing the PDF and check it requests a new selection.
 - [ ] Use Map to open a numbered equation and a figure caption. An excerpt with no page must have a unique source match to navigate. Check that browsing and filtering start no provider. Trace argument should use the full current PDF.
 - [ ] Save two meanings for one symbol, search by shape and reopen the previous answer. Add a review question, resolve it, reopen it and remove it. Switch PDFs on one paper and replace an attachment. Entries from another revision must stay separate. Repeat with history off and prompts-only, then restart to check the temporary entries are gone.
 - [ ] Open a saved search result, add a glossary entry, then return to the original chat. Open Resume and verify Search is closed. During a new selection explanation the answer must be visible, and a hidden entry in progress should reopen under Study.
 - [ ] Select an equation as an area. Inspect the step-by-step explanation, worked example, optional drawing and source labels. Verify an ambiguous quote offers no jump. Check that preset follow-ups open for editing.
-- [ ] Save an answer that contains a picture, with and without image export. Change a slider in the floating view before opening the note preview. Check the embedded PNG, caption and question against the chosen view. Reopen the note after restart.
+- [ ] Start saving a glossary term and immediately open Search. Reopen Study and verify the term appears once. While waiting for a page check, close Resume and confirm the reader stays on its current page.
+- [ ] Change full history to prompts-only or off during a slow history read. Check saved search and pending writes respect the new setting, including an answer finishing in a background session.
+- [ ] Open a note preview while viewing search results and a new response indicator. The indicator and search panel should disappear. Close the preview and verify Search reopens with the query and the composer retains the draft.
+- [ ] Save an answer that contains a picture, with and without image export. Change a slider in the floating view before opening the note preview. Add a temporary pen mark and leave the view open. Check the embedded PNG retains the chosen parameters and omits the pen mark. Check the caption and question. Reopen the note after restart.
 
 On 2026-12-19 a temporary harness ran the packaged pane in isolated Zotero 10.0.11 macOS profiles. It used a fixture PDF, a simulated reader selection, a synthetic answer and a stub brief. The check exercised Korean light and English dark UI, saving glossary and review entries, resolving a question, opening the local map, returning to chat, changing a selection and pinning one. A modeless drawing moved by keyboard. An actual Zotero child note referenced an embedded PNG with the selected radius and caption. At 304 × 660 the Korean transcript measured 415 CSS pixels high and 325 with Resume open. These checks intercepted model requests before execution.
 
 <img src="./images/reader-study.png" width="285" alt="Korean passage explanation with the page link and actions"> <img src="./images/reader-glossary.png" width="285" alt="A saved symbol with its definition, excerpt and page">
+
+On 2026-12-20 an isolated Zotero 10.0.11 macOS run opened a fixture PDF
+in the reader and exercised the packaged pane at 304 × 660. A scripted
+selection and a local CLI stub exercised the overview, selection explanation,
+Math and Draw follow-ups, saved page context, search and note export.
+The Korean light and English dark runs each created a child note with
+one embedded PNG. Reopening search retained its query and the unsent
+question. A separate run placed a new-response indicator over the
+transcript and checked the note preview hid it and exposed the Save
+button. These checks used scripted answers and did not exercise
+authenticated providers or other Zotero versions.
+
+<img src="./images/reader-overview.png" width="245" alt="Korean overview distinguishing evidence from inference"> <img src="./images/reader-drawing-dark.png" width="245" alt="A drawing and its page link in a dark reader"> <img src="./images/reader-chat-note.png" width="245" alt="Preview of the question and answer with optional PNG export">
 
 ### Inline chat drawings
 

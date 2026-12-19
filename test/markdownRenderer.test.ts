@@ -479,3 +479,64 @@ test("currency and incomplete math delimiters do not swallow neighboring table c
   for (const row of descendants(body, "tr"))
     assert.equal(row.children.length, 3);
 });
+
+test("display math accepts attached delimiters and keeps following text and numbered steps", () => {
+  for (const [open, close] of [
+    ["$$", "$$"],
+    ["\\[", "\\]"],
+  ]) {
+    const answer = [
+      "First normalize.",
+      open + "x =",
+      "v / \\sqrt{d}" + close + " where $v$ is the score.",
+      "1. Compute the square.",
+      "   " + open,
+      "   x^2" + close,
+      "2. Check signs.",
+      "   " + open + "x > 0",
+      "   " + close,
+    ].join("\n");
+    const result = render(answer);
+    const blocks = descendants(result, "div").filter(
+      (el) => el.className === "pp-math-block",
+    );
+    assert.equal(blocks.length, 3);
+    for (const block of blocks) assert.match(block.html, /<math/);
+    assert.match(blocks[0].html, /<msqrt/);
+    assert.equal(descendants(result, "li").length, 2);
+    assert.match(
+      descendants(result, "p")[1].html,
+      /where .*<math.* is the score\./,
+    );
+  }
+});
+
+test("an incomplete display equation does not consume a later drawing or equation", () => {
+  for (const [left, right] of [
+    ["$$", "$$"],
+    ["\\[", "\\]"],
+  ]) {
+    const result = render(
+      [
+        left,
+        "x=",
+        "~~~pp-draw",
+        "caption Query vector",
+        "tensor B | T | D",
+        "~~~",
+        left,
+        "z=3",
+        right,
+      ].join("\n"),
+      true,
+    );
+    assert.equal(descendants(result, "figure").length, 1);
+    assert.equal(
+      descendants(result, "div").filter(
+        (el) => el.className === "pp-math-block",
+      ).length,
+      1,
+    );
+    assert.match(descendants(result, "p")[0].textContent, /x=/);
+  }
+});

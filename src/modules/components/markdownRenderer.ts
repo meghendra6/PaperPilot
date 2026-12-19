@@ -1,3 +1,4 @@
+import { tr } from "../ui/readerLocale";
 import * as katex from "katex";
 import { openPublicURL, safePublicURL } from "../message/publicLinks";
 import {
@@ -199,9 +200,34 @@ const LIST_ITEM = /^(\s*)(?:(\d+)\.|[-*+])\s+(.*)$/;
 const MAX_LIST_DEPTH = 8;
 
 function isDisplayMath(line: string) {
-  return (
-    line === "\\[" || line === "$$" || /^(?:\\\[.+\\\]|\$\$.+\$\$)$/.test(line)
-  );
+  return line.startsWith("\\[") || line.startsWith("$$");
+}
+
+// Delimiters may be alone or touch the first and last lines of TeX.
+// A missing closer must not swallow the next paragraph, drawing or code block.
+function displayMathAt(lines: readonly string[], index: number) {
+  const first = lines[index].trim();
+  if (!isDisplayMath(first)) return;
+  const closer = first.startsWith("$$") ? "$$" : "\\]";
+  const parts = [];
+  for (let end = index; end < lines.length && end <= index + 200; end++) {
+    const line = lines[end].trim();
+    if (!line || parseFenceOpener(line)) return;
+    const body = end === index ? line.slice(2) : line;
+    const offset = body.indexOf(closer);
+    if (offset === -1) {
+      parts.push(body);
+      continue;
+    }
+    const rest = body.slice(offset + closer.length).trim();
+    // Preserve ordinary single-line prose containing a dollar pair.
+    if (rest && end === index) return;
+    parts.push(body.slice(0, offset));
+    const tex = parts.join("\n").trim();
+    if (tex) return { tex, end, rest };
+    break;
+  }
+  return undefined;
 }
 
 function parseFenceOpener(line: string) {
@@ -276,89 +302,16 @@ function buildMarkdownFragment(
       continue;
     }
 
-    // Display math block: \[ ... \]
-    if (trimmed === "\\[") {
-      const mathLines: string[] = [];
-      const mathStart = index;
-      index += 1;
-      while (
-        index < lines.length &&
-        lines[index].trim() !== "\\]" &&
-        index - mathStart < 200
-      ) {
-        mathLines.push(lines[index]);
-        index += 1;
-      }
-      if (index < lines.length && lines[index].trim() === "\\]") {
-        index += 1;
-        const mathDiv = doc.createElement("div");
-        mathDiv.className = "pp-math-block";
-        setRenderedHTML(
-          mathDiv,
-          renderKatex(mathLines.join("\n"), true),
-          mathLines.join("\n"),
-        );
-        fragment.appendChild(mathDiv);
-        continue;
-      }
-      // Unclosed \[ — rewind and treat as paragraph
-      index = mathStart;
-    }
-    // Single-line display math: \[ content \]
-    const bracketMath = trimmed.match(/^\\\[(.+)\\\]$/);
-    if (bracketMath) {
+    const math = displayMathAt(lines, index);
+    if (math) {
       const mathDiv = doc.createElement("div");
       mathDiv.className = "pp-math-block";
-      setRenderedHTML(
-        mathDiv,
-        renderKatex(bracketMath[1].trim(), true),
-        trimmed,
-      );
+      setRenderedHTML(mathDiv, renderKatex(math.tex, true), math.tex);
       fragment.appendChild(mathDiv);
-      index += 1;
+      index = math.end;
+      if (math.rest) lines[index] = math.rest;
+      else index++;
       continue;
-    }
-
-    // Display math block: $$ ... $$
-    if (trimmed.startsWith("$$")) {
-      if (trimmed.endsWith("$$") && trimmed.length > 4) {
-        // Single-line display math: $$ content $$
-        const tex = trimmed.slice(2, -2).trim();
-        const mathDiv = doc.createElement("div");
-        mathDiv.className = "pp-math-block";
-        setRenderedHTML(mathDiv, renderKatex(tex, true), trimmed);
-        fragment.appendChild(mathDiv);
-        index += 1;
-        continue;
-      }
-    }
-
-    if (trimmed === "$$") {
-      // Multi-line display math
-      const mathLines: string[] = [];
-      const mathStart = index;
-      index += 1;
-      while (index < lines.length && !lines[index].trim().startsWith("$$")) {
-        mathLines.push(lines[index]);
-        index += 1;
-      }
-      if (index < lines.length) {
-        // Text after the closing $$ stays visible as the next block.
-        const rest = lines[index].trim().slice(2).trim();
-        if (rest) lines[index] = rest;
-        else index += 1;
-        const mathDiv = doc.createElement("div");
-        mathDiv.className = "pp-math-block";
-        setRenderedHTML(
-          mathDiv,
-          renderKatex(mathLines.join("\n"), true),
-          mathLines.join("\n"),
-        );
-        fragment.appendChild(mathDiv);
-        continue;
-      }
-      // Unclosed $$ (for example a cut-off answer): show it as text.
-      index = mathStart;
     }
 
     const fence = parseFenceOpener(trimmed);
@@ -392,7 +345,10 @@ function buildMarkdownFragment(
       if (drawings && fence.language === "pp-draw") {
         const details = doc.createElement("details");
         const summary = doc.createElement("summary");
-        summary.textContent = "Drawing unavailable · View source";
+        summary.textContent = tr(
+          "Drawing unavailable · View source",
+          "그림을 표시할 수 없음 · 원본 보기",
+        );
         details.appendChild(summary);
         details.appendChild(pre);
         fragment.appendChild(details);

@@ -1,4 +1,8 @@
 import {
+  matchesRequestContentFingerprint,
+  type RequestContextSnapshot,
+} from "../context/requestContext";
+import {
   immutableChatRequest,
   type ChatRequestSnapshot,
   type ChatResponseLength,
@@ -10,12 +14,52 @@ export interface ChatDraftContext {
   attachmentID?: number;
   pageIndex?: number;
   pageLabel?: string;
+  /** Only a deliberate change of scope can detach an edit from its original PDF. */
+  editedSource?: Pick<
+    RequestContextSnapshot,
+    "sourceID" | "contentFingerprint"
+  >;
   /**
    * "pane-open" marks the context the pane records by itself when it renders.
    * Only that context, or none, lets a typed question use the live selection;
    * a context the reader chose or cleared is kept as it is.
    */
   origin?: "pane-open";
+}
+
+export function draftForEdit(
+  context: RequestContextSnapshot,
+): ChatDraftContext {
+  return {
+    attachmentID: context.attachmentID,
+    text: context.selectedText,
+    annotationIDs: context.annotations.map((annotation) => annotation.key),
+    pageIndex: context.pageIndex,
+    pageLabel: context.pageLabel,
+    editedSource: {
+      sourceID: context.sourceID,
+      contentFingerprint: context.contentFingerprint,
+    },
+  };
+}
+
+export function matchesEditedSource(
+  draft: ChatDraftContext | undefined,
+  current: Pick<
+    RequestContextSnapshot,
+    "sourceID" | "contentFingerprint" | "attachmentID"
+  >,
+) {
+  const source = draft?.editedSource;
+  return (
+    !source ||
+    (draft.attachmentID === current.attachmentID &&
+      source.sourceID === current.sourceID &&
+      matchesRequestContentFingerprint(
+        current.contentFingerprint,
+        source.contentFingerprint,
+      ))
+  );
 }
 
 /**

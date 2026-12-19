@@ -68,6 +68,20 @@ function trimSessionTitle(title: string) {
   return title.trim();
 }
 
+/** A snapshot prepared under an earlier privacy setting must not be written
+ * after the user changes how much history to keep. */
+function historyWritePolicy() {
+  const prefs = resolveSessionHistoryPrefs();
+  const redactPaths = getPref("privacyRedactLocalFilePaths");
+  return {
+    prefs,
+    shouldSave: () =>
+      prefs.persistHistory &&
+      prefs.mode === resolveSessionHistoryPrefs().mode &&
+      redactPaths === getPref("privacyRedactLocalFilePaths"),
+  };
+}
+
 function buildAssistantMessageRecord(params: {
   sessionId: string;
   createdAt: string;
@@ -213,14 +227,14 @@ export class SessionHistoryService {
       return undefined;
     }
 
+    const { prefs, shouldSave } = historyWritePolicy();
     let capturedSnapshot = captureSessionSnapshot({
       session,
       now: this.now(),
     });
     if (
       !capturedSnapshot &&
-      (!resolveSessionHistoryPrefs().persistAssistantDerivedState ||
-        !hasEmptyWorkbench(params.itemID))
+      (!prefs.persistAssistantDerivedState || !hasEmptyWorkbench(params.itemID))
     ) {
       return undefined;
     }
@@ -229,6 +243,7 @@ export class SessionHistoryService {
       params.itemID,
       session.sessionId,
     );
+    if (!shouldSave()) return undefined;
     if (!capturedSnapshot) {
       // A card-only session becomes empty on Clear cards. Keep the existing
       // session and its title, but never create a saved entry for a blank draft.
@@ -260,13 +275,14 @@ export class SessionHistoryService {
       threadTitle: snapshot.title,
     });
 
-    await this.repository.saveSessionSnapshot({
+    const saved = await this.repository.saveSessionSnapshot({
       paperItemID: params.itemID,
       paperTitle: params.paperTitle,
       snapshot,
+      shouldSave,
     });
 
-    return snapshot;
+    return saved ? snapshot : undefined;
   }
 
   async persistUserMessage(params: {
@@ -381,15 +397,26 @@ export class SessionHistoryService {
     const session = sessionStore.get(params.itemID);
 
     if (!session || session.sessionId !== params.sessionId) {
-      const prefs = resolveSessionHistoryPrefs();
+      const { prefs, shouldSave } = historyWritePolicy();
       if (!prefs.persistHistory) return undefined;
       const snapshot = await this.repository.readSessionSnapshot(
         params.itemID,
         params.sessionId,
       );
-      if (!snapshot) {
+      if (!snapshot || !shouldSave()) return undefined;
+      // A late callback must neither copy nor erase a full conversation
+      // saved before the switch to prompts-only.
+      if (
+        !prefs.persistAssistantDerivedState &&
+        (snapshot.messages?.some((message) => message.role !== "user") ||
+          snapshot.pins?.some((pin) => pin.role !== "user") ||
+          snapshot.summary ||
+          snapshot.paperArtifacts ||
+          snapshot.relatedRecommendations ||
+          snapshot.mastery ||
+          snapshot.criticalRead)
+      )
         return undefined;
-      }
 
       const messages = [...(snapshot.messages ?? [])];
       if (
@@ -447,14 +474,15 @@ export class SessionHistoryService {
       if (params.updateResumeMetadata !== false) {
         applyResumeMetadata(updatedSnapshot, params);
       }
-      await this.repository.saveSessionSnapshot({
+      const saved = await this.repository.saveSessionSnapshot({
         paperItemID: params.itemID,
         paperTitle: params.paperTitle,
+        shouldSave,
         snapshot: getPref("privacyRedactLocalFilePaths")
           ? redactPersistenceFields(updatedSnapshot)
           : updatedSnapshot,
       });
-      return updatedSnapshot;
+      return saved ? updatedSnapshot : undefined;
     }
 
     const turn = params.suppressMessage
@@ -682,7 +710,7 @@ export class SessionHistoryService {
       itemID: params.itemID,
       paperTitle: params.paperTitle,
     });
-    const prefs = resolveSessionHistoryPrefs();
+    const { prefs, shouldSave } = historyWritePolicy();
     const branchMessages = allMessages
       .slice(0, index + (params.kind === "answer" ? 1 : 0))
       .filter(
@@ -723,12 +751,13 @@ export class SessionHistoryService {
         chatOnly: true,
       });
       if (initial) {
-        await this.repository.saveSessionSnapshot({
+        const saved = await this.repository.saveSessionSnapshot({
           paperItemID: params.itemID,
           paperTitle: params.paperTitle,
           snapshot: initial,
+          shouldSave,
         });
-        branch.updatedAt = initial.updatedAt;
+        if (saved) branch.updatedAt = initial.updatedAt;
       }
     } catch (error) {
       messageStore.clear(branch.sessionId);
@@ -845,11 +874,7 @@ export class SessionHistoryService {
     query: string;
     scope?: "current" | "saved" | "all";
   }) {
-    const query = params.query
-      .trim()
-      .replace(/\s+/g, " ")
-      .normalize("NFKC")
-      .toLocaleLowerCase();
+    const query = params.query.trim().replace(/\s+/g, " ").normalize("NFKC");
     if (!query) return [];
     const active = sessionStore.get(params.itemID);
     const sessions = new Map<
@@ -861,11 +886,10 @@ export class SessionHistoryService {
         title: active.threadTitle,
         messages: messageStore.listRaw(active.sessionId),
       });
-    if (
-      params.scope !== "current" &&
-      resolveSessionHistoryPrefs().persistHistory
-    ) {
+    const prefs = resolveSessionHistoryPrefs();
+    if (params.scope !== "current" && prefs.persistHistory) {
       for (const entry of await this.repository.listSessions(params.itemID)) {
+        if (prefs.mode !== resolveSessionHistoryPrefs().mode) return [];
         if (sessions.has(entry.sessionId)) continue;
         const snapshot = await this.repository.readSessionSnapshot(
           params.itemID,
@@ -878,7 +902,8 @@ export class SessionHistoryService {
           });
       }
     }
-    const prefs = resolveSessionHistoryPrefs();
+    // The last asynchronous read may have finished after a privacy change.
+    if (prefs.mode !== resolveSessionHistoryPrefs().mode) return [];
     return [...sessions].flatMap(([sessionId, session]) =>
       session.messages.flatMap((message) => {
         if (
