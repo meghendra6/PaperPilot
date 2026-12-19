@@ -1,3 +1,5 @@
+import { drawingInstructions } from "./chatDrawing";
+
 export interface ChatCitationCandidate {
   id: string;
   sourceID: string;
@@ -177,6 +179,7 @@ export function buildChatAnswerInstructions() {
     "Use at most 24 candidates and at most 4000 characters per exact quote. Never invent a source ID, quote or page. Never emit verified or verification fields.",
     "Citation matching checks text location, not whether a claim is true. If there is no exact support, explain the limitation and leave citationCandidates empty.",
     "Preserve requested public http/https sources. Never provide local file paths as source links.",
+    drawingInstructions(),
   ].join("\n");
 }
 import { tryParseFirstJsonObject } from "../ai/jsonCandidates";

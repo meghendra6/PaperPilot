@@ -22,6 +22,10 @@ const followUps = [
     "Walk through the mathematics behind the selected passage. Explain the symbols, shapes when known, and purpose of each step. Flag missing assumptions or unreadable notation.",
   ],
   ["Evidence", buildReaderActionQuestion("show-evidence").question],
+  [
+    "Draw",
+    "Draw a visual explanation of the selected passage. Choose the most useful form and add interaction where it helps.",
+  ],
 ] as const;
 
 const readingLabels = new Map<string, string>([

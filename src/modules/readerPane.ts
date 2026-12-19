@@ -88,6 +88,7 @@ import {
 import { isCodexRunActiveForItem } from "./codex/runState";
 import { probeCodexLoginState } from "./codex/status";
 import { addMessage } from "./components/ChatMessage";
+import { clearExpandedChatDrawing } from "./components/chatDrawing";
 import { renderMarkdownFragment } from "./components/markdownRenderer";
 import {
   createCanonicalMasteryRound,
@@ -790,7 +791,10 @@ export function registerPaperPilotPaneSection() {
 
       const chatMessages = body.querySelector("#chat-messages") as HTMLElement;
       if (chatMessages) {
-        cleanupTasks.push(() => disposeChatTranscriptWindow(chatMessages));
+        cleanupTasks.push(() => {
+          clearExpandedChatDrawing(chatMessages);
+          disposeChatTranscriptWindow(chatMessages);
+        });
       }
       const draftCard = body.querySelector("#paper-pilot-draft") as HTMLElement;
       void ztoolkit.Reader.getReader()
@@ -6070,6 +6074,8 @@ function renderMessageHistory(
       .filter((message) => !isLikelySilentToolMessage(message));
   const messages = getMessages();
   const previous = renderedTranscriptCounts.get(chatMessages);
+  if (previous?.sessionId !== sessionId || !messages.length)
+    clearExpandedChatDrawing(chatMessages);
   renderedTranscriptCounts.set(chatMessages, {
     sessionId,
     count: messages.length,

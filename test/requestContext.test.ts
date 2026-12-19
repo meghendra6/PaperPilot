@@ -214,6 +214,7 @@ test("reader guidance reaches only selection chat and keeps the exact PDF, lengt
       const run = await prepareRunInput(input);
       assert.ok(run.promptPreview.includes(guidance));
       assert.match(run.promptPreview, /paperpilotChatVersion/);
+      assert.match(run.promptPreview, /pp-draw/);
       assert.match(run.promptPreview, /Respond in Korean/);
       assert.match(run.promptPreview, /Response length: short/);
       assert.doesNotMatch(run.promptPreview, /PDF B selected quote|My concern/);
@@ -222,11 +223,12 @@ test("reader guidance reaches only selection chat and keeps the exact PDF, lengt
         "PDF B selected quote",
       );
       assert.match(run.files["paper.md"], /PDF B text/);
-      assert.ok(
-        !(
-          await prepareRunInput({ ...input, includeConversation: false })
-        ).promptPreview.includes(guidance),
-      );
+      const silent = await prepareRunInput({
+        ...input,
+        includeConversation: false,
+      });
+      assert.ok(!silent.promptPreview.includes(guidance));
+      assert.doesNotMatch(silent.promptPreview, /pp-draw/);
       assert.ok(
         !(
           await prepareRunInput({

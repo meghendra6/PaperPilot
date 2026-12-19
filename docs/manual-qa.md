@@ -45,7 +45,7 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 
 - [ ] Confirm the reader opens with the engine/model header, Tools, conversation and composer. Workbench, Related papers, Past sessions and the workspace resize handle should all be hidden
 - [ ] Open **Tools**. Confirm Workbench starts expanded while Related papers and Past sessions start collapsed on a fresh profile. Hide the tools and run **Paper overview** from the empty conversation. It should reveal Research brief
-- [ ] After a selection explanation, type a draft and change the PDF selection. Try **Simpler**, **Example**, **Math** and **Evidence**. Each should use the original source and preserve the draft
+- [ ] After a selection explanation, type a draft and change the PDF selection. Try **Simpler**, **Example**, **Math**, **Evidence** and **Draw**. Each should use the original source and preserve the draft
 - [ ] Save a chat and start a blank session. **Resume reading** should reopen the latest saved conversation for the same paper without a model call. Use **Resume** in an active conversation to check the previous question, quote, page, answer and any recap. Replace the attachment and verify the old link refuses to jump. Repeat with history off and prompts-only
 - [ ] Toggle all three disclosures with mouse, Enter, and Space; restart Zotero and confirm their state persists
 - [ ] Complete a workbench or related-papers action while its section is collapsed and confirm only its summary/update dot changes—the section must not open itself
@@ -118,6 +118,29 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 - [ ] Exercise a non-writable workspace and the timeout lifecycle test seam; confirm they become `workspace_error` and `timeout`, not guessed login/executable failures
 - [ ] Complete a Paper Mastery turn that immediately starts a follow-up; confirm the child stays `Preparing`/`Running`, retains its PID/Cancel action, and the parent does not replace it with `Completed`
 - [ ] Refresh or destroy the pane during a run and confirm only one elapsed timer remains; after a terminal state, no timer continues updating the detached pane
+
+### Inline chat drawings
+
+- [ ] Pick **Draw** from **/ Actions** or enter `/draw`. Confirm the question can be edited before sending. Ask for a flow diagram, a 3D tensor with labeled axes and a freehand sketch alongside math and a citation.
+- [ ] Check narrow and wide panes in both themes. Rotate the tensor by dragging and with the arrow keys on **Rotate**. Check the displayed axis order against the original shape.
+- [ ] Ask for a custom heat map with adjustable width and center, then two waves with adjustable phase and a step that reveals their sum. Check that each control updates only its own drawing and never triggers another model request.
+- [ ] Choose **Expand**. Check that slider values and the tensor angle transfer in both directions. Draw with **Pen**, undo and clear. Controls should unlock after clearing and turning off **Pen**. Close with Escape and reopen. No pen marks should remain.
+- [ ] While awaiting a reply, expand a previous drawing, adjust a parameter and add a pen mark. The dialog and mark should survive the reply. Close the dialog and check the parameter in the original message. Switching sessions must discard the old dialog.
+- [ ] Reopen full history and confirm drawings reappear at initial settings. Check prompts-only history excludes the assistant drawing. Confirm incomplete drawings and an SVG with a script or external image show inert source. Ordinary code fences should be unaffected.
+
+On 2026-12-19 an isolated Zotero 10.0.11 profile on macOS ran the bundled
+message renderer with a synthetic chat envelope and a temporary bootstrap
+harness. At 304 CSS pixels five drawings, math and a citation chip rendered
+without horizontal overflow. Checks covered tensor rotation, preserving the
+angle on expansion, toggling Pen, changing a heat map, revealing wave layers,
+keeping the expanded view and Pen mode through a transcript rebuild, returning
+a parameter to the matching figure and rendering the message again.
+Pointer drawing, keyboard controls and light/dark layouts were exercised in Chromium.
+Authenticated model output and other Zotero versions remain unverified.
+
+The [tensor and sketch preview](./images/chat-drawings.png) and
+[interactive preview](./images/chat-interactive.png) show synthetic examples
+in Chromium with the development build's chat renderer and pane styles.
 
 ## 2. Mode behavior
 

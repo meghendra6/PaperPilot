@@ -289,6 +289,71 @@ The full candidate must match one local PDF passage on the claimed page or, if n
 
 `annotations.json` now contains resolved quote, comment, type, page/location and exact source ID. Missing annotations are excluded with a warning; no surviving selected annotation prevents execution. Image annotation pixels are not inferred from a comment. `metadata.json.imageInput` records whether input is text-only or an image was explicitly supplied. Read `conversation-context.md` for eligible pins, source-bound summaries and completed turns; distinguish all assistant interpretations from paper evidence.
 
+### Inline chat drawings
+
+Ordinary chat can interleave closed `pp-draw` fences with prose in
+`answerMarkdown`. Preserve the envelope and JSON escaping rules. Choose the
+visual form that explains the idea, including multiple views when useful.
+Keep LaTeX and citations in surrounding prose. State what to notice and flag
+unknowns or hypothetical values. Drawings are model interpretations.
+
+```pp-draw
+caption Move the focus to see how weights fall off with distance.
+slider t 0 1 0.01 0.35 Focus
+steps s Weights | Show center
+<svg viewBox='0 0 400 100'>
+  <circle data-repeat='19' cx='{20+20*i}' cy='50' r='{4+12*exp(-pow(i-18*t,2)/8)}' fill='#087f78'/>
+  <path data-if='s>=2' d='M{20+360*t} 12v76' stroke='#c44c18' stroke-width='2'/>
+</svg>
+```
+
+Start with a short `caption` in the reader's language, optional control
+lines, then a complete SVG on its own line. A missing caption falls back to
+the SVG title or a generic label. Supply a `viewBox` or numeric width and
+height. Design for a narrow reader pane on a light canvas. Compose paths,
+curves, polygons, polylines, circles, ellipses, rectangles, lines, groups,
+transforms, text and tspan labels. Use presentation attributes and colors.
+Local `url(#id)` references can point to gradients, clip paths and markers
+inside the same SVG's `defs`.
+
+- `slider NAME MIN MAX STEP INITIAL Label` exposes a numeric parameter.
+- `steps NAME First | Next | Last` assigns a value starting at 1. Choose
+  a readable step name as it also labels the control. Names can use
+  letters from the reader's language, including `단계` and `σ`.
+- Use `{expression}` in attributes or text. Use `data-repeat='N'` with a
+  positive integer and zero-based index `i` (nested `j`, then `k`). Use
+  `data-if='s>=2'` to show a layer when an expression is nonzero. Even
+  hidden layers must have valid expressions. XML-escape `&` and `<`.
+- Expressions support decimal numbers, control names, `pi`, parentheses,
+  `+ - * / %`, comparisons, `sin cos tan atan2`, `sqrt pow exp log` and
+  `abs min max floor ceil round`. Use radians for trigonometry. Results must be finite.
+
+The viewer accepts a static SVG subset. Scripts, stylesheets, event
+handlers, links, embedded media, external resources, `use` and
+`foreignObject` are unsupported. A vector block can contain up to 64,000
+characters, 12 controls, 32 levels of nesting, 1,600 expanded elements and
+200,000 characters of repeated attribute and text source. Expressions are
+limited to 128 tokens. The viewer also bounds total rendering work across
+the answer. Incomplete, unsupported and over-budget drawings appear as
+inert source in a disclosure. Ordinary `svg` code fences stay code.
+
+Shortcuts and older sketches use a required `caption` (up to 180
+characters) followed by one of the forms below, up to 6,000 characters
+per block.
+
+- `flow Input | Encoder | Output` connects two to six ordered labels.
+- `tensor B | T | D` names exactly three axes in depth, height and width order.
+  Lengths are schematic. Integer axes from two to eight get exact grid divisions.
+  Flow and tensor labels are limited to 28 characters each.
+- A sketch uses a 320 × 220 board with the origin at top left. Use one
+  command per line. The second word selects ink, blue, teal, amber, rose or
+  violet. `box` and `oval` take left, top, width, height and an optional label.
+  `text` takes a center point and label. `dot` takes one point. `arrow`,
+  `line` and `dash` take two endpoints. `stroke` smooths two or more points
+  into a pen line. `area` shades a polygon of three or more points. Write
+  points as space-separated x and y coordinates with up to two decimal places.
+  Limit sketches to 36 commands, 256 points and 40 characters per label.
+
 ## Research Studio project assistant
 
 `studio/aiContracts.ts` requires `{reply, changes}`. Every change contains `kind`,

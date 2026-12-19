@@ -260,7 +260,9 @@ function decorateCitations(messageDiv: HTMLElement) {
   for (const node of nodes) {
     if (
       !node.nodeValue?.includes("[[cite:") ||
-      node.parentElement?.closest("pre,code,math,a,.pp-message-footer")
+      node.parentElement?.closest(
+        "pre,code,math,a,.pp-message-footer,.pp-drawing",
+      )
     )
       continue;
     const parts = node.nodeValue.split(/(\[\[cite:[A-Za-z0-9_-]{1,64}\]\])/g);
@@ -408,7 +410,9 @@ export function setMessageContent(
     container?.id === "chat-messages" && isChatFollowingLatest(container);
   const footer = messageFooters.get(messageDiv);
   messageDiv.replaceChildren(
-    renderMarkdownFragment(sanitized, resolveDocument(messageDiv)),
+    renderMarkdownFragment(sanitized, resolveDocument(messageDiv), {
+      chatDrawings: true,
+    }),
   );
   messageCopyText.set(messageDiv, sanitized);
   if (footer) messageDiv.appendChild(footer);

@@ -1,5 +1,11 @@
 import * as katex from "katex";
 import { openPublicURL, safePublicURL } from "../message/publicLinks";
+import {
+  CHAT_DRAWING_BUDGET,
+  drawingCost,
+  parseChatDrawing,
+} from "../message/chatDrawing";
+import { renderChatDrawing } from "./chatDrawing";
 
 function escapeHtml(value: string) {
   return value
@@ -205,8 +211,14 @@ function appendList(
 }
 
 function parseFenceOpener(line: string) {
-  const match = line.trim().match(/^(`{3,}|~{3,})(?:[A-Za-z0-9_+.-]+)?\s*$/);
-  return match ? { marker: match[1][0], length: match[1].length } : undefined;
+  const match = line.trim().match(/^(`{3,}|~{3,})(?:\s*([A-Za-z0-9_+.-]+))?$/);
+  return match
+    ? {
+        marker: match[1][0],
+        length: match[1].length,
+        language: match[2]?.toLowerCase(),
+      }
+    : undefined;
 }
 
 function isFenceCloser(
@@ -237,16 +249,25 @@ function guardPublicLinks(fragment: DocumentFragment, doc: Document) {
   }
 }
 
-export function renderMarkdownFragment(text: string, doc: Document) {
-  const fragment = buildMarkdownFragment(text, doc);
+export function renderMarkdownFragment(
+  text: string,
+  doc: Document,
+  options: { chatDrawings?: boolean } = {},
+) {
+  const fragment = buildMarkdownFragment(text, doc, options.chatDrawings);
   guardPublicLinks(fragment, doc);
   return fragment;
 }
 
-function buildMarkdownFragment(text: string, doc: Document) {
+function buildMarkdownFragment(
+  text: string,
+  doc: Document,
+  chatDrawings = false,
+) {
   const fragment = doc.createDocumentFragment();
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   let index = 0;
+  let remaining = CHAT_DRAWING_BUDGET;
 
   while (index < lines.length) {
     const line = lines[index];
@@ -350,14 +371,34 @@ function buildMarkdownFragment(text: string, doc: Document) {
         codeLines.push(lines[index]);
         index += 1;
       }
-      if (index < lines.length) {
-        index += 1;
+      const closed = index < lines.length;
+      if (closed) index += 1;
+      const source = codeLines.join("\n");
+      if (
+        chatDrawings &&
+        fence.language === "pp-draw" &&
+        closed &&
+        remaining > 0
+      ) {
+        const drawing = parseChatDrawing(source);
+        if (drawing && drawingCost(drawing) <= remaining) {
+          fragment.appendChild(renderChatDrawing(doc, drawing, source));
+          remaining -= drawingCost(drawing);
+          continue;
+        }
       }
       const pre = doc.createElement("pre");
       const code = doc.createElement("code");
-      code.textContent = codeLines.join("\n");
+      code.textContent = source;
       pre.appendChild(code);
-      fragment.appendChild(pre);
+      if (chatDrawings && fence.language === "pp-draw") {
+        const details = doc.createElement("details");
+        const summary = doc.createElement("summary");
+        summary.textContent = "Drawing unavailable · View source";
+        details.appendChild(summary);
+        details.appendChild(pre);
+        fragment.appendChild(details);
+      } else fragment.appendChild(pre);
       continue;
     }
 

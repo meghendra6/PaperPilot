@@ -334,6 +334,10 @@ test("Enter on a slash draft picks the highlighted command instead of sending", 
   assert.equal(ui.tools.submitSlashCommand(), true);
   assert.deepEqual(ui.actions, ["summarize"]);
   assert.equal(ui.commands.hidden, true);
+  ui.typeInput("/draw");
+  assert.equal(ui.tools.submitSlashCommand(), true);
+  assert.deepEqual(ui.actions, ["summarize", "draw"]);
+  assert.equal(ui.commands.hidden, true);
 });
 
 test("an unknown slash command is not sent and the composer says why", () => {

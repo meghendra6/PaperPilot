@@ -5,15 +5,18 @@ import {
   renderMarkdownFragment,
 } from "../src/modules/components/markdownRenderer";
 
-class FakeElement {
+class FakeElement extends EventTarget {
   children: FakeElement[] = [];
   className = "";
+  style = {};
   private value = "";
 
   constructor(
     readonly tagName: string,
     readonly ownerDocument: FakeDocument,
-  ) {}
+  ) {
+    super();
+  }
 
   set textContent(value: string) {
     this.value = value;
@@ -44,6 +47,20 @@ class FakeElement {
   appendChild(child: FakeElement) {
     this.children.push(child);
     return child;
+  }
+
+  append(...children: (FakeElement | string)[]) {
+    for (const child of children) {
+      if (typeof child === "string") {
+        const text = this.ownerDocument.createElement("#text");
+        text.textContent = child;
+        this.appendChild(text);
+      } else this.appendChild(child);
+    }
+  }
+
+  replaceChildren(...children: FakeElement[]) {
+    this.children = children;
   }
 
   /** Public-source anchors parsed from innerHTML, for click wiring tests. */
@@ -85,6 +102,10 @@ class FakeDocument {
     return new FakeElement(tagName, this);
   }
 
+  createElementNS(_namespace: string, tagName: string) {
+    return this.createElement(tagName);
+  }
+
   createDocumentFragment() {
     return new FakeElement("#fragment", this);
   }
@@ -97,12 +118,11 @@ function descendants(root: FakeElement, tagName: string): FakeElement[] {
   ]);
 }
 
-function render(text: string) {
+function render(text: string, chatDrawings = false) {
   const doc = new FakeDocument();
-  return renderMarkdownFragment(
-    text,
-    doc as unknown as Document,
-  ) as unknown as FakeElement;
+  return renderMarkdownFragment(text, doc as unknown as Document, {
+    chatDrawings,
+  }) as unknown as FakeElement;
 }
 
 test("Markdown tables skip each separator row without dropping data rows", () => {
@@ -312,4 +332,90 @@ test("math never inherits a trusted-link option from Object.prototype", () => {
     if (previous) Object.defineProperty(Object.prototype, "trust", previous);
     else Reflect.deleteProperty(Object.prototype, "trust");
   }
+});
+
+test("only closed pp-draw chat fences render and the surrounding prose, math and code survive", () => {
+  const sketch =
+    "```pp-draw\ncaption A <script> [[cite:x]]\ntext blue 42 90 <image href='x'/>\nstroke teal 1 2 3 4 5 6\n```";
+  assert.equal(descendants(render(sketch), "pre").length, 1);
+  const md = [
+    "First $x$ [[cite:p]]",
+    sketch,
+    "~~~pp-draw\ncaption Shape\ntensor 2 | 4 | 8\n~~~",
+    "```pp-draw\ncaption Flow\nflow A | B | C | D | E | F\n```",
+    sketch,
+    "```svg\n<svg/>\n```",
+    "After",
+  ].join("\n\n");
+  const fragment = render(md, true);
+  assert.equal(descendants(fragment, "svg").length, 4);
+  assert.equal(descendants(fragment, "image").length, 0);
+  assert.equal(descendants(fragment, "script").length, 0);
+  assert.equal(descendants(fragment, "path").length, 2);
+  assert.equal(descendants(fragment, "pre").length, 1);
+  assert.equal(descendants(fragment, "details").length, 0);
+  assert.match(fragment.textContent, /First.*\[\[cite:p\]\]/);
+  assert.match(fragment.textContent, /After$/);
+  const [sketchFig, tensor, flow] = descendants(fragment, "figure");
+  assert.match(sketchFig.textContent, /<image href='x'\/>/);
+  assert.equal(descendants(flow, "rect").length, 6);
+  const rows = descendants(flow, "text").map((node) =>
+    Number(node.attributes.get("y")),
+  );
+  assert.equal(rows.length, 6);
+  assert.ok(rows.every((y, i) => i === 0 || y > rows[i - 1]));
+  assert.match(tensor.textContent, /2 × 4 × 8/);
+  const face = () => descendants(tensor, "polygon")[0].attributes.get("points");
+  const initial = face();
+  descendants(tensor, "button")[0].dispatchEvent(new Event("click"));
+  assert.notEqual(face(), initial);
+});
+
+test("unsupported drawings and partial fences fall back to inert source", () => {
+  for (const source of [
+    "caption Test\n<script>alert(1)</script>\n```",
+    "caption Test\ntensor 2 | 3 | 4",
+    "caption Test\nflow A | B\n~~~/",
+  ]) {
+    const fragment = render("```pp-draw\n" + source, true);
+    assert.equal(descendants(fragment, "svg").length, 0);
+    assert.equal(descendants(fragment, "script").length, 0);
+    assert.equal(descendants(fragment, "details").length, 1);
+    assert.match(descendants(fragment, "code")[0].textContent, /caption Test/);
+  }
+});
+
+test("the inline control redraws SVG in place and restores the previous state for undefined values", () => {
+  const fragment = render(
+    "```pp-draw\ncaption A circle\nslider scale -1 4 1 1 Scale\n<svg viewBox='0 0 80 80'><circle cx='40' cy='40' r='{32/scale}'/></svg>\n```",
+    true,
+  );
+  const range = descendants(fragment, "input")[0] as FakeElement & {
+    valueAsNumber: number;
+  };
+  assert.equal(range.attributes.get("aria-label"), "Scale");
+  const radius = () => descendants(fragment, "circle")[0].attributes.get("r");
+  assert.equal(radius(), "32");
+  range.valueAsNumber = 2;
+  range.dispatchEvent(new Event("input"));
+  assert.equal(radius(), "16");
+  for (const value of [0, -1]) {
+    range.valueAsNumber = value;
+    range.dispatchEvent(new Event("input"));
+    assert.equal(radius(), "16");
+    assert.equal(range.attributes.get("aria-valuetext"), "2");
+    assert.match(fragment.textContent, /previous view/);
+  }
+});
+
+test("expensive scenes share a budget across the answer without limiting simple drawings to three", () => {
+  const figure =
+    "```pp-draw\n<svg viewBox='0 0 500 300'><circle data-repeat='1500' cx='{i%500}' cy='10' r='1'/></svg>\n```";
+  const fragment = render(
+    Array(4).fill(figure).join("\n\n") + "\n\nStill here.",
+    true,
+  );
+  assert.ok(descendants(fragment, "svg").length < 4);
+  assert.ok(descendants(fragment, "details").length > 0);
+  assert.match(fragment.textContent, /Still here/);
 });

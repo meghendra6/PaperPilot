@@ -964,6 +964,25 @@ The message store and on-disk snapshot remain authoritative even when the chat
 view suspends older entries. Windowing is presentation-only: it must not trim
 records, change the three-turn engine context policy, or alter snapshot counts.
 
+Assistant chat bubbles opt into the drawing fences described in
+[the chat contract](./prompt-contracts.md#inline-chat-drawings). The Markdown
+in the message remains the source of both the initial render and the replay.
+`message/chatDrawing.ts` dispatches between custom SVG scenes, flow and
+tensor shortcuts, and older sketches. The Markdown renderer accounts for
+their combined cost per answer. `message/vectorScene.ts` reads XML with
+`saxes` into checked layers and scopes definition IDs to each mounted view.
+`message/visualExpression.ts` evaluates numeric expressions over local
+parameters and repeat indices without running model code.
+
+`components/drawingSvg.ts` creates new SVG elements from checked data and
+swaps in a complete frame after each successful update. Invalid parameter
+changes leave the last valid frame visible. `components/chatDrawing.ts`
+handles controls, tensor rotation and an expanded dialog. Closing the dialog
+returns the current parameters and angle to the inline view. Replaying the
+Markdown restores initial settings. Pen marks disappear on close and never
+enter model input, shared files, notes or saved transcripts. Copy and note
+export preserve the original fences as text.
+
 `silentTurnFilter.ts` hides assistant turns that are raw tool JSON. Structured
 workflows pass `suppressChatMessages`, but sessions saved before that existed
 still contain the JSON, so the filter detects it heuristically at replay time.
