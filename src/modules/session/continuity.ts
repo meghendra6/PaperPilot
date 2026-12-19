@@ -1,7 +1,12 @@
 import { messageStore } from "../message/messageStore";
 import { sessionStore } from "./sessionStore";
 import { resolveSessionHistoryPrefs } from "./historyPrefs";
-import type { MessageRecord } from "../message/types";
+import { compactChatDrawings, readingMessageText } from "./readingText";
+import {
+  matchesConversationSource,
+  matchesConversationSummary,
+  type ConversationSource,
+} from "./sourceScope";
 
 export interface SessionContinuity {
   text: string;
@@ -11,11 +16,9 @@ export interface SessionContinuity {
   usedSummary: boolean;
 }
 
-export function buildSessionContinuity(params: {
-  sessionId: string;
-  sourceFingerprint?: string;
-  maxChars?: number;
-}): SessionContinuity {
+export function buildSessionContinuity(
+  params: ConversationSource & { sessionId: string; maxChars?: number },
+): SessionContinuity {
   const prefs = resolveSessionHistoryPrefs();
   const session = sessionStore.getBySessionId(params.sessionId);
   const messages = messageStore.listRaw(params.sessionId);
@@ -42,15 +45,22 @@ export function buildSessionContinuity(params: {
     used += size;
     return true;
   };
-  const pins = (session?.pins ?? []).filter(
-    (pin) =>
-      messages.some((message) => message.id === pin.messageId) &&
-      (pin.role === "user" || prefs.persistAssistantMessages),
-  );
+  const byId = new Map(messages.map((message) => [message.id, message]));
+  // A pin is a reference to a message. Its old cached text is neither proof
+  // of the PDF it came from nor necessarily the current display text.
+  const pins = (session?.pins ?? []).flatMap((pin) => {
+    const message = byId.get(pin.messageId);
+    return message?.role === pin.role &&
+      message.status === "done" &&
+      (message.role === "user" || prefs.persistAssistantMessages) &&
+      matchesConversationSource(message, params)
+      ? [message]
+      : [];
+  });
   const includePin = (pin: (typeof pins)[number]) => {
     if (
       include(
-        `${pin.role === "user" ? "User-defined context" : "Pinned assistant interpretation (not verified evidence)"}:\n${pin.text}`,
+        `${pin.role === "user" ? "User-defined context" : "Pinned assistant interpretation (not verified evidence)"}:\n${readingMessageText(pin)}`,
       )
     )
       result.includedPins++;
@@ -58,55 +68,69 @@ export function buildSessionContinuity(params: {
   for (const pin of pins.filter((entry) => entry.role === "user"))
     includePin(pin);
   const summary = session?.summary;
-  const summaryIndex = summary
-    ? messages.findIndex((message) => message.id === summary.basedOnMessageId)
-    : -1;
+  let summaryIndex = -1;
   if (
     prefs.persistAssistantMessages &&
     summary &&
-    summaryIndex >= 0 &&
-    summary.sourceFingerprint === params.sourceFingerprint &&
+    matchesConversationSummary(summary, messages, params) &&
     include(
-      `Model-generated conversation summary (not paper evidence):\n${summary.text}`,
+      `Model-generated conversation summary (not paper evidence):\n${compactChatDrawings(summary.text)}`,
     )
-  )
+  ) {
     result.usedSummary = true;
+    summaryIndex = messages.findIndex(
+      (message) => message.id === summary.basedOnMessageId,
+    );
+  }
   for (const pin of pins.filter((entry) => entry.role === "assistant"))
     includePin(pin);
 
-  const groups: MessageRecord[][] = [];
-  for (const message of messages.slice(
-    result.usedSummary ? summaryIndex + 1 : 0,
-  )) {
-    if (message.role === "user") groups.push([message]);
-    else if (
-      groups.length &&
+  // A retry or a late completion may come after a different question. Pair
+  // by the submitted turn, never by whichever question is nearest in the log.
+  const answers = new Map<string, number>();
+  messages.forEach((message, index) => {
+    if (
+      message.role === "assistant" &&
       message.status === "done" &&
-      prefs.persistAssistantMessages
+      message.turnId
     )
-      groups[groups.length - 1].push(message);
-  }
-  const completed = groups.filter((group) => {
-    const attempts = group[0].attempts;
-    return attempts?.length
-      ? attempts.some((attempt) => attempt.state === "completed")
-      : messages.some(
-          (message) =>
-            message.role === "assistant" &&
-            message.status === "done" &&
-            message.turnId === group[0].turnId,
-        );
+      answers.set(message.turnId, index);
+  });
+  const completed = messages.flatMap((question, index) => {
+    if (
+      question.role !== "user" ||
+      question.status !== "done" ||
+      !question.turnId
+    )
+      return [];
+    const answerIndex = answers.get(question.turnId);
+    const lastIndex = answerIndex ?? index;
+    if (lastIndex <= summaryIndex) return [];
+    const attempts = question.attempts;
+    if (
+      attempts?.length
+        ? !attempts.some((attempt) => attempt.state === "completed")
+        : answerIndex === undefined
+    )
+      return [];
+    const answer =
+      answerIndex === undefined ? undefined : messages[answerIndex];
+    if (
+      !matchesConversationSource(question, params) ||
+      (answer && !matchesConversationSource(answer, params))
+    ) {
+      result.omitted++;
+      return [];
+    }
+    return [{ question, answer, lastIndex }];
   });
   const recent: string[] = [];
-  for (const group of [...completed].reverse()) {
-    const lastAnswer = group
-      .filter(
-        (message) => message.role === "assistant" && message.status === "done",
-      )
-      .at(-1);
-    const text = [group[0], ...(lastAnswer ? [lastAnswer] : [])]
-      .map((message) => `${message.role}: ${message.text}`)
-      .join("\n");
+  for (const { question, answer } of completed.sort(
+    (a, b) => b.lastIndex - a.lastIndex,
+  )) {
+    let text = `user: ${readingMessageText(question)}`;
+    if (answer && prefs.persistAssistantMessages)
+      text += `\nassistant: ${readingMessageText(answer)}`;
     const size = text.length + (used || recent.length ? 2 : 0);
     if (used + size > limit) {
       result.omitted++;

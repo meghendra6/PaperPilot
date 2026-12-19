@@ -403,3 +403,50 @@ test("an area created before arming, such as a synced one, does not complete the
     "r1",
   );
 });
+
+test("area prompts and follow-ups allow escaped formulas and bounded illustrations without overriding evidence", () => {
+  for (const followUp of [false, true]) {
+    const prompt = buildFigureExplainQuestion({
+      hasImage: false,
+      responseLanguage: "Korean",
+      followUp,
+    });
+    assert.match(prompt, /LaTeX/);
+    assert.match(prompt, /one transformation per step/);
+    assert.match(prompt, /verbatim paper passage/);
+    assert.match(prompt, /Never use basis=visual/);
+    assert.doesNotMatch(prompt, /answerMarkdown|no LaTeX/);
+    assert.match(prompt, /pp-draw body without fences/);
+    const drawing = JSON.parse(prompt.split("Example drawing value: ")[1]);
+    const record = {
+      kind: "equation",
+      summary: "Scale $x$ by $\\sqrt{d}$.",
+      keyPoints: [
+        {
+          text: "Claim",
+          basis: "paper-text",
+          quote: "x".repeat(601),
+          verified: true,
+        },
+        { text: "Visible", basis: "visual", quote: "x" },
+      ],
+      drawing,
+    };
+    const parsed = parseFigureExplanationResponse(JSON.stringify(record));
+    assert.equal(parsed.drawing, drawing);
+    assert.equal(parsed.summary, record.summary);
+    assert.deepEqual(parsed.keyPoints, [
+      { text: "Claim", basis: "paper-text" },
+      { text: "Visible", basis: "visual" },
+    ]);
+    assert.equal(
+      parseFigureExplanationResponse(
+        JSON.stringify({
+          ...record,
+          drawing: "<svg><script>alert(1)</script></svg>",
+        }),
+      ).drawing,
+      undefined,
+    );
+  }
+});

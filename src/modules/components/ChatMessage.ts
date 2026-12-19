@@ -1,3 +1,6 @@
+import { readerLabel, tr } from "../ui/readerLocale";
+import { buildRequestSelection } from "../context/requestContext";
+import { hasReadableSelection } from "../ui/reading";
 import { sanitizeAssistantText } from "../message/assistantOutput";
 import {
   notifyChatTranscriptAppend,
@@ -23,9 +26,15 @@ const messageActions = new WeakMap<HTMLElement, ChatMessageActions>();
 const citationNotices = new WeakMap<HTMLElement, HTMLElement>();
 
 export interface ChatMessageActions {
+  onReviewLater?: (message: MessageRecord) => void;
+  onGlossary?: (message: MessageRecord) => void;
+  onSource?: (message: MessageRecord) => Promise<void>;
   onEdit?: (message: MessageRecord) => unknown | Promise<unknown>;
   onFork?: (message: MessageRecord) => unknown | Promise<unknown>;
-  onSaveNote?: (message: MessageRecord) => unknown | Promise<unknown>;
+  onSaveNote?: (
+    message: MessageRecord,
+    bubble: HTMLElement,
+  ) => unknown | Promise<unknown>;
   onSendToProject?: (message: MessageRecord) => unknown | Promise<unknown>;
   onPin?: (message: MessageRecord) => unknown | Promise<unknown>;
   /** Whether the message is pinned, so the menu and bubble show the state. */
@@ -312,14 +321,66 @@ export function bindMessageActions(
   const menu = messageDiv.ownerDocument.createElement("details");
   menu.className = "pp-message-actions";
   const summary = messageDiv.ownerDocument.createElement("summary");
-  summary.textContent = "More";
+  summary.textContent = readerLabel("More");
   menu.appendChild(summary);
   const actionStatus = messageDiv.ownerDocument.createElement("div");
   actionStatus.className = "pp-message-action-status";
   actionStatus.setAttribute("role", "status");
   const pinned = Boolean(actions.onPin && actions.isPinned?.(message));
   renderPinnedMarker(footer, pinned);
+  const context = message.request?.requestContext ?? message.requestContext;
+  const canStudy =
+    hasReadableSelection(context) &&
+    (message.role === "user" || message.status === "done");
+  messageDiv
+    .querySelectorAll?.(".pp-original-page")
+    .forEach((el) => el.remove());
+  if (canStudy && actions.onSource) {
+    const { pageIndex, pageLabel, selectedText, firstOfMany } =
+      buildRequestSelection(context).sourceTarget;
+    const bars =
+      message.role === "user"
+        ? [footer]
+        : (Array.from(
+            messageDiv.querySelectorAll?.(
+              "figure.pp-drawing > .pp-drawing-bar",
+            ) ?? [],
+          ) as HTMLElement[]);
+    if (pageIndex !== undefined || selectedText)
+      for (const bar of bars) {
+        const source = messageDiv.ownerDocument.createElement("button");
+        source.type = "button";
+        source.className = "pp-btn pp-btn--ghost pp-original-page";
+        const page =
+          pageLabel || (pageIndex !== undefined ? String(pageIndex + 1) : "");
+        const label = page ? tr("p. " + page, page + "쪽") : "";
+        source.textContent =
+          (firstOfMany
+            ? [tr("First source", "첫 원문"), label].filter(Boolean).join(" · ")
+            : label || tr("Source", "원문")) + " ↗";
+        source.title =
+          selectedText || tr("Open original PDF page", "원문 페이지 열기");
+        source.addEventListener("click", async () => {
+          source.disabled = true;
+          try {
+            await actions.onSource?.(message);
+          } catch (error) {
+            showCitationNotice(
+              messageDiv,
+              error instanceof Error
+                ? error.message
+                : tr("Source unavailable", "원문을 열 수 없습니다."),
+            );
+          } finally {
+            source.disabled = false;
+          }
+        });
+        bar.appendChild(source);
+      }
+  }
   const entries: Array<[string, keyof ChatMessageActions]> = [
+    ["Review later", "onReviewLater"],
+    ["Add to glossary", "onGlossary"],
     ["Edit question", "onEdit"],
     ["New conversation from here", "onFork"],
     ["Save to note", "onSaveNote"],
@@ -332,6 +393,7 @@ export function bindMessageActions(
     const action = actions[key];
     if (
       !action ||
+      ((key === "onReviewLater" || key === "onGlossary") && !canStudy) ||
       key === "onCitation" ||
       key === "isPinned" ||
       // Branching and notes need a finished answer, not a question or a
@@ -342,15 +404,17 @@ export function bindMessageActions(
     const button = messageDiv.ownerDocument.createElement("button");
     button.type = "button";
     button.className = "pp-btn pp-btn--ghost";
-    button.textContent = label;
+    button.textContent = readerLabel(label);
     button.addEventListener("click", async () => {
       if (button.disabled) return;
       button.disabled = true;
       actionStatus.textContent = "";
       try {
-        await (action as (record: MessageRecord) => unknown)(message);
+        await (
+          action as (record: MessageRecord, bubble: HTMLElement) => unknown
+        )(message, messageDiv);
         menu.removeAttribute("open");
-        summary.focus();
+        if (menu.contains?.(menu.ownerDocument.activeElement)) summary.focus();
       } catch (error) {
         button.title = redactAbsolutePaths(
           error instanceof Error
@@ -382,7 +446,7 @@ function renderPinnedMarker(footer: HTMLElement, pinned: boolean) {
   if (existing) return;
   const marker = footer.ownerDocument.createElement("span");
   marker.className = "pp-message-pin";
-  marker.textContent = "Pinned";
+  marker.textContent = readerLabel("Pinned");
   marker.title = "Included in later questions of this conversation.";
   footer.prepend(marker);
 }
@@ -448,7 +512,7 @@ export function addMessage(
     const copyBtn = doc.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "pp-btn pp-btn--ghost pp-message-copy";
-    copyBtn.textContent = "Copy";
+    copyBtn.textContent = readerLabel("Copy");
     let copyResetTimer: ReturnType<typeof setTimeout> | undefined;
     copyBtn.addEventListener("click", async () => {
       if (copyBtn.disabled) return;
@@ -462,15 +526,15 @@ export function addMessage(
           messageCopyText.get(messageDiv) || sanitizeAssistantText(text),
           doc,
         );
-        copyBtn.textContent = "Copied!";
+        copyBtn.textContent = tr("Copied!", "복사됨");
         copyBtn.dataset.state = "copied";
       } catch {
-        copyBtn.textContent = "Copy failed";
+        copyBtn.textContent = tr("Copy failed", "복사 실패");
         copyBtn.dataset.state = "failed";
       }
       copyBtn.disabled = false;
       copyResetTimer = setTimeout(() => {
-        copyBtn.textContent = "Copy";
+        copyBtn.textContent = readerLabel("Copy");
         delete copyBtn.dataset.state;
         copyResetTimer = undefined;
       }, 1500);

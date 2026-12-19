@@ -2,6 +2,8 @@ import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   clearChatDrafts,
+  draftForEdit,
+  matchesEditedSource,
   consumeChatDraft,
   getChatDraft,
   restoreChatDraft,
@@ -166,4 +168,56 @@ test("a preparation failure restores the question after pane-owned draft writes"
   assert.equal(consumeChatDraft(itemID, sessionId, second.revision), true);
   updateChatDraft(itemID, sessionId, { text: "A new question" });
   assert.equal(restoreChatDraft(itemID, sessionId, second), false);
+});
+
+test("an edited selection stays tied to its original PDF revision until the reader changes scope", () => {
+  const snapshot = {
+    attachmentID: 22,
+    itemID: 1,
+    selectedText: "x",
+    sourceID: "zotero:1:ITEM:PDF",
+    source: {
+      libraryID: 1,
+      itemKey: "ITEM",
+      attachmentKey: "PDF",
+      standaloneAttachment: false,
+    },
+    pageIndex: 2,
+    paperTitle: "Test",
+    annotations: [],
+    warnings: [],
+    capturedAt: "2026-12-20",
+    contentFingerprint: "1:10:12:2026-12-01 10:00:00",
+  };
+  const context = draftForEdit(snapshot);
+  assert.equal(context.text, "x");
+  assert.equal(
+    matchesEditedSource(context, {
+      ...snapshot,
+      contentFingerprint: "2:10:12:2026-12-01 10:00:00",
+    }),
+    true,
+  );
+  assert.equal(
+    matchesEditedSource(context, {
+      ...snapshot,
+      contentFingerprint: "2:10:13:2026-12-01 10:00:00",
+    }),
+    false,
+  );
+  assert.equal(
+    matchesEditedSource(context, {
+      ...snapshot,
+      sourceID: "zotero:1:ITEM:OTHER",
+    }),
+    false,
+  );
+  assert.equal(
+    matchesEditedSource(context, { ...snapshot, attachmentID: 24 }),
+    false,
+  );
+  assert.deepEqual(recordedContextForRun({ context, visibleChat: false }), {
+    attachmentID: 22,
+  });
+  assert.equal(matchesEditedSource({ text: "" }, snapshot), true);
 });

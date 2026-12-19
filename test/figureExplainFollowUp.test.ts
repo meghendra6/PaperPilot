@@ -1,5 +1,6 @@
 import * as assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import * as pdfMatch from "../src/modules/autoHighlight/pdfMatch";
 import * as completion from "../src/modules/ai/runCompletion";
 import * as workspace from "../src/modules/ai/workspaceRun";
 import * as analysis from "../src/modules/researchWorkspace/analysisRunner";
@@ -12,6 +13,7 @@ import {
 import { parseFigureExplanationResponse } from "../src/modules/figureExplain/response";
 import {
   explainFigure,
+  prepareFigure,
   resolveFigureRegion,
 } from "../src/modules/figureExplain/workflow";
 
@@ -308,3 +310,182 @@ test("Stop discards late results and leaves the original explanation reusable", 
   assert.deepEqual(reused.explanation, base.explanation);
   assert.equal(run.mock.callCount(), 2);
 });
+
+test("area answers check paper quotes in the active PDF, including cached answers and follow-ups", async (t) => {
+  const { run, region, prepared } = await setup(t);
+  const quote =
+    "We scale each dot product by the square root of its dimension.";
+  const drawing = "caption Scaled values\ntensor B | T | D";
+  const answer = JSON.stringify({
+    ...initial,
+    drawing,
+    keyPoints: [
+      { basis: "inference", text: "Hypothetical example", quote },
+      {
+        basis: "paper-text",
+        text: "The authors use scaling.",
+        quote,
+        pageIndex: 999,
+      },
+      {
+        basis: "paper-text",
+        text: "Missing",
+        quote: "This quotation never occurs in this document.",
+        verified: true,
+      },
+    ],
+  });
+  run.mock.mockImplementation(async () => answer);
+  const extract = t.mock.method(pdfMatch, "extractPdfTextPages", async () => [
+    {
+      pageIndex: 4,
+      pageLabel: "v",
+      spans: [
+        {
+          pageIndex: 4,
+          pageLabel: "v",
+          rect: [0, 0, 40, 12],
+          text: quote,
+          normalizedText: pdfMatch.normalizeQuoteText(quote),
+        },
+      ],
+    },
+  ]);
+  const initialAnswer = await explainFigure({ region, prepared });
+  const cached = await explainFigure({ region, prepared });
+  assert.equal(cached.cached, true);
+  const next = await explainFigure({
+    region,
+    prepared,
+    followUp: {
+      initial: initialAnswer.explanation,
+      sourceKey: initialAnswer.sourceKey,
+      recent: [{ question: "Why?", answer: cached.explanation }],
+      question: "Draw it again.",
+    },
+  });
+  for (const result of [initialAnswer, cached, next]) {
+    assert.equal(result.explanation.drawing, drawing);
+    assert.equal(result.explanation.keyPoints[0].quote, undefined);
+    assert.equal(result.evidence?.byPoint.has(0), false);
+    assert.equal(result.evidence?.byPoint.get(1)?.status, "verified");
+    assert.equal(result.evidence?.byPoint.get(1)?.pageIndex, 4);
+    assert.equal(result.evidence?.byPoint.get(2)?.status, "not-found");
+  }
+  // One PDF extraction per response, irrespective of the number of points.
+  assert.equal(extract.mock.callCount(), 3);
+  const file =
+    run.mock.calls[1].arguments[0]?.workspaceFiles?.[FIGURE_REQUEST_FILE];
+  assert.ok(file);
+  assert.match(file, /drawingCaption/);
+  assert.doesNotMatch(
+    file,
+    /tensor B|byPoint|sourceFingerprint|sourceID|fixture\.pdf|"verified"|999/,
+  );
+});
+
+test("late PDF verification cannot attach evidence to a changed area", async (t) => {
+  const { run, region, prepared, imageStat } = await setup(t);
+  run.mock.mockImplementation(async () =>
+    JSON.stringify({
+      ...initial,
+      keyPoints: [
+        {
+          basis: "paper-text",
+          text: "Paper claim",
+          quote: "A long paper quotation.",
+        },
+      ],
+    }),
+  );
+  t.mock.method(pdfMatch, "extractPdfTextPages", async () => {
+    imageStat.lastModified++;
+    return [];
+  });
+  await assert.rejects(explainFigure({ region, prepared }), /Regenerate/);
+});
+
+test("malformed area metadata never defaults to page zero", async (t) => {
+  const { annotation, region } = await setup(t);
+  for (const pageIndex of [null, false, "", []]) {
+    annotation.annotationPosition = JSON.stringify({
+      pageIndex,
+      rects: [[0, 10, 100, 80]],
+    });
+    await assert.rejects(
+      resolveFigureRegion(region),
+      /no readable page position/,
+    );
+  }
+  annotation.annotationPosition = JSON.stringify({
+    pageIndex: 0,
+    rects: [[0, 10, 100, 80]],
+  });
+  assert.equal((await resolveFigureRegion(region)).pageIndex, 0);
+});
+
+for (const phase of ["reading hints", "checking evidence"]) {
+  test(
+    "Stop during " +
+      phase +
+      " releases the area window even if PDF reading stalls",
+    { timeout: 2000 },
+    async (t) => {
+      const { region, prepared, run } = await setup(t);
+      const controller = new AbortController();
+      run.mock.mockImplementation(async () =>
+        JSON.stringify({
+          ...initial,
+          keyPoints: [
+            {
+              basis: "paper-text",
+              text: "Paper claim",
+              quote: "The dot product is scaled by the square root of d.",
+            },
+          ],
+        }),
+      );
+      t.mock.method(pdfMatch, "extractPdfTextPages", () => {
+        controller.abort();
+        return new Promise<never>(() => {});
+      });
+      const request =
+        phase === "reading hints"
+          ? prepareFigure(region, controller.signal)
+          : explainFigure({ region, prepared, signal: controller.signal });
+      await assert.rejects(request, { name: "AbortError" });
+      assert.equal(controller.signal.aborted, true);
+      assert.equal(
+        (globalThis as any).addon.data.figureExplanations?.size ?? 0,
+        0,
+      );
+    },
+  );
+}
+
+for (const phase of ["annotation", "image metadata"]) {
+  test(
+    "Stop interrupts a stalled " + phase + " read before a figure request",
+    { timeout: 2000 },
+    async (t) => {
+      const { region, prepared, run, pdfStat } = await setup(t);
+      const controller = new AbortController();
+      const stall = () => {
+        controller.abort();
+        return new Promise<never>(() => {});
+      };
+      const runtime = globalThis as any;
+      if (phase === "annotation") runtime.Zotero.Items.getAsync = stall;
+      else
+        runtime.IOUtils.stat = async (path: string) =>
+          path.endsWith(".png") ? stall() : pdfStat;
+      await assert.rejects(
+        phase === "annotation"
+          ? resolveFigureRegion(region, controller.signal)
+          : explainFigure({ region, prepared, signal: controller.signal }),
+        { name: "AbortError" },
+      );
+      assert.equal(run.mock.callCount(), 0);
+    },
+  );
+}

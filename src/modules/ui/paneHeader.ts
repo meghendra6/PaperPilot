@@ -1,3 +1,4 @@
+import { tr } from "./readerLocale";
 import { getPref } from "../../utils/prefs";
 import { getStatusLabel } from "../ai/statusLabels";
 import type { EngineMode } from "../ai/types";
@@ -574,10 +575,16 @@ export function renderModeHeader(
   const trigger = root?.querySelector(
     "#paper-pilot-engine-trigger",
   ) as HTMLButtonElement | null;
-  trigger?.setAttribute(
-    "aria-label",
-    `${chip.textContent}. ${status.textContent}. Open engine settings`,
-  );
+  if (trigger) {
+    trigger.title = [
+      chip.textContent,
+      status.textContent,
+      tr("Open engine settings", "AI 설정 열기"),
+    ]
+      .filter(Boolean)
+      .join(". ");
+    trigger.setAttribute("aria-label", trigger.title);
+  }
 }
 
 export function renderModelRow(

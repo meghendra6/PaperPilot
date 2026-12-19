@@ -1,3 +1,4 @@
+import { tr, readerLabel } from "./readerLocale";
 import type { ChatResponseLength } from "../message/chatTypes";
 import type { ReaderActionName } from "../readerActionPrompt";
 
@@ -69,6 +70,8 @@ export function createChatTools(params: {
   onResult(result: ChatSearchResult): Promise<void>;
   onSearchClose(): boolean | void | Promise<boolean | void>;
   onSummary(): Promise<void>;
+  onStudy?(): void;
+  onHideStudy?(): void;
   onReading?(summaryButton: HTMLButtonElement): void;
   /** Wait after the last keystroke before searching. Tests pass 0. */
   searchDelayMs?: number;
@@ -82,7 +85,7 @@ export function createChatTools(params: {
     const el = doc.createElement("button");
     el.type = "button";
     el.className = "pp-btn pp-btn--ghost";
-    el.textContent = label;
+    el.textContent = readerLabel(label);
     el.addEventListener("click", action);
     return el;
   };
@@ -90,7 +93,7 @@ export function createChatTools(params: {
   commands.hidden = true;
   commands.className = "pp-chat-commands";
   commands.setAttribute("role", "group");
-  commands.setAttribute("aria-label", "Paper actions");
+  commands.setAttribute("aria-label", tr("Paper actions", "논문 작업"));
   const setCommandsOpen = (open: boolean) => {
     commands.hidden = !open;
     actionButton.setAttribute("aria-expanded", String(open));
@@ -127,12 +130,12 @@ export function createChatTools(params: {
   actionButton.setAttribute("aria-expanded", "false");
   const length = doc.createElement("select");
   length.className = "pp-chat-length";
-  length.setAttribute("aria-label", "Response length");
-  length.title = "Response length";
+  length.setAttribute("aria-label", tr("Response length", "답변 길이"));
+  length.title = readerLabel("Response length");
   for (const value of ["short", "default", "detailed"] as const) {
     const option = doc.createElement("option");
     option.value = value;
-    option.textContent = value[0].toUpperCase() + value.slice(1);
+    option.textContent = readerLabel(value[0].toUpperCase() + value.slice(1));
     length.append(option);
   }
   length.value = params.getLength();
@@ -144,17 +147,20 @@ export function createChatTools(params: {
   search.className = "pp-chat-search";
   const query = doc.createElement("input");
   query.type = "search";
-  query.placeholder = "Search this paper’s conversations";
-  query.setAttribute("aria-label", "Search messages");
+  query.placeholder = tr(
+    "Search this paper’s conversations",
+    "질문·답변·인용 구절 검색",
+  );
+  query.setAttribute("aria-label", tr("Search messages", "대화 검색"));
   const scope = doc.createElement("select");
-  scope.setAttribute("aria-label", "Search scope");
+  scope.setAttribute("aria-label", tr("Search scope", "검색 범위"));
   for (const [value, label] of [
     ["current", "This conversation"],
     ["saved", "Saved conversations"],
   ]) {
     const option = doc.createElement("option");
     option.value = value;
-    option.textContent = label;
+    option.textContent = readerLabel(label);
     scope.append(option);
   }
   const results = doc.createElement("div");
@@ -186,32 +192,48 @@ export function createChatTools(params: {
     if (!ownsSearch(revision)) return;
     results.replaceChildren();
     resultStatus.textContent = found.length
-      ? `${found.length} matching message${found.length === 1 ? "" : "s"}.`
+      ? tr(
+          `${found.length} matching message${found.length === 1 ? "" : "s"}.`,
+          `메시지 ${found.length}개를 찾았습니다.`,
+        )
       : query.value.trim()
-        ? "No matching messages."
+        ? tr("No matching messages.", "일치하는 메시지가 없습니다.")
         : "";
     if (!found.length) {
       results.textContent = query.value.trim()
-        ? "No matching messages."
-        : "Search includes messages outside the visible history.";
+        ? tr("No matching messages.", "일치하는 메시지가 없습니다.")
+        : tr(
+            "Search includes messages outside the visible history.",
+            "이전 대화의 구절도 검색할 수 있습니다.",
+          );
       return;
     }
-    for (const result of found.slice(0, 100))
+    for (const result of found.slice(0, 100)) {
+      const title = scope.value === "saved" ? result.title.trim() : "";
+      const role = tr(
+        result.role === "user" ? "Question" : "Answer",
+        result.role === "user" ? "질문" : "답변",
+      );
+      const prefix = title.length > 42 ? title.slice(0, 41) + "…" : title;
       results.append(
         button(
-          `${result.title} · ${result.role}: ${result.text.slice(0, 160)}`,
+          [prefix, role, result.text.slice(0, 160)].filter(Boolean).join(" · "),
           () => {
-            if (closingSearch) return;
+            if (closingSearch || !ownsSearch(revision)) return;
             void params.onResult(result).catch((error) => {
               if (ownsSearch(revision)) results.textContent = errorText(error);
             });
           },
         ),
       );
+    }
     if (found.length > 100)
       results.append(
         doc.createTextNode(
-          `${found.length} results. Refine your search to show fewer.`,
+          tr(
+            `${found.length} results. Refine your search to show fewer.`,
+            `결과 ${found.length}개 중 100개만 표시합니다. 검색어를 더 구체적으로 입력하세요.`,
+          ),
         ),
       );
   };
@@ -230,9 +252,13 @@ export function createChatTools(params: {
     const key = `${scope.value}\u0000${query.value.trim()}`;
     if (key === lastSearchKey) return;
     lastSearchKey = key;
+    // Invalidate stale matches now, including while the next query is debounced.
+    searchRevision++;
+    results.replaceChildren();
+    resultStatus.textContent = "";
     if (searchTimer !== undefined) clearTimeout(searchTimer);
     searchTimer = undefined;
-    if (searchDelayMs <= 0) {
+    if (searchDelayMs <= 0 || !query.value.trim()) {
       void runSearch();
       return;
     }
@@ -243,7 +269,7 @@ export function createChatTools(params: {
   };
   query.addEventListener("input", onSearchInput);
   scope.addEventListener("change", onSearchInput);
-  const closeSearch = () => {
+  const closeSearch = (after?: () => void) => {
     if (closingSearch) return;
     cancelPendingSearch();
     closingSearch = true;
@@ -259,6 +285,7 @@ export function createChatTools(params: {
         searchButton.setAttribute("aria-expanded", "false");
         searchRevision++;
         params.input.focus();
+        after?.();
       })
       .catch((error) => {
         if (ownsSearch(revision)) results.textContent = errorText(error);
@@ -273,7 +300,7 @@ export function createChatTools(params: {
   search.append(
     query,
     scope,
-    button("Return to reading", closeSearch),
+    button("Return to reading", () => closeSearch()),
     results,
     resultStatus,
   );
@@ -295,10 +322,39 @@ export function createChatTools(params: {
         summary.disabled = false;
       });
   });
-  summary.title =
-    "Summarize this conversation as context for later questions. The summary is shown here and is not paper evidence.";
+  summary.title = tr(
+    "Summarize this conversation as context for later questions. The summary is shown here and is not paper evidence.",
+    "다음 질문에 참고할 대화 요약을 만듭니다. 논문의 근거와 구분해 사용하세요.",
+  );
+  // A message selected in a search result belongs to the visited chat.
+  // Keep the search origin intact, so Search → Return can still restore it.
+  function suspendSearch() {
+    if (closingSearch) return false;
+    if (!search.hidden) {
+      cancelPendingSearch();
+      search.hidden = true;
+      searchButton.setAttribute("aria-expanded", "false");
+      searchRevision++;
+    }
+    return true;
+  }
+  function openPanel(action: () => void) {
+    setCommandsOpen(false);
+    root.querySelector?.(".pp-reading-panel")?.remove();
+    if (search.hidden) action();
+    else closeSearch(action);
+  }
+  function showReading() {
+    openPanel(() => {
+      params.onHideStudy?.();
+      params.onReading?.(summary);
+    });
+  }
   const searchButton = button("Search", () => {
     if (search.hidden) {
+      params.onHideStudy?.();
+      root.querySelector?.(".pp-reading-panel")?.remove();
+      setCommandsOpen(false);
       search.hidden = false;
       searchButton.setAttribute("aria-expanded", "true");
       query.focus();
@@ -306,13 +362,20 @@ export function createChatTools(params: {
     } else closeSearch();
   });
   searchButton.setAttribute("aria-expanded", "false");
-  const reading = button("Resume", () => params.onReading?.(summary));
-  reading.title =
-    "Return to the last question, reopen its PDF page or summarize the chat";
+  const reading = button("Resume", () => {
+    const panel = root.querySelector?.(".pp-reading-panel");
+    if (panel) panel.remove();
+    else showReading();
+  });
+  reading.title = tr(
+    "Return to the last question, reopen its PDF page or summarize the chat",
+    "마지막 질문과 원문을 열거나 대화를 요약합니다.",
+  );
   reading.hidden = true;
   bar.append(
     actionButton,
     length,
+    ...(params.onStudy ? [button("Study", params.onStudy)] : []),
     searchButton,
     params.onReading ? reading : summary,
   );
@@ -344,7 +407,9 @@ export function createChatTools(params: {
   params.input.addEventListener("keydown", onKey);
   return {
     root,
-    showReading: () => params.onReading?.(summary),
+    showReading,
+    openPanel,
+    suspendSearch,
     setReadingAvailable(available: boolean) {
       reading.hidden = !available;
     },
@@ -425,7 +490,7 @@ export function showChatReviewPanel(params: {
   const cancel = doc.createElement("button");
   cancel.type = "button";
   cancel.className = "pp-btn pp-btn--ghost";
-  cancel.textContent = "Close";
+  cancel.textContent = readerLabel("Close");
   const closePanel = () => {
     const hadFocus = panel.contains?.(doc.activeElement ?? null) ?? false;
     panel.remove();

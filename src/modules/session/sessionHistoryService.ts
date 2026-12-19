@@ -30,6 +30,15 @@ import {
   type ChatResponseLength,
 } from "../message/chatTypes";
 import { buildSessionContinuity } from "./continuity";
+import {
+  compactChatDrawings,
+  readingMessageText,
+  readingSearchExcerpt,
+} from "./readingText";
+import {
+  matchesConversationSource,
+  type ConversationSource,
+} from "./sourceScope";
 import { isLikelySilentToolMessage } from "./silentTurnFilter";
 import { resolveSessionHistoryPrefs } from "./historyPrefs";
 import { getPref } from "../../utils/prefs";
@@ -57,6 +66,20 @@ function getAddonData() {
 
 function trimSessionTitle(title: string) {
   return title.trim();
+}
+
+/** A snapshot prepared under an earlier privacy setting must not be written
+ * after the user changes how much history to keep. */
+function historyWritePolicy() {
+  const prefs = resolveSessionHistoryPrefs();
+  const redactPaths = getPref("privacyRedactLocalFilePaths");
+  return {
+    prefs,
+    shouldSave: () =>
+      prefs.persistHistory &&
+      prefs.mode === resolveSessionHistoryPrefs().mode &&
+      redactPaths === getPref("privacyRedactLocalFilePaths"),
+  };
 }
 
 function buildAssistantMessageRecord(params: {
@@ -204,14 +227,14 @@ export class SessionHistoryService {
       return undefined;
     }
 
+    const { prefs, shouldSave } = historyWritePolicy();
     let capturedSnapshot = captureSessionSnapshot({
       session,
       now: this.now(),
     });
     if (
       !capturedSnapshot &&
-      (!resolveSessionHistoryPrefs().persistAssistantDerivedState ||
-        !hasEmptyWorkbench(params.itemID))
+      (!prefs.persistAssistantDerivedState || !hasEmptyWorkbench(params.itemID))
     ) {
       return undefined;
     }
@@ -220,6 +243,7 @@ export class SessionHistoryService {
       params.itemID,
       session.sessionId,
     );
+    if (!shouldSave()) return undefined;
     if (!capturedSnapshot) {
       // A card-only session becomes empty on Clear cards. Keep the existing
       // session and its title, but never create a saved entry for a blank draft.
@@ -251,13 +275,14 @@ export class SessionHistoryService {
       threadTitle: snapshot.title,
     });
 
-    await this.repository.saveSessionSnapshot({
+    const saved = await this.repository.saveSessionSnapshot({
       paperItemID: params.itemID,
       paperTitle: params.paperTitle,
       snapshot,
+      shouldSave,
     });
 
-    return snapshot;
+    return saved ? snapshot : undefined;
   }
 
   async persistUserMessage(params: {
@@ -372,15 +397,26 @@ export class SessionHistoryService {
     const session = sessionStore.get(params.itemID);
 
     if (!session || session.sessionId !== params.sessionId) {
-      const prefs = resolveSessionHistoryPrefs();
+      const { prefs, shouldSave } = historyWritePolicy();
       if (!prefs.persistHistory) return undefined;
       const snapshot = await this.repository.readSessionSnapshot(
         params.itemID,
         params.sessionId,
       );
-      if (!snapshot) {
+      if (!snapshot || !shouldSave()) return undefined;
+      // A late callback must neither copy nor erase a full conversation
+      // saved before the switch to prompts-only.
+      if (
+        !prefs.persistAssistantDerivedState &&
+        (snapshot.messages?.some((message) => message.role !== "user") ||
+          snapshot.pins?.some((pin) => pin.role !== "user") ||
+          snapshot.summary ||
+          snapshot.paperArtifacts ||
+          snapshot.relatedRecommendations ||
+          snapshot.mastery ||
+          snapshot.criticalRead)
+      )
         return undefined;
-      }
 
       const messages = [...(snapshot.messages ?? [])];
       if (
@@ -388,43 +424,46 @@ export class SessionHistoryService {
         messages.some((message) => message.attemptId === params.attemptId)
       )
         return snapshot;
+      const users = messages.filter((message) => message.role === "user");
+      const turn = params.suppressMessage
+        ? undefined
+        : params.turnId
+          ? users.find((message) => message.turnId === params.turnId)
+          : users.at(-1);
+      const attempt = params.attemptId
+        ? turn?.attempts?.find((entry) => entry.id === params.attemptId)
+        : turn?.attempts?.at(-1);
+      if (attempt && isTerminalAttempt(attempt.state)) return snapshot;
+      let added: MessageRecord | undefined;
       if (prefs.persistAssistantMessages && !params.suppressMessage) {
-        messages.push(
-          buildAssistantMessageRecord({
+        added = {
+          ...buildAssistantMessageRecord({
             sessionId: params.sessionId,
             createdAt,
             assistantText,
             mode: params.mode,
             success: params.success,
-            rawEvent: params.rawEvent,
+            rawEvent: params.success ? undefined : params.rawEvent,
             index: messages.length,
           }),
-        );
+          turnId: turn?.turnId ?? params.turnId,
+          attemptId: attempt?.id ?? params.attemptId,
+          requestContext: cloneChatValue(
+            params.requestContext ?? turn?.request?.requestContext,
+          ),
+          executionSettings: cloneChatValue(
+            params.executionSettings ?? turn?.request?.executionSettings,
+          ),
+          ...(citations.length ? { citations } : {}),
+        };
+        messages.push(added);
       }
-      const added = messages.at(-1);
-      if (added?.role === "assistant" && params.attemptId)
-        Object.assign(added, {
-          turnId: params.turnId,
-          attemptId: params.attemptId,
-          requestContext: cloneChatValue(params.requestContext),
-          executionSettings: cloneChatValue(params.executionSettings),
-          citations,
-        });
-      const turn = messages.find(
-        (message) =>
-          message.role === "user" && message.turnId === params.turnId,
-      );
-      const attempt = turn?.attempts?.find(
-        (entry) => entry.id === params.attemptId,
-      );
-      if (attempt && !isTerminalAttempt(attempt.state))
+      if (attempt)
         Object.assign(attempt, {
           state:
             params.attemptState ?? (params.success ? "completed" : "failed"),
           finishedAt: createdAt,
-          ...(prefs.persistAssistantMessages && added?.role === "assistant"
-            ? { assistantMessageId: added.id }
-            : {}),
+          ...(added ? { assistantMessageId: added.id } : {}),
         });
       const updatedSnapshot = {
         ...snapshot,
@@ -435,14 +474,15 @@ export class SessionHistoryService {
       if (params.updateResumeMetadata !== false) {
         applyResumeMetadata(updatedSnapshot, params);
       }
-      await this.repository.saveSessionSnapshot({
+      const saved = await this.repository.saveSessionSnapshot({
         paperItemID: params.itemID,
         paperTitle: params.paperTitle,
+        shouldSave,
         snapshot: getPref("privacyRedactLocalFilePaths")
           ? redactPersistenceFields(updatedSnapshot)
           : updatedSnapshot,
       });
-      return updatedSnapshot;
+      return saved ? updatedSnapshot : undefined;
     }
 
     const turn = params.suppressMessage
@@ -670,7 +710,7 @@ export class SessionHistoryService {
       itemID: params.itemID,
       paperTitle: params.paperTitle,
     });
-    const prefs = resolveSessionHistoryPrefs();
+    const { prefs, shouldSave } = historyWritePolicy();
     const branchMessages = allMessages
       .slice(0, index + (params.kind === "answer" ? 1 : 0))
       .filter(
@@ -711,12 +751,13 @@ export class SessionHistoryService {
         chatOnly: true,
       });
       if (initial) {
-        await this.repository.saveSessionSnapshot({
+        const saved = await this.repository.saveSessionSnapshot({
           paperItemID: params.itemID,
           paperTitle: params.paperTitle,
           snapshot: initial,
+          shouldSave,
         });
-        branch.updatedAt = initial.updatedAt;
+        if (saved) branch.updatedAt = initial.updatedAt;
       }
     } catch (error) {
       messageStore.clear(branch.sessionId);
@@ -757,7 +798,7 @@ export class SessionHistoryService {
             id: `pin:${message.id}`,
             messageId: message.id,
             role: message.role,
-            text: message.text,
+            text: readingMessageText(message),
             createdAt: this.now().toISOString(),
           },
         ];
@@ -784,9 +825,18 @@ export class SessionHistoryService {
     params: Parameters<SessionHistoryService["setSummary"]>[0],
   ) {
     const session = sessionStore.get(params.itemID);
+    const answer =
+      session && messageStore.get(session.sessionId, params.basedOnMessageId);
+    const sourceID = answer?.requestContext?.sourceID;
     if (
       !session ||
-      !messageStore.get(session.sessionId, params.basedOnMessageId)
+      answer?.role !== "assistant" ||
+      answer.status !== "done" ||
+      !sourceID ||
+      !matchesConversationSource(answer, {
+        sourceID,
+        sourceFingerprint: params.sourceFingerprint,
+      })
     )
       throw new Error(
         "The conversation changed before summarization completed.",
@@ -796,8 +846,9 @@ export class SessionHistoryService {
         "Conversation summaries are unavailable in prompts-only mode.",
       );
     session.summary = {
-      text: params.text.slice(0, 12_000),
+      text: compactChatDrawings(params.text).slice(0, 12_000),
       basedOnMessageId: params.basedOnMessageId,
+      sourceID,
       sourceFingerprint: params.sourceFingerprint,
       createdAt: this.now().toISOString(),
       author: "model",
@@ -809,11 +860,9 @@ export class SessionHistoryService {
     return session.summary;
   }
 
-  getContinuityContext(params: {
-    itemID: number;
-    sourceFingerprint?: string;
-    maxChars?: number;
-  }) {
+  getContinuityContext(
+    params: ConversationSource & { itemID: number; maxChars?: number },
+  ) {
     return buildSessionContinuity({
       sessionId: sessionStore.get(params.itemID)?.sessionId ?? "",
       ...params,
@@ -825,7 +874,7 @@ export class SessionHistoryService {
     query: string;
     scope?: "current" | "saved" | "all";
   }) {
-    const query = params.query.trim().normalize("NFKC").toLocaleLowerCase();
+    const query = params.query.trim().replace(/\s+/g, " ").normalize("NFKC");
     if (!query) return [];
     const active = sessionStore.get(params.itemID);
     const sessions = new Map<
@@ -837,11 +886,10 @@ export class SessionHistoryService {
         title: active.threadTitle,
         messages: messageStore.listRaw(active.sessionId),
       });
-    if (
-      params.scope !== "current" &&
-      resolveSessionHistoryPrefs().persistHistory
-    ) {
+    const prefs = resolveSessionHistoryPrefs();
+    if (params.scope !== "current" && prefs.persistHistory) {
       for (const entry of await this.repository.listSessions(params.itemID)) {
+        if (prefs.mode !== resolveSessionHistoryPrefs().mode) return [];
         if (sessions.has(entry.sessionId)) continue;
         const snapshot = await this.repository.readSessionSnapshot(
           params.itemID,
@@ -854,22 +902,30 @@ export class SessionHistoryService {
           });
       }
     }
-    const prefs = resolveSessionHistoryPrefs();
+    // The last asynchronous read may have finished after a privacy change.
+    if (prefs.mode !== resolveSessionHistoryPrefs().mode) return [];
     return [...sessions].flatMap(([sessionId, session]) =>
-      session.messages
-        .filter(
-          (message) =>
-            (message.role === "user" || prefs.mode !== "prompts-only") &&
-            !isLikelySilentToolMessage(message) &&
-            message.text.normalize("NFKC").toLocaleLowerCase().includes(query),
+      session.messages.flatMap((message) => {
+        if (
+          (message.role === "assistant" && prefs.mode === "prompts-only") ||
+          isLikelySilentToolMessage(message)
         )
-        .map((message) => ({
-          sessionId,
-          title: session.title,
-          messageId: message.id,
-          text: message.text,
-          role: message.role,
-        })),
+          return [];
+        const text = readingSearchExcerpt(
+          readingMessageText(message, true),
+          query,
+        );
+        if (!text) return [];
+        return [
+          {
+            sessionId,
+            title: session.title,
+            messageId: message.id,
+            text,
+            role: message.role,
+          },
+        ];
+      }),
     );
   }
 

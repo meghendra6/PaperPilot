@@ -28,6 +28,8 @@ export function readerActionNeedsPassage(action: ReaderActionName): boolean {
   );
 }
 
+export const MATH_WALKTHROUGH =
+  "Walk through the mathematics behind the selected passage. Explain the symbols, shapes when known, and purpose of each step. Flag missing assumptions or unreadable notation.";
 const EXPLAIN = "Explain the selected passage in the context of this paper.";
 const TRACE_CONCEPT =
   "Where does this paper define and use the selected concept?";
@@ -40,6 +42,13 @@ export function readerActionGuidance(question: string): string | undefined {
   const grounding =
     "Use the selected text or annotation in its local context and check the full paper when available. If the passage is missing, ask for a selection. Cite exact PDF passages with [[cite:ID]] where available. Distinguish paper statements from your interpretation and disclose gaps.";
   switch (question) {
+    case MATH_WALKTHROUGH:
+      return [
+        grounding,
+        "Start with the intuition and the role of this equation in the paper. Preserve notation. Define symbols, units and tensor dimensions when known, including which axes a transformation changes. Label inferred shapes.",
+        "Work step by step. Show intermediate expressions and the rule or assumption used at each step. Check dimensions. Include a tiny numerical example if helpful and clearly label invented values as illustrative, separate from results. Where helpful, draw the operations with an interactive parameter and cite the paper next to the drawing.",
+        "If notation is unreadable, identify the gap and ask for an area selection instead of inventing terms.",
+      ].join("\n");
     case EXPLAIN:
       return [
         grounding,
@@ -52,7 +61,7 @@ export function readerActionGuidance(question: string): string | undefined {
       return [
         grounding,
         "Explain what the selected concept, acronym or symbol means in this paper. Follow it from the earliest definition you can locate through up to three important uses in paper order. Give each location's role and an exact citation when possible.",
-        "Distinguish definitions from mentions. Keep different senses and reused symbols separate. If no explicit definition is found, say so and label any inferred meaning.",
+        "Give units, axes and tensor shapes where stated. Distinguish definitions from mentions. Keep different senses and reused symbols separate. If no explicit definition is found, say so and label any inferred meaning.",
       ].join("\n");
     case SHOW_EVIDENCE:
       return [

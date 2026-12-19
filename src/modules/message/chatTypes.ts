@@ -49,6 +49,7 @@ export interface ConversationPin {
 export interface ConversationSummary {
   text: string;
   basedOnMessageId: string;
+  sourceID?: string;
   sourceFingerprint: string;
   createdAt: string;
   author: "model";

@@ -21,6 +21,8 @@ import { SessionHistoryRepository } from "../src/modules/session/sessionHistoryR
 import { SessionHistoryService } from "../src/modules/session/sessionHistoryService";
 import type { ComprehensionCheckState } from "../src/modules/comprehensionCheck/types";
 import { buildSessionContinuity } from "../src/modules/session/continuity";
+import { buildReaderActionQuestion } from "../src/modules/readerActionPrompt";
+import type { RequestContextSnapshot } from "../src/modules/context/requestContext";
 import { persistChatDraftSubmission } from "../src/modules/ui/chatAdmission";
 import {
   clearChatDrafts,
@@ -168,6 +170,29 @@ function createService(prefs: Record<string, unknown>) {
   return { globals, fileOps, repository, service };
 }
 
+function pdfContext(
+  itemID: number,
+  attachmentKey = "A",
+  contentFingerprint = "v1",
+): RequestContextSnapshot {
+  return {
+    itemID,
+    sourceID: `zotero:1:PAPER:${attachmentKey}`,
+    contentFingerprint,
+    source: {
+      libraryID: 1,
+      itemKey: "PAPER",
+      attachmentKey,
+      standaloneAttachment: false,
+    },
+    attachmentID: attachmentKey === "A" ? 21 : 22,
+    paperTitle: "Paper",
+    capturedAt: "2026-10-01T00:00:00Z",
+    annotations: [],
+    warnings: [],
+  };
+}
+
 function deferNextSnapshotRead(repository: SessionHistoryRepository) {
   const read = repository.readSessionSnapshot.bind(repository);
   let release!: () => void;
@@ -189,6 +214,118 @@ function deferNextSnapshotRead(repository: SessionHistoryRepository) {
   };
   return { entered, release, read };
 }
+
+for (const active of [true, false])
+  for (const mode of ["disabled", "prompts-only"] as const)
+    test(`${active ? "active" : "inactive"} answer is not written after a switch to ${mode} during a snapshot read`, async () => {
+      const prefs = {
+        privacySavePromptsOnly: false,
+        saveDocumentSessions: true,
+      };
+      const { service, globals, repository, fileOps } = createService(prefs);
+      const itemID = 8931;
+      const paper = { itemID, mode: "codex_cli" as const, paperTitle: "Paper" };
+      let sessionId = "";
+      let gate: ReturnType<typeof deferNextSnapshotRead> | undefined;
+      try {
+        sessionId = (
+          await service.persistUserMessage({ ...paper, text: "Question" })
+        ).sessionId;
+        if (!active) await service.startNewSessionDraft(paper);
+        const before = new Map(fileOps.files);
+        gate = deferNextSnapshotRead(repository);
+        const pending = service.persistAssistantTurn({
+          ...paper,
+          sessionId,
+          success: true,
+          assistantText: "Private answer",
+        });
+        await gate.entered;
+        prefs.saveDocumentSessions = mode !== "disabled";
+        prefs.privacySavePromptsOnly = mode === "prompts-only";
+        gate.release();
+        assert.equal(await pending, undefined);
+        assert.deepEqual(fileOps.files, before);
+        if (active)
+          assert.equal(
+            messageStore.listRaw(sessionId).at(-1)?.text,
+            "Private answer",
+          );
+      } finally {
+        gate?.release();
+        messageStore.clear(sessionId);
+        sessionStore.reset(itemID);
+        globals.restore();
+      }
+    });
+
+for (const setting of [
+  "privacySavePromptsOnly",
+  "privacyRedactLocalFilePaths",
+] as const)
+  test(`enabling ${setting} during repository preparation cancels both snapshot and index writes`, async () => {
+    const prefs = {
+      privacySavePromptsOnly: false,
+      privacyRedactLocalFilePaths: false,
+    };
+    const { service, globals, fileOps } = createService(prefs);
+    const itemID = 8932;
+    const paper = { itemID, mode: "codex_cli" as const, paperTitle: "Paper" };
+    let sessionId = "";
+    try {
+      sessionId = (
+        await service.persistUserMessage({ ...paper, text: "Question" })
+      ).sessionId;
+      const before = new Map(fileOps.files);
+      const ensure = fileOps.ensureDirectory.bind(fileOps);
+      fileOps.ensureDirectory = async (path) => {
+        await ensure(path);
+        prefs[setting] = true;
+      };
+      const saved = await service.persistAssistantTurn({
+        ...paper,
+        sessionId,
+        success: true,
+        assistantText: "Private answer",
+      });
+      assert.equal(prefs[setting], true);
+      assert.equal(saved, undefined);
+      assert.deepEqual(fileOps.files, before);
+    } finally {
+      messageStore.clear(sessionId);
+      sessionStore.reset(itemID);
+      globals.restore();
+    }
+  });
+
+test("a late callback in prompts-only mode leaves a previously saved full conversation intact", async () => {
+  const { service, globals, repository, fileOps } = createService({
+    privacySavePromptsOnly: true,
+  });
+  const itemID = 8933;
+  const snapshot = buildSavedSnapshot(itemID);
+  try {
+    await repository.saveSessionSnapshot({
+      paperItemID: itemID,
+      paperTitle: "Paper",
+      snapshot,
+    });
+    const before = new Map(fileOps.files);
+    const saved = await service.persistAssistantTurn({
+      itemID,
+      sessionId: snapshot.sessionId,
+      paperTitle: "Paper",
+      mode: "codex_cli",
+      success: true,
+      assistantText: "Private answer",
+      resumeSessionId: "new-thread",
+    });
+    assert.equal(saved, undefined);
+    assert.deepEqual(fileOps.files, before);
+  } finally {
+    globals.restore();
+  }
+});
 
 test("drawing source reopens with its assistant turn only when answer history is enabled", async () => {
   for (const promptsOnly of [false, true]) {
@@ -529,6 +666,7 @@ test("logical request Retry groups attempts and ignores delayed terminal callbac
       mode: "codex_cli",
       paperTitle: "Paper",
       text: "Explain the result",
+      requestContext: pdfContext(itemID),
       turnId: "stable-turn",
       responseLength: "short",
     });
@@ -583,10 +721,13 @@ test("logical request Retry groups attempts and ignores delayed terminal callbac
       1,
     );
     assert.ok(!messages.some((message) => message.text === "Late failure"));
-    assert.doesNotMatch(
-      buildSessionContinuity({ sessionId: session.sessionId }).text,
-      /Safe failure|Late failure/,
-    );
+    const continuity = buildSessionContinuity({
+      sessionId: session.sessionId,
+      sourceID: pdfContext(itemID).sourceID,
+      sourceFingerprint: "v1",
+    });
+    assert.match(continuity.text, /Final answer/);
+    assert.doesNotMatch(continuity.text, /Safe failure|Late failure/);
   } finally {
     sessionStore.reset(itemID);
     globals.restore();
@@ -743,6 +884,7 @@ test("answer and edit forks preserve exact prefixes and never copy provider bind
       mode: "codex_cli",
       paperTitle: "Paper",
       text: "Second question",
+      requestContext: pdfContext(itemID, "A", "pdf-v1"),
     });
     await service.persistAssistantTurn({
       itemID,
@@ -932,6 +1074,7 @@ test("new continuity, pin and summary metadata follows all history modes", async
         mode: "codex_cli",
         paperTitle: "Paper",
         text: "User definition keeps its meaning",
+        requestContext: pdfContext(itemID),
       });
       await service.persistAssistantTurn({
         itemID,
@@ -969,6 +1112,7 @@ test("new continuity, pin and summary metadata follows all history modes", async
       const stored = [...fileOps.files.values()].join("\n");
       const continuity = buildSessionContinuity({
         sessionId: session.sessionId,
+        sourceID: pdfContext(itemID).sourceID,
         sourceFingerprint: "v1",
       });
       if (mode === "full") {
@@ -984,6 +1128,7 @@ test("new continuity, pin and summary metadata follows all history modes", async
         );
         const bounded = buildSessionContinuity({
           sessionId: session.sessionId,
+          sourceID: pdfContext(itemID).sourceID,
           sourceFingerprint: "v1",
           maxChars: 150,
         });
@@ -1001,11 +1146,450 @@ test("new continuity, pin and summary metadata follows all history modes", async
       assert.ok(
         buildSessionContinuity({
           sessionId: session.sessionId,
+          sourceID: pdfContext(itemID).sourceID,
           sourceFingerprint: "v1",
           maxChars: 30,
         }).text.length <= 30,
       );
     } finally {
+      sessionStore.reset(itemID);
+      globals.restore();
+    }
+  }
+});
+
+test("continuity isolates attachments, PDF revisions, unbound history, pins and old summaries in a branch", async () => {
+  const { service, globals } = createService({ privacySavePromptsOnly: false });
+  const itemID = 8120;
+  const paper = { itemID, mode: "codex_cli" as const, paperTitle: "Paper" };
+  const ids = new Set<string>();
+  try {
+    const a = pdfContext(itemID);
+    const b = pdfContext(itemID, "B");
+    const scope = { itemID, sourceID: a.sourceID, sourceFingerprint: "v1" };
+    for (const [label, requestContext] of [
+      ["SIBLING", b],
+      ["REPLACED", pdfContext(itemID, "A", "old")],
+      ["UNKNOWN", undefined],
+      ["CURRENT", a],
+    ] as const) {
+      const session = await service.persistUserMessage({
+        ...paper,
+        requestContext,
+        text: `${label} question`,
+      });
+      ids.add(session.sessionId);
+      await service.persistAssistantTurn({
+        ...paper,
+        sessionId: session.sessionId,
+        assistantText: `${label} answer`,
+        success: true,
+      });
+      for (const message of messageStore.listRaw(session.sessionId).slice(-2))
+        await service.togglePin({ ...paper, messageId: message.id });
+    }
+    const sessionId = sessionStore.get(itemID)?.sessionId;
+    assert.ok(sessionId);
+    const last = messageStore.listRaw(sessionId).at(-1);
+    assert.ok(last);
+    const current = service.getContinuityContext(scope);
+    assert.equal(current.includedTurns, 1);
+    assert.equal(current.includedPins, 2);
+    assert.equal(current.omitted, 3);
+    assert.match(current.text, /CURRENT question\nassistant: CURRENT answer/);
+    assert.doesNotMatch(current.text, /SIBLING|REPLACED|UNKNOWN/);
+    await service.setSummary({
+      ...paper,
+      basedOnMessageId: last.id,
+      sourceFingerprint: "v1",
+      text: "CURRENT recap",
+    });
+    assert.equal(service.getContinuityContext(scope).usedSummary, true);
+    const sibling = service.getContinuityContext({
+      ...scope,
+      sourceID: b.sourceID,
+    });
+    assert.equal(sibling.usedSummary, false);
+    assert.match(sibling.text, /SIBLING answer/);
+    assert.doesNotMatch(sibling.text, /CURRENT|REPLACED|UNKNOWN/);
+    const legacy = sessionStore.get(itemID)?.summary;
+    assert.ok(legacy);
+    delete legacy.sourceID;
+    assert.equal(service.getContinuityContext(scope).usedSummary, false);
+    const branch = await service.forkSession({
+      ...paper,
+      sessionId,
+      messageId: last.id,
+      kind: "answer",
+    });
+    ids.add(branch.sessionId);
+    const retained = service.getContinuityContext(scope);
+    assert.equal(retained.includedPins, 2);
+    assert.doesNotMatch(retained.text, /SIBLING|REPLACED|UNKNOWN/);
+    assert.equal(
+      service.getContinuityContext({ ...scope, sourceFingerprint: "new" }).text,
+      "",
+    );
+  } finally {
+    for (const id of ids) messageStore.clear(id);
+    sessionStore.reset(itemID);
+    globals.restore();
+  }
+});
+
+test("local continuity survives a sync-only version bump without accepting a sibling or updated PDF", async () => {
+  const { service, globals } = createService({ privacySavePromptsOnly: false });
+  const itemID = 8125;
+  const paper = { itemID, mode: "codex_cli" as const, paperTitle: "Paper" };
+  const metadata = "574982:1788622743528:2026-09-05 15:39:03";
+  const original = pdfContext(itemID, "A", "577:" + metadata);
+  const synced = pdfContext(itemID, "A", "582:" + metadata);
+  const samePDF = {
+    itemID,
+    sourceID: synced.sourceID,
+    sourceFingerprint: synced.contentFingerprint,
+  };
+  const changed = [
+    { ...samePDF, sourceID: pdfContext(itemID, "B").sourceID },
+    {
+      ...samePDF,
+      sourceFingerprint: "582:574983:1788622743528:2026-09-05 15:39:03",
+    },
+    {
+      ...samePDF,
+      sourceFingerprint: "582:unknown:1788622743528:2026-09-05 15:39:03",
+    },
+  ];
+  let sessionId = "";
+  try {
+    const session = await service.persistUserMessage({
+      ...paper,
+      text: "Bound question",
+      requestContext: original,
+    });
+    sessionId = session.sessionId;
+    await service.persistAssistantTurn({
+      ...paper,
+      sessionId,
+      assistantText: "Bound answer",
+      success: true,
+    });
+    const [user, answer] = messageStore.listRaw(sessionId);
+    await service.togglePin({ ...paper, messageId: user.id });
+    const before = service.getContinuityContext(samePDF);
+    assert.equal(before.includedTurns, 1);
+    assert.equal(before.includedPins, 1);
+    assert.match(before.text, /Bound answer/);
+    await service.setSummary({
+      ...paper,
+      text: "Bound recap",
+      basedOnMessageId: answer.id,
+      sourceFingerprint: original.contentFingerprint,
+    });
+    const after = service.getContinuityContext(samePDF);
+    assert.equal(after.usedSummary, true);
+    assert.equal(after.includedTurns, 0);
+    assert.match(after.text, /Bound recap/);
+    for (const scope of changed)
+      assert.equal(service.getContinuityContext(scope).text, "");
+    const summary = sessionStore.get(itemID)?.summary;
+    assert.ok(summary && answer.requestContext);
+    // Persisted data can predate fingerprints or have malformed fields.
+    // A one-element array would stringify to a valid fingerprint.
+    for (const invalid of [undefined, [original.contentFingerprint], 42]) {
+      Object.assign(summary, { sourceFingerprint: invalid });
+      assert.equal(service.getContinuityContext(samePDF).usedSummary, false);
+      summary.sourceFingerprint = original.contentFingerprint;
+      Object.assign(answer.requestContext, { contentFingerprint: invalid });
+      const malformed = service.getContinuityContext(samePDF);
+      assert.equal(malformed.usedSummary, false);
+      assert.equal(malformed.includedTurns, 0);
+      answer.requestContext.contentFingerprint = original.contentFingerprint;
+    }
+  } finally {
+    messageStore.clear(sessionId);
+    sessionStore.reset(itemID);
+    globals.restore();
+  }
+});
+
+test("symbol search distinguishes T from t, model and train while prose search still folds case", async () => {
+  const { service, globals } = createService({ privacySavePromptsOnly: false });
+  const itemID = 8126;
+  const paper = { itemID, mode: "codex_cli" as const, paperTitle: "Paper" };
+  let sessionId = "";
+  try {
+    for (const text of [
+      "The trained model uses T_max >= 3 and t = 1.",
+      "T > 0",
+      "𝑇 varies.",
+      "한글T기호",
+    ]) {
+      sessionId = (await service.persistUserMessage({ ...paper, text }))
+        .sessionId;
+    }
+    for (const scope of ["current", "saved"] as const) {
+      const find = async (query: string) =>
+        (await service.searchMessages({ itemID, scope, query })).map(
+          (hit) => hit.text,
+        );
+      assert.deepEqual(await find("T"), ["T > 0", "𝑇 varies.", "한글T기호"]);
+      assert.deepEqual(await find(">"), ["T > 0"]);
+      assert.equal((await find("t")).length, 1);
+      assert.equal((await find("TrAiN")).length, 1);
+    }
+  } finally {
+    messageStore.clear(sessionId);
+    sessionStore.reset(itemID);
+    globals.restore();
+  }
+});
+
+test("disabling history during a saved search prevents stale user and assistant hits", async () => {
+  const prefs = { privacySavePromptsOnly: false, saveDocumentSessions: true };
+  const { service, repository, globals } = createService(prefs);
+  const itemID = 8127;
+  const paper = { itemID, mode: "codex_cli" as const, paperTitle: "Paper" };
+  let sessionId = "";
+  try {
+    sessionId = (
+      await service.persistUserMessage({ ...paper, text: "Sensitive question" })
+    ).sessionId;
+    await service.persistAssistantTurn({
+      ...paper,
+      sessionId,
+      assistantText: "Sensitive answer",
+      success: true,
+    });
+    const read = repository.readSessionSnapshot.bind(repository);
+    repository.readSessionSnapshot = async (...args) => {
+      const result = await read(...args);
+      prefs.saveDocumentSessions = false;
+      return result;
+    };
+    const saved = await service.searchMessages({
+      itemID,
+      scope: "saved",
+      query: "Sensitive",
+    });
+    assert.deepEqual(saved, []);
+    assert.equal(
+      (
+        await service.searchMessages({
+          itemID,
+          scope: "current",
+          query: "Sensitive",
+        })
+      ).length,
+      2,
+    );
+  } finally {
+    messageStore.clear(sessionId);
+    sessionStore.reset(itemID);
+    globals.restore();
+  }
+});
+
+test("a late answer inherits the saved request and a silent callback cannot replace its source", async () => {
+  const { service, globals } = createService({ privacySavePromptsOnly: false });
+  const itemID = 8123;
+  const paper = { itemID, mode: "codex_cli" as const, paperTitle: "Paper" };
+  const requestContext = pdfContext(itemID);
+  const original = await service.persistUserMessage({
+    ...paper,
+    requestContext,
+    text: "First",
+  });
+  const sessionId = original.sessionId;
+  const draft = await service.startNewSessionDraft(paper);
+  try {
+    await service.persistAssistantTurn({
+      ...paper,
+      sessionId,
+      assistantText: "Late answer",
+      success: true,
+    });
+    await service.persistAssistantTurn({
+      ...paper,
+      sessionId,
+      suppressMessage: true,
+      attemptId: "tool",
+      requestContext: pdfContext(itemID, "B"),
+      assistantText: "Hidden",
+      success: true,
+    });
+    await service.openSavedSession({ itemID, sessionId });
+    const continuity = service.getContinuityContext({
+      itemID,
+      sourceID: requestContext.sourceID,
+      sourceFingerprint: "v1",
+    });
+    assert.equal(continuity.text, "user: First\nassistant: Late answer");
+  } finally {
+    messageStore.clear(sessionId);
+    messageStore.clear(draft.sessionId);
+    sessionStore.reset(itemID);
+    globals.restore();
+  }
+});
+
+test("a retry after a different turn stays with the original selection and uses the latest successful answer", async () => {
+  const { service, globals } = createService({ privacySavePromptsOnly: false });
+  const itemID = 8121;
+  const requestContext = pdfContext(itemID);
+  const paper = { itemID, mode: "codex_cli" as const, paperTitle: "Paper" };
+  try {
+    const session = await service.persistUserMessage({
+      ...paper,
+      requestContext,
+      text: "First",
+    });
+    const sessionId = session.sessionId;
+    const turnId = session.lastTurnId;
+    assert.ok(turnId);
+    await service.persistAssistantTurn({
+      ...paper,
+      sessionId,
+      assistantText: "Old answer",
+      success: true,
+    });
+    await service.persistUserMessage({
+      ...paper,
+      requestContext,
+      text: "Second",
+    });
+    await service.persistAssistantTurn({
+      ...paper,
+      sessionId,
+      assistantText: "Second answer",
+      success: true,
+    });
+    const retry = await service.startRetry({ ...paper, turnId });
+    await service.persistAssistantTurn({
+      ...paper,
+      sessionId,
+      turnId,
+      attemptId: retry.attempt.id,
+      assistantText: "New answer",
+      success: true,
+    });
+    const result = service.getContinuityContext({
+      itemID,
+      sourceID: requestContext.sourceID,
+      sourceFingerprint: "v1",
+    });
+    assert.equal(result.includedTurns, 2);
+    assert.equal(
+      result.text,
+      "user: Second\nassistant: Second answer\n\nuser: First\nassistant: New answer",
+    );
+  } finally {
+    const session = sessionStore.get(itemID);
+    if (session) messageStore.clear(session.sessionId);
+    sessionStore.reset(itemID);
+    globals.restore();
+  }
+});
+
+test("reading presets use the passage in titles, pins, search and continuity while the exact retry and drawing remain available", async () => {
+  for (const promptsOnly of [false, true]) {
+    const { service, globals, repository } = createService({
+      privacySavePromptsOnly: promptsOnly,
+    });
+    const itemID = 8122;
+    const requestContext = {
+      ...pdfContext(itemID),
+      pageIndex: 2,
+      pageLabel: "iii",
+      selectedText: `입력 텐서 ${"within ".repeat(48)}참조 용어`,
+    };
+    const text = buildReaderActionQuestion("explain").question;
+    const paper = { itemID, mode: "codex_cli" as const, paperTitle: "Paper" };
+    const scope = {
+      itemID,
+      sourceID: requestContext.sourceID,
+      sourceFingerprint: "v1",
+    };
+    try {
+      const session = await service.persistUserMessage({
+        ...paper,
+        requestContext,
+        text,
+      });
+      const sessionId = session.sessionId;
+      const assistantText = [
+        "Before",
+        "```pp-draw",
+        "caption Tensor transform",
+        "slider t 0 1 0.1 0.4 Scale factor",
+        `<svg viewBox='0 0 20 20'>${" ".repeat(25000)}<text>RAW_PRIVATE</text></svg>`,
+        "```",
+        "After",
+      ].join("\n");
+      await service.persistAssistantTurn({
+        ...paper,
+        sessionId,
+        assistantText,
+        success: true,
+      });
+      const records = messageStore.listRaw(sessionId);
+      for (const message of records)
+        await service.togglePin({ ...paper, messageId: message.id });
+      const saved = await repository.readSessionSnapshot(itemID, sessionId);
+      assert.ok(saved);
+      assert.match(saved.title, /p\. iii.*입력 텐서/);
+      assert.equal(saved.messages?.[0].text, text);
+      assert.equal(saved.messages?.[0].request?.question, text);
+      assert.equal(
+        saved.messages?.[1]?.text,
+        promptsOnly ? undefined : assistantText,
+      );
+      assert.ok(saved.pins);
+      assert.match(saved.pins[0].text, /입력 텐서/);
+      assert.doesNotMatch(JSON.stringify(saved.pins), /RAW_PRIVATE/);
+      if (!promptsOnly) assert.match(saved.pins[1].text, /Tensor transform/);
+      const continuity = service.getContinuityContext(scope);
+      assert.equal(continuity.includedTurns, 1);
+      assert.match(continuity.text, /입력 텐서/);
+      assert.doesNotMatch(
+        continuity.text,
+        /RAW_PRIVATE|Explain the selected passage/,
+      );
+      if (promptsOnly)
+        assert.doesNotMatch(continuity.text, /Before|Tensor transform|After/);
+      else
+        assert.match(
+          continuity.text,
+          /Before.*Tensor transform.*Scale factor.*After/s,
+        );
+      for (const scope of ["current", "saved"] as const) {
+        const search = (query: string) =>
+          service.searchMessages({ itemID, query, scope });
+        const hits = await search("참조 용어");
+        assert.equal(hits.length, 1);
+        assert.match(hits[0].text, /참조 용어/);
+        assert.ok(hits[0].text.length <= 160);
+        assert.equal((await search("Explain the selected passage")).length, 0);
+        assert.equal((await search("RAW_PRIVATE")).length, 0);
+        assert.equal(
+          (await search("Scale factor")).length,
+          promptsOnly ? 0 : 1,
+        );
+      }
+      messageStore.clear(sessionId);
+      sessionStore.reset(itemID);
+      await service.openSavedSession({ itemID, sessionId });
+      assert.match(service.getContinuityContext(scope).text, /입력 텐서/);
+      assert.ok(session.lastTurnId);
+      const retry = await service.startRetry({
+        ...paper,
+        turnId: session.lastTurnId,
+      });
+      assert.equal(retry.request.question, text);
+      assert.deepEqual(retry.request.requestContext, requestContext);
+    } finally {
+      const session = sessionStore.get(itemID);
+      if (session) messageStore.clear(session.sessionId);
       sessionStore.reset(itemID);
       globals.restore();
     }

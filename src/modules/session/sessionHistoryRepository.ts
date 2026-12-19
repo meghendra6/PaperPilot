@@ -204,6 +204,8 @@ function isSessionHistorySnapshot(
       (isPlainObject(value.summary) &&
         typeof value.summary.text === "string" &&
         typeof value.summary.basedOnMessageId === "string" &&
+        (value.summary.sourceID === undefined ||
+          typeof value.summary.sourceID === "string") &&
         typeof value.summary.sourceFingerprint === "string" &&
         value.summary.author === "model"))
   );
@@ -635,6 +637,7 @@ export class SessionHistoryRepository {
     paperItemID: number;
     paperTitle: string;
     snapshot: SessionHistorySnapshot;
+    shouldSave?: () => boolean;
   }) {
     // Check disk even when the index is cached, before changing the snapshot.
     await this.assertWritablePaperIndex(params.paperItemID);
@@ -676,6 +679,9 @@ export class SessionHistoryRepository {
     updatedEntries.set(snapshot.sessionId, toSessionEntry(snapshot));
 
     await this.ensurePaperDirectories(params.paperItemID);
+    // Preferences can change during validation and directory preparation.
+    // Once the snapshot write starts, finish its matching index update.
+    if (params.shouldSave && !params.shouldSave()) return false;
     await this.fileOps.writeTextAtomic(
       this.getSessionSnapshotPath(params.paperItemID, snapshot.sessionId),
       JSON.stringify(snapshot, null, 2),
@@ -687,6 +693,7 @@ export class SessionHistoryRepository {
       paperTitle,
       sessions: sortSessionEntries([...updatedEntries.values()]),
     });
+    return true;
   }
 
   async deleteSession(itemID: number, sessionId: string) {

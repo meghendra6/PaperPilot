@@ -39,6 +39,8 @@ export interface FigureLocatorHints {
 export interface FigureKeyPoint {
   text: string;
   basis: FigureEvidenceBasis;
+  /** Candidate passage only. The local PDF verifier owns matching and location. */
+  quote?: string;
 }
 
 export interface FigureExplanation {
@@ -50,6 +52,8 @@ export interface FigureExplanation {
   keyPoints: FigureKeyPoint[];
   paperContext: string;
   caveats: string[];
+  /** One bounded pp-draw body without Markdown fences. */
+  drawing?: string;
 }
 
 export interface FigureTurn {

@@ -288,7 +288,13 @@ test("Clear cards confirms and persists, and tools expose their expanded state",
 
 test("the draft card does not expose internal attachment IDs", () => {
   assert.doesNotMatch(readerPaneSource, /PDF \$\{context\.attachmentID/);
-  assert.match(readerPaneSource, /formatDraftSourceLabel\(\{/);
+  const scope = readFileSync(
+    join(process.cwd(), "src", "modules", "ui", "readingScope.ts"),
+    "utf8",
+  );
+  assert.match(readerPaneSource, /installReadingScope\(\{/);
+  assert.match(scope, /getField\?\.\("title"\)/);
+  assert.doesNotMatch(scope, /\$\{[^}]*attachmentID/);
 });
 
 test("a rerender keeps an unread new-response prompt and an empty transcript drops it", () => {

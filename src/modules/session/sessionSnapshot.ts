@@ -11,6 +11,7 @@ import {
 import { getPref } from "../../utils/prefs";
 import { redactPersistenceFields } from "../workspace/redaction";
 import { buildSessionTitle } from "./sessionTitle";
+import { readingMessageText } from "./readingText";
 import type { PaperSession } from "./types";
 import { migrateDiscoveryResult } from "../discovery/parser";
 import {
@@ -533,7 +534,7 @@ function getSnapshotTitle(
   const firstUserMessage = messages.find((message) => message.role === "user");
   if (firstUserMessage?.text?.trim()) {
     return buildSessionTitle(
-      firstUserMessage.text,
+      readingMessageText(firstUserMessage).replace(/\n“(.+)”$/, " · $1"),
       new Date(session.createdAt),
     );
   }

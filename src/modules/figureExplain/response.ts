@@ -1,4 +1,9 @@
 import { tryParseFirstJsonObject } from "../ai/jsonCandidates";
+import {
+  CHAT_DRAWING_BUDGET,
+  drawingCost,
+  parseChatDrawing,
+} from "../message/chatDrawing";
 import { FIGURE_EVIDENCE_BASES, FIGURE_KINDS, FIGURE_LIMITS } from "./prompt";
 import type {
   FigureEvidenceBasis,
@@ -45,7 +50,16 @@ function normalizeKeyPoints(value: unknown): FigureKeyPoint[] {
           ? (entry as Record<string, unknown>)
           : { text: entry };
       const text = boundedText(record.text, FIGURE_LIMITS.item);
-      return text ? { text, basis: normalizeBasis(record.basis) } : undefined;
+      if (!text) return undefined;
+      const basis = normalizeBasis(record.basis);
+      // An overlong passage must never acquire a match by being truncated.
+      const quote =
+        basis === "paper-text" &&
+        typeof record.quote === "string" &&
+        record.quote.length <= FIGURE_LIMITS.quote
+          ? record.quote.trim()
+          : "";
+      return { text, basis, ...(quote ? { quote } : {}) };
     })
     .filter((entry): entry is FigureKeyPoint => Boolean(entry))
     .slice(0, FIGURE_LIMITS.keyPoints);
@@ -58,6 +72,12 @@ function normalizeExplanation(
   const keyPoints = normalizeKeyPoints(record.keyPoints);
   if (!summary || !keyPoints.length) return undefined;
   const label = boundedText(record.label, FIGURE_LIMITS.label);
+  const drawing =
+    typeof record.drawing === "string" &&
+    record.drawing.length <= FIGURE_LIMITS.drawing
+      ? record.drawing.trim()
+      : "";
+  const scene = drawing && parseChatDrawing(drawing);
   return {
     kind: normalizeKind(record.kind),
     label,
@@ -67,6 +87,7 @@ function normalizeExplanation(
     keyPoints,
     paperContext: boundedText(record.paperContext, FIGURE_LIMITS.paperContext),
     caveats: boundedList(record.caveats, FIGURE_LIMITS.caveats),
+    ...(scene && drawingCost(scene) <= CHAT_DRAWING_BUDGET ? { drawing } : {}),
   };
 }
 

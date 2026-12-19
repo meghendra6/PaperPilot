@@ -47,9 +47,15 @@ export interface RequestContextSnapshot {
 export function buildRequestSelection(context: RequestContextSnapshot) {
   const quoted = context.annotations.filter((entry) => entry.quote.trim());
   const single =
-    context.annotations.length === 1 ? context.annotations[0] : undefined;
+    !context.selectedText && context.annotations.length === 1
+      ? context.annotations[0]
+      : undefined;
   const pageIndex = context.pageIndex ?? single?.pageIndex;
-  const pageLabel = context.pageLabel ?? (single?.pageLabel || undefined);
+  // Older snapshots used an empty string for an unavailable label.
+  const pageLabel =
+    context.pageLabel ||
+    (pageIndex === single?.pageIndex ? single?.pageLabel : undefined) ||
+    undefined;
   const selectedText =
     context.selectedText ||
     quoted.map((entry) => entry.quote).join("\n\n") ||
@@ -63,10 +69,24 @@ export function buildRequestSelection(context: RequestContextSnapshot) {
   const comments = context.annotations
     .map((entry) => entry.comment.trim())
     .filter(Boolean);
+  // A PDF jump needs one contiguous passage. The question and retrieval
+  // still use all selected quotes, even when they span different pages.
+  const first =
+    !context.selectedText && context.annotations.length > 1
+      ? quoted[0]
+      : undefined;
   return {
     selectedText,
     pageIndex,
     pageLabel,
+    sourceTarget: first
+      ? {
+          selectedText: first.quote,
+          pageIndex: first.pageIndex,
+          pageLabel: first.pageLabel || undefined,
+          firstOfMany: true,
+        }
+      : { selectedText, pageIndex, pageLabel, firstOfMany: false },
     nearbyQueries,
     retrievalQueryText: [selectedText, ...comments].filter(Boolean).join("\n"),
   };
@@ -135,7 +155,14 @@ async function availableAttachmentPath(
   return filePath;
 }
 
-/** Capture the exact reader/attachment once; never consult a later active tab. */
+export function activeReaderViewStats(reader: any) {
+  const state = reader?._state;
+  return state?.primary === false
+    ? (state.secondaryViewStats ?? state.primaryViewStats)
+    : state?.primaryViewStats;
+}
+
+/** Capture the exact reader/attachment once, without consulting a later active tab. */
 export async function captureRequestContext(params: {
   itemID: number;
   attachmentID?: number;
@@ -154,20 +181,30 @@ export async function captureRequestContext(params: {
   const readerMatches =
     params.attachmentID === undefined ||
     params.attachmentID === readerAttachmentID;
-  const selection = readerMatches
+  // An explicit scope can still use the reader to identify the PDF. Its live
+  // popup and current page belong only to a request following the selection.
+  const followSelection =
+    readerMatches &&
+    params.selectedText === undefined &&
+    !params.annotationIDs?.length &&
+    params.pageIndex === undefined &&
+    !params.pageLabel;
+  const selection = followSelection
     ? params.reader?._internalReader?._lastView?._selectionPopup?.annotation
     : undefined;
-  const stats = readerMatches
-    ? params.reader?._state?.primaryViewStats
+  const stats = followSelection
+    ? activeReaderViewStats(params.reader)
     : undefined;
   const capturedSelectionText =
     typeof selection?.text === "string" ? selection.text : undefined;
   const capturedPageIndex = pageIndex(
     params.pageIndex ?? selection?.position?.pageIndex ?? stats?.pageIndex,
   );
-  const capturedPageLabel = String(
-    params.pageLabel ?? selection?.pageLabel ?? stats?.pageLabel ?? "",
-  );
+  const viewLabel =
+    capturedPageIndex === stats?.pageIndex ? stats?.pageLabel : undefined;
+  const capturedPageLabel =
+    String(params.pageLabel || selection?.pageLabel || viewLabel || "") ||
+    undefined;
   const requested = await readSourceItem(params.itemID, params.signal);
   if (!requested)
     throw new Error("The requested paper is no longer available.");
@@ -339,9 +376,14 @@ export function matchesRequestContentFingerprint(
   current: string,
   saved: string,
 ) {
+  // Older snapshots may lack this field. Avoid coercing malformed JSON
+  // values to strings in the revision regex.
   return (
-    current === saved ||
-    requestContentRevision(current) === requestContentRevision(saved)
+    typeof current === "string" &&
+    typeof saved === "string" &&
+    current.length > 0 &&
+    (current === saved ||
+      requestContentRevision(current) === requestContentRevision(saved))
   );
 }
 
@@ -547,6 +589,7 @@ export async function prepareRunInput(params: {
     const { buildSessionContinuity } = await import("../session/continuity");
     files["conversation-context.md"] = buildSessionContinuity({
       sessionId: params.sessionId,
+      sourceID: context.sourceID,
       sourceFingerprint: context.contentFingerprint,
     }).text;
     files["CONTEXT_INDEX.md"] +=
