@@ -39,7 +39,11 @@ The reader opens with chat in focus. **Paper overview** runs Research brief. **T
 
 During a conversation, **Resume** shows the last question and passage with links to the recorded PDF page and answer when available. The page records where you asked a question. **Summarize chat** creates a short recap of concepts and open questions unless history is set to prompts-only.
 
-Draft the next question while a response runs, inspect/remove attached selection context, choose short/default/detailed answers, and open **/ Actions** for Explain, Summarize, Translate and Critique. Search current or saved conversations for the current paper; jumping to a result can reveal messages outside the visible history window.
+Draft the next question while a response runs, inspect/remove attached selection context, choose short/default/detailed answers, and open **/ Actions** for Explain, Summarize, Translate, Critique and Draw. Search current or saved conversations for the current paper; jumping to a result can reveal messages outside the visible history window.
+
+Ask in chat, “Show how changing the width of the kernel shifts the weights. Let me adjust it.” The engine can combine freeform vector drawings, curves, labels and layers with math and citations. It can add sliders or reveal a process step by step. Type `/draw` and press Enter for an editable prompt, or choose **Draw** under a passage explanation. Drag a 3D tensor to turn it or use the arrow keys on **Rotate**. Choose **Expand** to enlarge a drawing and **Pen** to mark it locally until you close the view.
+
+Check AI illustrations and example values against the paper. The viewer blocks scripts and external resources. If a drawing cannot be displayed, inspect its source or ask for a redraw. Full history restores drawings at their initial settings. Copy and Zotero notes preserve the drawing instructions as text.
 
 A submitted question keeps its exact PDF source and execution settings. Retry adds an attempt to that question; **More** offers editing in a separate conversation, branching from an answer, pinning context, a previewed Zotero note, and a comparison question for a chosen project. PDF citation buttons use local quote matching and recheck the source before navigation. A matched location is not a guarantee that the claim is true.
 
@@ -109,7 +113,7 @@ See [`docs/manual-qa.md`](./docs/manual-qa.md) for the current runtime checklist
 
 Select text in the PDF for **Explain**, **Translate** and **Ask AI**. Open **⋯** for **Summarize**, **Trace concept** (the earliest definition found and important uses), **Show evidence** (support and limitations for a claim) and **Find prior work**.
 
-**Explain** starts with the meaning and role of a term, sentence, paragraph, equation or result. Use **Simpler**, **Example**, **Math** or **Evidence** below the latest explanation to ask about the same passage while keeping your draft and any new selection. Right-click a text annotation to ask, summarize or explain.
+**Explain** starts with the meaning and role of a term, sentence, paragraph, equation or result. Use **Simpler**, **Example**, **Math**, **Evidence** or **Draw** below the latest explanation to ask about the same passage while keeping your draft and any new selection. Right-click a text annotation to ask, summarize or explain.
 
 Select a word or short phrase in a PDF and click **Naver Dictionary**. A separate, modeless Zotero dictionary window shows the matching headword, pronunciation symbols, up to three meanings, and the dictionary source. Inflected words can show their dictionary headword. Keep reading the PDF while the window is open; another lookup updates the same window. Close with **Esc** or **Close dictionary**. **More on Naver** opens the source only when clicked. This online lookup sends only the selected query, starts no AI run, and does not save results to Paper Pilot history. The button accepts up to 80 characters and 8 words. It uses Naver's internal search response, which may change; failures and missing matches are shown in place with a retry option for failures.
 

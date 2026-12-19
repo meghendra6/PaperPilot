@@ -139,6 +139,7 @@ export type FluentMessageId =
   | 'reader-action-annotation-summarize'
   | 'reader-action-ask-ai'
   | 'reader-action-dictionary'
+  | 'reader-action-draw'
   | 'reader-action-explain'
   | 'reader-action-explain-figure'
   | 'reader-action-find-prior-work'

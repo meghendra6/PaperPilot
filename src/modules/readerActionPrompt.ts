@@ -3,6 +3,7 @@ import { normalizeResponseLanguage } from "./translation/responseLanguage";
 
 export type ReaderActionName =
   | "explain"
+  | "draw"
   | "trace-concept"
   | "show-evidence"
   | "summarize"
@@ -77,6 +78,12 @@ export function buildReaderActionQuestion(
     case "explain":
     case "annotation-explain":
       return { question: EXPLAIN, autoSubmit: true };
+    case "draw":
+      return {
+        question:
+          "Draw a visual explanation of the selected passage or the main idea of this paper. Choose the most useful form and add interaction where it helps.",
+        autoSubmit: false,
+      };
     case "trace-concept":
       return { question: TRACE_CONCEPT, autoSubmit: true };
     case "show-evidence":

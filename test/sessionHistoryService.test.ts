@@ -190,6 +190,51 @@ function deferNextSnapshotRead(repository: SessionHistoryRepository) {
   return { entered, release, read };
 }
 
+test("drawing source reopens with its assistant turn only when answer history is enabled", async () => {
+  for (const promptsOnly of [false, true]) {
+    const { service, globals, fileOps } = createService({
+      privacySavePromptsOnly: promptsOnly,
+    });
+    const itemID = 9821;
+    let sessionId: string | undefined;
+    try {
+      const paper = { itemID, mode: "codex_cli" as const, paperTitle: "Paper" };
+      const session = await service.persistUserMessage({
+        ...paper,
+        text: "Show its shape",
+      });
+      sessionId = session.sessionId;
+      const answerMarkdown =
+        "Input $X$\n\n```pp-draw\ncaption Input shape\ntensor B | T | D\n```";
+      await service.persistAssistantTurn({
+        ...paper,
+        sessionId,
+        success: true,
+        assistantText: JSON.stringify({
+          paperpilotChatVersion: 1,
+          answerMarkdown,
+          citationCandidates: [],
+        }),
+      });
+      assert.equal(
+        [...fileOps.files.values()].some((data) => data.includes("pp-draw")),
+        !promptsOnly,
+      );
+      messageStore.clear(sessionId);
+      sessionStore.reset(itemID);
+      assert.ok(await service.openSavedSession({ itemID, sessionId }));
+      assert.deepEqual(
+        messageStore.list(sessionId).map((m) => m.text),
+        promptsOnly ? ["Show its shape"] : ["Show its shape", answerMarkdown],
+      );
+    } finally {
+      if (sessionId) messageStore.clear(sessionId);
+      sessionStore.reset(itemID);
+      globals.restore();
+    }
+  }
+});
+
 test("a delayed pin save cannot overwrite a completed assistant turn", async () => {
   const { service, globals, repository } = createService({
     privacySavePromptsOnly: false,

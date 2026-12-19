@@ -6,6 +6,7 @@ export const SLASH_COMMANDS = [
   "summarize",
   "translate",
   "critique",
+  "draw",
 ] as const satisfies readonly ReaderActionName[];
 export type SlashCommand = (typeof SLASH_COMMANDS)[number];
 

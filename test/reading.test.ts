@@ -260,10 +260,10 @@ test("one-click explanations and their follow-ups require a passage and never re
   const actions = readingFollowUps(explain, snapshot);
   assert.deepEqual(
     actions.map(([label]) => label),
-    ["Simpler", "Example", "Math", "Evidence"],
+    ["Simpler", "Example", "Math", "Evidence", "Draw"],
   );
   for (const [, prompt] of actions) {
-    assert.equal(readingFollowUps(prompt, snapshot).length, 3);
+    assert.equal(readingFollowUps(prompt, snapshot).length, 4);
     assert.ok(
       !readingFollowUps(prompt, snapshot).some(([, text]) => text === prompt),
     );

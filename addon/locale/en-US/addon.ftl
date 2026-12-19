@@ -12,6 +12,7 @@ dictionary-retry = Retry
 dictionary-close = Close dictionary
 reader-action-find-prior-work = Find prior work
 reader-action-more = More selection actions
+reader-action-draw = Draw
 reader-action-trace-concept = Trace concept
 reader-action-show-evidence = Show evidence
 reader-action-summarize = Summarize
