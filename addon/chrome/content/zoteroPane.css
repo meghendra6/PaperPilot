@@ -849,8 +849,9 @@
 .pp-message-wrapper {
   width: 100%;
   display: flex;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 96px;
+  /* The transcript already limits mounted messages. Keep their actual
+     heights so offscreen estimates cannot move the scroll position. */
+  flex: 0 0 auto;
   user-select: text;
   -webkit-user-select: text;
 }

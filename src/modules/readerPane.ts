@@ -242,13 +242,13 @@ import {
 } from "./ui/chatComposerSizing";
 import {
   captureChatPosition,
-  clearChatNewResponse,
   hasChatNewResponse,
   jumpToChatMessage,
   isChatFollowingLatest,
   disposeChatTranscriptWindow,
   notifyChatTranscriptUpdate,
   renderChatTranscriptWindow,
+  showChatLatest,
 } from "./ui/chatTranscriptWindow";
 import { createCollapsibleSection } from "./ui/collapsibleSection";
 import { registerItemBridge } from "./ui/itemBridgeRegistry";
@@ -6267,17 +6267,11 @@ function renderMessageHistory(
   // The rebuilt window clears the prompt, so remember whether it was unread.
   const hadNewResponse = hasChatNewResponse(chatMessages);
 
-  if (!messages.length) {
-    disposeChatTranscriptWindow(chatMessages);
-    clearChatNewResponse(chatMessages);
-    chatMessages.replaceChildren();
-    renderHelpState(chatMessages, title, onOverview, onMap);
-    return;
-  }
-
-  const position = isChatFollowingLatest(chatMessages)
-    ? undefined
-    : captureChatPosition(chatMessages);
+  // Register even an empty transcript so the first live turn can follow.
+  const position =
+    !messages.length || isChatFollowingLatest(chatMessages)
+      ? undefined
+      : captureChatPosition(chatMessages);
   const window = renderChatTranscriptWindow({
     container: chatMessages,
     getItems: getMessages,
@@ -6310,6 +6304,10 @@ function renderMessageHistory(
       return messageElement?.parentElement || null;
     },
   });
+  if (!messages.length) {
+    renderHelpState(chatMessages, title, onOverview, onMap);
+    return;
+  }
   if (!position) return;
   // Offer "Jump to latest" only when the reading position was restored;
   // otherwise the window already shows the latest message.
@@ -6766,6 +6764,9 @@ export async function handleUserInput(
       }
     }
     renderStreamingIndicator(streamingIndicator, true);
+    // Progress can shrink the viewport before the question is appended.
+    // Follow once on send, before async preparation can yield to manual scrolling.
+    if (visibleChat) showChatLatest(chatMessages);
     // Capture one reader before any preparation; the capture validates its parent.
     // The pane records the open PDF when it renders, usually before anything
     // is selected. A typed question with only that record (or none) reads the
