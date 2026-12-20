@@ -297,14 +297,25 @@ test("the draft card does not expose internal attachment IDs", () => {
   assert.doesNotMatch(scope, /\$\{[^}]*attachmentID/);
 });
 
-test("a rerender keeps an unread new-response prompt and an empty transcript drops it", () => {
+test("a visible send follows the latest turn before the question is persisted", () => {
+  const submission = readerPaneSource.slice(
+    readerPaneSource.indexOf("export async function handleUserInput("),
+    readerPaneSource.indexOf("await persistChatDraftSubmission("),
+  );
+  assert.match(
+    submission,
+    /renderStreamingIndicator\(streamingIndicator, true\);[\s\S]*?if \(visibleChat\) showChatLatest\(chatMessages\);/,
+  );
+});
+
+test("a rerender remembers unread answers and registers even an empty transcript", () => {
   assert.match(
     readerPaneSource,
     /const hadNewResponse = hasChatNewResponse\(chatMessages\);/,
   );
   assert.match(
     readerPaneSource,
-    /disposeChatTranscriptWindow\(chatMessages\);\s*clearChatNewResponse\(chatMessages\);/,
+    /const window = renderChatTranscriptWindow\(\{[\s\S]*?if \(!messages\.length\) \{\s*renderHelpState\(chatMessages,/,
   );
   assert.match(
     readerPaneSource,

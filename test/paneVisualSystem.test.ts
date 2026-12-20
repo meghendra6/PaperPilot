@@ -302,6 +302,13 @@ test("citation chips are compact inline controls with a 24px target", () => {
   );
 });
 
+test("offscreen messages keep their measured height in the bounded transcript", () => {
+  assert.doesNotMatch(
+    rule(".pp-message-wrapper"),
+    /content-visibility:\s*auto|contain-intrinsic-size:/,
+  );
+});
+
 test("wide math and tables scroll inside the answer", () => {
   const table = rule(".pp-table");
   assert.match(table, /table-layout: auto;/);

@@ -75,6 +75,8 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 - [ ] Open or generate a session with more than 48 visible chat messages; confirm only 48 message wrappers are mounted, the earlier-message control reports how many messages are not shown, and the saved-session message count is unchanged
 - [ ] Scroll to the top and bottom boundaries of a long chat; confirm the window advances in both directions without a visible jump, then use the earlier/newer buttons with keyboard focus
 - [ ] While viewing an older chat window, send a new question; confirm the pane returns to the latest window, the new turn remains visible, and older turns stay recoverable by scrolling up
+- [ ] Send a first question, then a multiline question with Enter. Check that opening progress keeps the newest message visible and that no unread prompt appears while following the answer.
+- [ ] While waiting for an answer, scroll up with the wheel or Page Up. Confirm the answer leaves the reading position intact and **Jump to latest** returns to the end.
 - [ ] Let a short running placeholder become a long final answer; confirm the chat follows the rendered answer to the bottom instead of returning to its top
 - [ ] Select a PDF passage and run `Explain`; confirm both the submitted turn and the completed answer remain at the bottom after the persisted transcript rerenders instead of jumping to the top
 - [ ] On a completed assistant answer, activate Copy and confirm the clipboard contains the latest visible answer; a rejected clipboard write must report `Copy failed`, never `Copied!`
@@ -403,6 +405,17 @@ pre-controller cancellation ownership and terminal elapsed-time stability.
 The user confirmed that the installed popup buttons are visually distinct.
 Screenshot capture returned a blank image in this environment; dark-theme
 contrast and keyboard focus still require visual QA.
+
+### Chat submission scroll check — 2026-12-20
+
+A scripted check in Zotero 10.0.11 used isolated profiles, a 304 × 660 px
+reader pane, the fixture PDF and a local Claude-compatible test executable.
+The script exercised Send and Enter with 0, 16 and 60 prior messages, including
+a multiline question from an earlier window. With automatic following active,
+the completed answers ended at the bottom. The 60-message session kept 48
+messages mounted. In a separate step, scrolling to 150 px while waiting left
+the transcript at 150 px after completion. **Jump to latest** then reached
+the bottom and dismissed the prompt. No authenticated model was used.
 
 ### Selection Explain transcript-rerender runtime record — 2026-08-23
 

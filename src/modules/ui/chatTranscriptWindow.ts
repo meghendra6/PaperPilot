@@ -128,9 +128,9 @@ export function isChatFollowingLatest(container: HTMLElement): boolean {
 
 export function showChatLatest(container: HTMLElement): void {
   const registered = transcriptWindows.get(container);
-  if (registered) registered.showLatest();
-  else container.scrollTop = container.scrollHeight;
-  container.parentElement?.querySelector("[data-pp-new-response]")?.remove();
+  if (registered) return registered.showLatest();
+  clearChatNewResponse(container);
+  container.scrollTop = container.scrollHeight;
 }
 function findNewResponseButton(container: Element): Element | null {
   return (container.parentElement ?? container).querySelector(
@@ -254,6 +254,7 @@ export function renderChatTranscriptWindow<T>(params: {
   };
 
   const settleLatestScroll = () => {
+    suppressScroll = true;
     const scrollToBottom = () => {
       params.container.scrollTop = params.container.scrollHeight;
     };
@@ -491,13 +492,15 @@ export function renderChatTranscriptWindow<T>(params: {
   };
 
   const showLatest = () => {
-    (params.container.parentElement ?? params.container)
-      .querySelector("[data-pp-new-response]")
-      ?.remove();
-    renderRange(
-      getLatestChatTranscriptWindow(params.getItems().length, windowSize),
-      "latest",
-    );
+    // An explicit send or jump takes priority over restoring an old selection.
+    rebuildingSelection = undefined;
+    clearChatNewResponse(params.container);
+    const total = params.getItems().length;
+    if (atLatest && range.end === total) {
+      if (total || liveWrappers.length) settleLatestScroll();
+      return;
+    }
+    renderRange(getLatestChatTranscriptWindow(total, windowSize), "latest");
   };
 
   const showMessage = (
@@ -568,6 +571,14 @@ export function renderChatTranscriptWindow<T>(params: {
     suppressScroll = false;
     lastScrollTop = params.container.scrollTop;
   };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (
+      ["ArrowUp", "PageUp", "Home"].includes(event.key) ||
+      (event.shiftKey && event.key === " ")
+    )
+      interruptFollowing();
+  };
+  params.container.addEventListener("keydown", onKeyDown);
   params.container.addEventListener("wheel", interruptFollowing, {
     passive: true,
   });
@@ -583,8 +594,8 @@ export function renderChatTranscriptWindow<T>(params: {
     notifyUpdate(follow) {
       if (disposed || rendering) return;
       if (follow && atLatest) {
-        params.container.scrollTop = params.container.scrollHeight;
         clearChatNewResponse(params.container);
+        settleLatestScroll();
       } else showNewResponseButton(params.container);
     },
     prepareAppend() {
@@ -620,12 +631,14 @@ export function renderChatTranscriptWindow<T>(params: {
       );
       atLatest = true;
       updateEarlierControl();
-      params.container.scrollTop = params.container.scrollHeight;
+      clearChatNewResponse(params.container);
+      settleLatestScroll();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       params.container.removeEventListener("scroll", onScroll);
+      params.container.removeEventListener("keydown", onKeyDown);
       params.container.removeEventListener("wheel", interruptFollowing);
       params.container.removeEventListener("pointerdown", interruptFollowing);
       if (scrollFrame !== undefined) view?.cancelAnimationFrame(scrollFrame);
@@ -638,7 +651,9 @@ export function renderChatTranscriptWindow<T>(params: {
   };
 
   transcriptWindows.set(params.container, registered);
-  showLatest();
+  clearChatNewResponse(params.container);
+  // The empty reader's welcome card starts at the top even in a short pane.
+  renderRange(range, range.end ? "latest" : "preserve");
 
   return {
     showMessage,

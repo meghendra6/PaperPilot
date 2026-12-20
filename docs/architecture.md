@@ -216,6 +216,12 @@ record when needed. The full transcript remains available to session
 persistence and engine resume logic; only expensive rendered Markdown nodes are
 detached.
 
+The transcript tracks the first turn even when it starts empty. Mounted
+messages keep their measured heights. Sending a visible question returns to
+the latest window after the progress controls resize the pane. The transcript
+follows answer layout through the next two animation frames unless the reader
+scrolls away. A reader who scrolls up can use **Jump to latest** to resume.
+
 Run events refresh pane state on every lifecycle change. While a run is
 active they skip the transcript rebuild, because the live answer bubble is
 not stored until the run finishes. A rebuild restores a scrolled-up reading
