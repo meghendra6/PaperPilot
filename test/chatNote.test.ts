@@ -141,7 +141,7 @@ test("notes preserve selected passages separately from citations and replace dra
   assert.match(custom, /Why\?.*D &gt; E/s);
 });
 
-test("the note preview places the question and answer before provenance IDs in Korean", (t) => {
+test("note preview uses English labels and preserves Korean answers in Korean Zotero", (t) => {
   const runtime = globalThis as any;
   const previous = runtime.Zotero;
   runtime.Zotero = { locale: "ko-KR" };
@@ -151,7 +151,7 @@ test("the note preview places the question and answer before provenance IDs in K
   const message: MessageRecord = {
     id: "answer-id",
     role: "assistant",
-    text: "a < b",
+    text: "조건은 a < b입니다.",
     status: "done",
     sourceMode: "codex_cli",
     createdAt: "2026-12-20",
@@ -164,10 +164,10 @@ test("the note preview places the question and answer before provenance IDs in K
   );
   assert.match(
     preview,
-    /저장 위치.*Paper.*질문\nWhy\?.*AI 답변\na < b.*원문.*pdf-id.*session-id.*answer-id/s,
+    /Destination.*Paper.*Question\nWhy\?.*Answer\n조건은 a < b입니다.*Source passages.*pdf-id.*session-id.*answer-id/s,
   );
   assert.match(
     buildChatNoteHtml(message, "Paper", context),
-    /Paper Pilot 대화.*a &lt; b/s,
+    /Paper Pilot conversation.*조건은 a &lt; b입니다/s,
   );
 });

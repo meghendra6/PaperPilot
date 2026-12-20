@@ -11,7 +11,7 @@ export interface ConversationSummary {
 function formatDay(value: string) {
   const date = new Date(value);
   if (!value || Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString("en-US", {
     year: "numeric",
     month: "short",
     day: "numeric",

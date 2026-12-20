@@ -377,11 +377,10 @@ Research Workspace 會記錄執行時固定的 CLI 模型、推理等級與回�
 
 目前需要注意：
 
-- 聊天、選取範圍選單、Study 和區域解釋中的主要按鈕會依 Zotero 介面語言顯示。Zotero 使用韓語時顯示韓文，其他情況下顯示英文。
-- 大多數控制項使用英文；Critical Read 的說明、步驟標題與報告標籤遵循回應語言設定。
+- Paper Pilot 的介面一律使用英文，包括 Critical Read 和 Claim Ledger 的控制項，不受 Zotero 顯示語言影響。
 - 回應語言會被正規化為 **English**、**Korean** 或 **Chinese**
 - 韓語回答預設使用自然的韓語句子，同時保留論文或問題中的英語專業術語；需要術語的韓語譯法時，可以明確要求。
-- 回應語言適用於新的閱讀器回答、artifact 與 Critical Read 顯示文字；不會翻譯已儲存正文。Studio 學術稿件預設使用英語，除非明確指定其他語言。
+- 回應語言適用於新回答、產生的內容和 Critical Read 報告。已儲存的正文保留原文。Studio 學術稿件預設使用英語，除非另有明確要求。
 - 執行時程式碼已經讀取了許多與引擎、retrieval、workspace、privacy 相關的設定
 - 結構化 PDF 擷取使用內建的 OpenDataLoader JAR；Java 或執行時擷取不可用時會退回到 Zotero `attachmentText`
 - 所有設定路徑在真實執行環境中的 QA 仍是剩餘工作的一部分

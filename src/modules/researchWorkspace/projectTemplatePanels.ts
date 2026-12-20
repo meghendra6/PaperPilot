@@ -218,7 +218,7 @@ export function renderProjectTemplateSettings(
       doc,
       "p",
       "pprw-muted",
-      `${snapshot.templateName} · version ${snapshot.templateVersion} · applied ${new Date(snapshot.appliedAt).toLocaleString()}`,
+      `${snapshot.templateName} · version ${snapshot.templateVersion} · applied ${new Date(snapshot.appliedAt).toLocaleString("en-US")}`,
     ),
   );
   // Saving reads the fields themselves. A rebuild restores typed values

@@ -33,7 +33,7 @@ const baseStatus = () =>
     continuityMode: "Native conversation resume",
     paperTitle: "Attention Is All You Need",
     attachmentKey: "ABCD1234",
-    includedTurns: 3,
+    includedTurns: 1,
     includedPins: 1,
     usedSummary: true,
     omitted: 2,
@@ -54,7 +54,7 @@ test("context status lists unique warnings ahead of routine diagnostics", () => 
   ]);
   assert.equal(
     formatChatContextDetails(status),
-    "Native conversation resume · 3 prior turns, 1 pins, summary; 2 omitted · Attention Is All You Need · ABCD1234",
+    "Native conversation resume · 1 prior turn, 1 pin, summary; 2 omitted · Attention Is All You Need · ABCD1234",
   );
 });
 
@@ -63,7 +63,7 @@ test("run timing joins the diagnostics line before the paper identity", () => {
 
   assert.equal(
     formatChatContextDetails(timed),
-    "Native conversation resume · 3 prior turns, 1 pins, summary; 2 omitted · Total 3.1s · Attention Is All You Need · ABCD1234",
+    "Native conversation resume · 1 prior turn, 1 pin, summary; 2 omitted · Total 3.1s · Attention Is All You Need · ABCD1234",
   );
   assert.equal(timed.warnings.length, 2);
   assert.equal(

@@ -133,7 +133,7 @@ function archiveNotice(
       doc,
       "span",
       "",
-      `Archived ${new Date(archivedAt).toLocaleDateString()}. Living Review does not check archived projects.`,
+      `Archived ${new Date(archivedAt).toLocaleDateString("en-US")}. Living Review does not check archived projects.`,
     ),
     button(
       doc,

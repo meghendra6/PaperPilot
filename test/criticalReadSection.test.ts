@@ -258,42 +258,30 @@ test("completed Critical Read cards render every typed output surface", () => {
   ]) {
     assert.ok(text.includes(expected), `missing rendered output: ${expected}`);
   }
-  for (const [responseLanguage, expected] of [
-    [
-      "Korean",
-      [
-        "초록에서 파악한 내용: Strong abstract claim",
-        "AI가 평가한 확신 수준: 보통",
-        "저자 결론: 확인 가능",
-        "논문에서 다룬 정도: 일부",
-        "Save report to note",
-        "Revise from here",
-      ],
-    ],
-    [
-      "Chinese",
-      [
-        "摘要线索: Strong abstract claim",
-        "AI 评估的置信程度: 中",
-        "作者结论: 可获取",
-        "论文涉及程度: 部分",
-        "Save report to note",
-        "Revise from here",
-      ],
-    ],
-  ] as const) {
+  for (const [responseLanguage, reportHeading] of [
+    ["Korean", "독자의 평가"],
+    ["Chinese", "读者评估"],
+  ]) {
     renderCriticalReadSection({
       root: root as unknown as HTMLElement,
       state,
       actions,
       responseLanguage,
     });
-    const translated = collectText(root);
-    for (const label of expected)
-      assert.ok(
-        translated.includes(label),
-        `missing localized label: ${label}`,
-      );
+    const cards = byClass(root, "pp-critical-read__completed")
+      .map(collectText)
+      .join("\n");
+    for (const label of [
+      "Abstract signal: Strong abstract claim",
+      "Reader-agent confidence: medium",
+      "Author conclusion: available",
+      "addressed: partly",
+      "Revise from here",
+    ])
+      assert.ok(cards.includes(label), `missing English label: ${label}`);
+    const report = collectText(byClass(root, "pp-critical-read__report")[0]);
+    assert.ok(report.includes(reportHeading));
+    assert.match(collectText(root), /Save report to note/);
     for (const original of [
       "Data leakage",
       "Dedup test",
@@ -303,7 +291,7 @@ test("completed Critical Read cards render every typed output surface", () => {
       "Sec 4",
     ])
       assert.ok(
-        translated.includes(original),
+        cards.includes(original) && report.includes(original),
         `lost original content: ${original}`,
       );
   }
@@ -322,30 +310,8 @@ function descendants(element: FakeElement): FakeElement[] {
   return [element, ...element.children.flatMap(descendants)];
 }
 
-for (const [language, header, instruction, checklist, run] of [
-  [
-    "Korean",
-    "Critical Read · 7단계",
-    "먼저 훑어보세요.",
-    "다음 내용을 포함해 평가하세요",
-    "Run step 1",
-  ],
-  [
-    "Chinese",
-    "Critical Read · 7 个步骤",
-    "先浏览一遍。",
-    "你的评估应涵盖",
-    "Run step 1",
-  ],
-  [
-    "English",
-    "Critical Read · 7 steps",
-    "Skim first.",
-    "Your assessment should cover",
-    "Run step 1",
-  ],
-]) {
-  test(`${language} renders the actual Step 1 guidance and preserves original paper text`, () => {
+for (const language of ["Korean", "Chinese", "English"]) {
+  test(`${language} replies keep Step 1 controls in English and preserve original paper text`, () => {
     const state = startCriticalRead(buildInitialCriticalReadState());
     state.steps[0].orientation = {
       extractionMode: "caption-text",
@@ -367,10 +333,11 @@ for (const [language, header, instruction, checklist, run] of [
     const abstract = state.steps[0].orientation.abstract;
     assert.ok(abstract);
     for (const expected of [
-      header,
-      instruction,
-      checklist,
-      run,
+      "Critical Read · 7 steps",
+      "Skim first.",
+      "Your assessment should cover",
+      "Run step 1",
+      "Caption index extracted from paper text",
       "0/7",
       abstract,
       ...state.steps[0].orientation.captions,
@@ -382,7 +349,7 @@ for (const [language, header, instruction, checklist, run] of [
     );
     assert.ok(input);
     const button = descendants(root).find(
-      (element) => element.textContent === run,
+      (element) => element.textContent === "Run step 1",
     );
     assert.ok(button);
     assert.equal(input.value, "");
@@ -391,16 +358,8 @@ for (const [language, header, instruction, checklist, run] of [
       true,
       "localization must preserve the reader-first input gate",
     );
-    if (language !== "English") {
-      assert.doesNotMatch(
-        text,
-        /Step 1 is ready|Survey abstract|Skim first|Your assessment should cover|Caption index extracted/,
-      );
-      assert.notEqual(
-        input.placeholder,
-        "Write your independent assessment first…",
-      );
-    }
+    assert.equal(input.placeholder, "Write your independent assessment first…");
+    assert.equal(input.getAttribute("aria-label"), "Your assessment");
     assert.equal(
       JSON.stringify(state),
       before,
@@ -410,7 +369,7 @@ for (const [language, header, instruction, checklist, run] of [
 }
 
 for (const language of ["Korean", "Chinese"]) {
-  test(`${language} localizes all seven current and completed step titles`, () => {
+  test(`${language} replies keep all seven current and completed step titles in English`, () => {
     const initial = startCriticalRead(buildInitialCriticalReadState());
     const root = createFakeDocument().createElement("div");
     for (const step of initial.steps) {
@@ -432,8 +391,8 @@ for (const language of ["Korean", "Chinese"]) {
       const text = collectText(root);
       assert.ok(text.includes(`${step.id - 1}/7`));
       for (const previous of state.steps.filter((entry) => entry.id <= step.id))
-        assert.ok(!text.includes(previous.title));
-      assert.ok(!text.includes(step.instruction));
+        assert.ok(text.includes(previous.title));
+      assert.ok(text.includes(step.instruction));
       const input = descendants(root).find(
         (element) => element.tagName === "TEXTAREA",
       );
@@ -442,11 +401,10 @@ for (const language of ["Korean", "Chinese"]) {
   });
 }
 
-test("changing display language preserves an unsent assessment and regenerates report labels from restored data", () => {
+test("changing response language preserves an unsent assessment and regenerates report labels from restored data", () => {
   const state = startCriticalRead(buildInitialCriticalReadState());
   const root = createFakeDocument().createElement("div");
-  const draft =
-    "My independent assessment with {step} and English technical terms.";
+  const draft = "내 평가 {step} and English technical terms.";
   for (const responseLanguage of ["Korean", "Chinese", "English"]) {
     renderCriticalReadSection({
       root: root as unknown as HTMLElement,
@@ -476,7 +434,7 @@ test("changing display language preserves an unsent assessment and regenerates r
       ...step,
       status: "complete" as const,
       readerInput: draft,
-      output: output({}),
+      output: output({ summary: "문맥에 따라 달라집니다." }),
     })),
   };
   renderCriticalReadSection({
@@ -487,7 +445,13 @@ test("changing display language preserves an unsent assessment and regenerates r
     paperTitle: "Original English Title",
   });
   const text = collectText(root);
-  assert.match(text, /Critical Read 보고서/);
+  assert.ok(
+    descendants(root).some(
+      (node) =>
+        node.tagName === "SUMMARY" &&
+        node.textContent === "Critical Read report",
+    ),
+  );
   assert.match(text, /Critical Read: Original English Title/);
   assert.ok(
     descendants(root).some(
@@ -498,13 +462,20 @@ test("changing display language preserves an unsent assessment and regenerates r
     "the report renders Markdown headings instead of raw text",
   );
   assert.match(text, /독자의 평가/);
-  assert.match(text, /Step summary\./);
+  assert.match(
+    collectText(byClass(root, "pp-critical-read__block--agent")[0]),
+    /Paper Pilot inference\n문맥에 따라 달라집니다\./,
+  );
+  assert.match(
+    collectText(byClass(root, "pp-critical-read__report")[0]),
+    /문맥에 따라 달라집니다\./,
+  );
   assert.ok(text.includes(draft));
   assert.doesNotMatch(text, /Stale English report/);
   assert.equal(complete.reportMarkdown, "# Stale English report");
 });
 
-test("Korean status follows running, completion, and revision without changing progress", () => {
+test("Korean replies keep English status through running, completion, and revision", () => {
   let state = startCriticalRead(buildInitialCriticalReadState());
   const root = createFakeDocument().createElement("div");
   state = markCriticalReadStepRunning(state, "My assessment");
@@ -514,7 +485,10 @@ test("Korean status follows running, completion, and revision without changing p
     actions,
     responseLanguage: "Korean",
   });
-  assert.match(collectText(root), /1단계 실행 중: 초록·그림·표 훑어보기/);
+  assert.match(
+    collectText(root),
+    /Running step 1: Survey abstract, figures, and tables/,
+  );
   assert.match(collectText(root), /Cancel Critical Read step/);
   assert.equal(
     descendants(root).find((element) => element.tagName === "TEXTAREA")
@@ -528,10 +502,7 @@ test("Korean status follows running, completion, and revision without changing p
     actions,
     responseLanguage: "Korean",
   });
-  assert.match(
-    collectText(root),
-    /1단계를 완료했습니다. 2단계가 준비되었습니다./,
-  );
+  assert.match(collectText(root), /Step 1 complete\. Step 2 is ready\./);
   assert.match(collectText(root), /1\/7/);
   state = reviseCriticalReadStep(state, 1);
   renderCriticalReadSection({
@@ -540,7 +511,8 @@ test("Korean status follows running, completion, and revision without changing p
     actions,
     responseLanguage: "Korean",
   });
-  assert.match(collectText(root), /1단계를 다시 열었습니다/);
+  assert.match(collectText(root), /Step 1 reopened/);
+  assert.match(collectText(root), /Reopened: Step 1 is being revised\./);
   assert.match(collectText(root), /0\/7/);
 });
 
@@ -686,8 +658,8 @@ test("completed steps keep reader judgment, paper claims, and Paper Pilot infere
     assert.ok(node.getAttribute("aria-label"));
   }
   render("Korean");
-  assert.match(block("agent"), /^Paper Pilot의 추론/);
-  assert.match(block("paper"), /^논문의 주장/);
+  assert.match(block("agent"), /^Paper Pilot inference/);
+  assert.match(block("paper"), /^Paper claims/);
 });
 
 function findByControl(

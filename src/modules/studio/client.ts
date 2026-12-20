@@ -1611,7 +1611,7 @@ function showHistory() {
   for (const version of [...active.versions].reverse()) {
     history.append(
       button(
-        `Version ${version.revision} · ${new Date(version.savedAt).toLocaleString()} · ${version.author} · ${version.reason}`,
+        `Version ${version.revision} · ${new Date(version.savedAt).toLocaleString("en-US")} · ${version.author} · ${version.reason}`,
         () => restoreVersion(version),
       ),
     );

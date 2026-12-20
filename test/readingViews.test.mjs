@@ -16,7 +16,9 @@ const { clearChatDrafts, getChatDraft, updateChatDraft } = load(
 );
 const { createReadingOverview } = load("../src/modules/ui/readingOverview");
 const { createChatTools } = load("../src/modules/ui/chatTools");
-const { appendReadingFollowUps } = load("../src/modules/ui/reading");
+const { appendReadingFollowUps, renderReadingStart } = load(
+  "../src/modules/ui/reading",
+);
 const { buildReaderActionQuestion, readerActionGuidance } = load(
   "../src/modules/readerActionPrompt",
 );
@@ -104,27 +106,30 @@ test("scope follows selection, supports explicit pin and clear, and can abandon 
     view._selectionPopup = { annotation: { text, position: { pageIndex } } };
     scope.render();
   };
-  assert.equal(page.textContent, "1쪽");
+  assert.equal(page.textContent, "p. 1");
   select("Alpha", 0);
   assert.match(
     mount.querySelector("summary").textContent,
-    /현재 선택 · 1쪽 · Alpha/,
+    /Selection · p\. 1 · Alpha/,
   );
   assert.doesNotMatch(mount.textContent, /42/);
-  byText(mount, "고정").click();
+  byText(mount, "Pin").click();
   select("Beta", 2);
   assert.equal(scope.current().text, "Alpha");
-  byText(mount, "논문 전체").click();
+  byText(mount, "Whole PDF").click();
   assert.equal(scope.current().text, "");
-  assert.match(mount.textContent, /이번 질문에는/);
-  byText(mount, "선택 반영").click();
+  assert.match(
+    mount.textContent,
+    /Selected passages will be left out of this question/,
+  );
+  byText(mount, "Follow").click();
   assert.equal(scope.current().text, "Beta");
   updateChatDraft(9, "one", {
     submission: { request: { requestContext: context } },
   });
   scope.render();
   assert.equal(scope.current().text, "First");
-  byText(mount, "선택 반영").click();
+  byText(mount, "Follow").click();
   assert.equal(scope.current().text, "Beta");
   assert.equal(getChatDraft(9, "one").submission, undefined);
 });
@@ -296,12 +301,43 @@ test("sending checks the page and precise annotation list without treating scrol
   assert.ok(!readingSelectionChanged(a, { ...a }));
 });
 
-test("Korean overview labels distinguish evidence while preserving model text", (t) => {
-  const { doc } = ui(t);
+test("English overview and action controls preserve Korean model text in Korean Zotero", (t) => {
+  const { doc, mount, input } = ui(t);
   globalThis.Zotero = { locale: "ko-KR" };
   t.after(() => {
     delete globalThis.Zotero;
   });
+  renderReadingStart(
+    mount,
+    "한국어 논문",
+    () => {},
+    () => {},
+  );
+  assert.equal(
+    mount.querySelector(".pp-chat-help__title").textContent,
+    "한국어 논문",
+  );
+  assert.equal(
+    byText(mount, "Paper overview").title,
+    "Read the AI overview for this PDF",
+  );
+  byText(mount, "Reading map");
+  const tools = createChatTools({
+    doc,
+    input,
+    getLength: () => "default",
+    onLength() {},
+    onAction() {},
+    onSearch: async () => [],
+    onResult: async () => {},
+    onSearchClose() {},
+    onStudy() {},
+    onSummary: async () => {},
+  });
+  t.after(() => tools.dispose());
+  mount.append(tools.root);
+  for (const name of ["/ Actions", "Study", "Search"]) byText(mount, name);
+  assert.doesNotMatch(tools.root.textContent, /[가-힣]/);
   const { buildPaperArtifactCardElement } = load(
     "../src/modules/ui/readerWorkbench",
   );
@@ -310,14 +346,14 @@ test("Korean overview labels distinguish evidence while preserving model text", 
     {
       kind: "research-brief",
       title: "Research brief",
-      summary: "Research brief",
+      summary: "연구 내용을 요약합니다.",
       sourceLabel: "PDF",
       sections: [
-        { heading: "Methods", evidence: "explicit", items: ["Methods"] },
+        { heading: "Methods", evidence: "explicit", items: ["관찰 결과"] },
         {
           heading: "Limitations",
           evidence: "inference",
-          items: ["Limitations"],
+          items: ["표본이 적습니다."],
         },
       ],
       updatedAt: new Date().toISOString(),
@@ -326,14 +362,14 @@ test("Korean overview labels distinguish evidence while preserving model text", 
   );
   assert.equal(
     card.querySelector(".pp-artifact-card__title").textContent,
-    "논문 요약",
+    "Research brief",
   );
   assert.equal(
     card.querySelector(".pp-artifact-card__summary").textContent,
-    "Research brief",
+    "연구 내용을 요약합니다.",
   );
-  assert.match(card.textContent, /연구 방법논문에 근거Methods/);
-  assert.match(card.textContent, /한계AI 추론Limitations/);
+  assert.match(card.textContent, /MethodsPaper-grounded관찰 결과/);
+  assert.match(card.textContent, /LimitationsInference표본이 적습니다/);
 });
 
 test("editing a query retires old buttons and in-flight results before the debounce fires", async (t) => {

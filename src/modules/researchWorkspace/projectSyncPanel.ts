@@ -417,7 +417,7 @@ export function renderSafeZoteroSyncPanel(
         doc,
         "p",
         "pprw-muted",
-        `${receipt.plannedItems.length} planned items · library ${receipt.selection.libraryID} · ${new Date(receipt.createdAt).toLocaleString()}`,
+        `${receipt.plannedItems.length} planned items · library ${receipt.selection.libraryID} · ${new Date(receipt.createdAt).toLocaleString("en-US")}`,
       ),
     );
     if (receipt.error) {

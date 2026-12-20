@@ -184,7 +184,7 @@ test("Claim Ledger prioritizes locally checked evidence over the model-reported 
   assert.equal(claims[1].hidden, false);
 });
 
-test("Claim Ledger localizes Korean review labels and copies readable Markdown", async () => {
+test("Claim Ledger uses English controls and keeps the Korean response and Markdown", async () => {
   const payload = {
     paperKey: "zotero:1:SOURCE-1:PDF-1",
     claims: [
@@ -220,21 +220,28 @@ test("Claim Ledger localizes Korean review labels and copies readable Markdown",
     },
   ) as unknown as FakeElement;
   const visible = renderedText(rendered);
-  assert.equal(rendered.lang, "ko");
-  assert.match(visible, /전체 주장/);
-  assert.match(visible, /확인 필요/);
-  assert.match(visible, /원본 접근 불가/);
-  assert.match(visible, /정확한 로컬 PDF 원본을 불러오지 못했습니다/);
-  assert.doesNotMatch(
-    visible,
-    /The exact local PDF source could not be loaded/,
+  assert.equal(rendered.lang, "en");
+  const statement = withClass(rendered, "pprw-claim-statement")[0];
+  assert.equal(statement.textContent, payload.claims[0].text);
+  assert.equal(statement.lang, "ko");
+  assert.match(visible, /Claims/);
+  assert.match(visible, /Needs review/);
+  assert.match(visible, /Source unavailable/);
+  assert.match(visible, /The exact local PDF source could not be loaded/);
+  assert.match(visible, /Showing 1 of 1 claims/);
+  assert.equal(
+    withClass(rendered, "pprw-claim-filters")[0].getAttribute("aria-label"),
+    "Evidence review filter",
   );
+  assert.doesNotMatch(visible, /전체 주장|확인 필요|원본 접근 불가/);
   assert.doesNotMatch(visible, /Verified|Confidence 99%/);
 
   const copy = withClass(rendered, "pprw-claim-copy")[0];
   assert(copy);
+  assert.equal(copy.textContent, "Copy readable Markdown");
   copy.click();
   await Promise.resolve();
+  assert.equal(copy.textContent, "Copied");
   assert.match(copied, /^# 주장–근거 검토표/m);
   assert.match(copied, /## 1\. Speculative decoding/);
   assert.match(copied, /> The measured result supports the claim/);
@@ -248,6 +255,48 @@ test("Claim Ledger localizes Korean review labels and copies readable Markdown",
   assert.match(
     createResearchWorkspaceClaimLedgerMarkdown(payload, "English"),
     /^# Claim–Evidence Review/m,
+  );
+});
+
+test("Claim Ledger keeps PDF navigation in English with a Chinese response", () => {
+  const text = "这是中文回答。";
+  const payload = {
+    paperKey: "zotero:1:SOURCE-1:PDF-1",
+    claims: [
+      {
+        id: "C01",
+        text,
+        kind: "author_claim",
+        support: [evidence],
+        contradictions: [],
+      },
+    ],
+  };
+  const rendered = renderResearchWorkspaceArtifactValue(
+    new FakeDocument() as unknown as Document,
+    payload,
+    {
+      artifactType: "claim-ledger",
+      responseLanguage: "Chinese",
+      onOpenEvidence: async () => {},
+    },
+  ) as unknown as FakeElement;
+  assert.equal(rendered.lang, "en");
+  assert.equal(
+    withClass(rendered, "pprw-claim-open")[0].textContent,
+    "Open in PDF",
+  );
+  assert.equal(
+    withClass(rendered, "pprw-claim-statement")[0].textContent,
+    text,
+  );
+  assert.equal(
+    withClass(rendered, "pprw-claim-quote")[0].textContent,
+    evidence.exactQuote,
+  );
+  assert.match(
+    createResearchWorkspaceClaimLedgerMarkdown(payload, "Chinese"),
+    /^# 主张–证据核验表/m,
   );
 });
 

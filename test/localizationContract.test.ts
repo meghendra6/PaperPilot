@@ -45,22 +45,32 @@ test("every statically referenced Fluent key exists in en-US", () => {
   );
 });
 
-test("READMEs distinguish English controls from localized Critical Read guidance", () => {
-  const expectations: Array<[string, RegExp]> = [
+test("READMEs distinguish English controls from the response language", () => {
+  const expectations: Array<[string, RegExp, RegExp]> = [
     [
       "README.md",
-      /most controls use English labels; Critical Read.*response-language/,
+      /English for all interface controls/,
+      /response language applies to new answers.*Critical Read reports/,
     ],
-    ["README.ko.md", /대부분의 조작 항목은 영어이며, Critical Read.*응답 언어/],
-    ["README.zh-CN.md", /大多数控件使用英文；Critical Read.*响应语言/],
-    ["README.zh-TW.md", /大多數控制項使用英文；Critical Read.*回應語言/],
+    [
+      "README.ko.md",
+      /메뉴와 버튼.*영어로 표시/,
+      /응답 언어는 새 답변.*Critical Read 보고서/,
+    ],
+    [
+      "README.zh-CN.md",
+      /界面始终使用英文/,
+      /响应语言适用于新回答.*Critical Read 报告/,
+    ],
+    [
+      "README.zh-TW.md",
+      /介面一律使用英文/,
+      /回應語言適用於新回答.*Critical Read 報告/,
+    ],
   ];
-  for (const [name, pattern] of expectations) {
+  for (const [name, controls, responses] of expectations) {
     const source = readFileSync(join(process.cwd(), name), "utf8");
-    assert.match(source, pattern, `${name} must document localized guidance`);
-    assert.doesNotMatch(
-      source,
-      /interface.*English only|인터페이스.*영어 전용|界面.*仅提供英文|介面.*僅提供英文/i,
-    );
+    assert.match(source, controls, name);
+    assert.match(source, responses, name);
   }
 });

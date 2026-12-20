@@ -2,7 +2,6 @@ import type { RequestContextSnapshot } from "../context/requestContext";
 import { assertRequestContextCurrent } from "../context/requestContext";
 import type { PaperArtifactCard } from "../paperArtifacts";
 import { buildPaperArtifactCardElement } from "./readerWorkbench";
-import { readerLabel, tr } from "./readerLocale";
 
 /** Display only a brief produced for this pane and this exact source revision. */
 export function createReadingOverview(params: {
@@ -30,7 +29,7 @@ export function createReadingOverview(params: {
     panel.className = "pp-chat-review pp-study pp-overview";
     let bound: Brief | undefined;
     const heading = doc.createElement("strong");
-    heading.textContent = tr("AI paper overview", "AI 논문 개요");
+    heading.textContent = "AI paper overview";
     const status = doc.createElement("div");
     status.className = "pp-study-status";
     status.setAttribute("role", "status");
@@ -51,9 +50,9 @@ export function createReadingOverview(params: {
       panel.remove();
       input.focus();
     };
-    const back = button(tr("Back", "뒤로"), close);
-    const rerun = button(tr("Run again", "다시 생성"), () => void load(true));
-    const save = button(readerLabel("Save to note"), async () => {
+    const back = button("Back", close);
+    const rerun = button("Run again", () => void load(true));
+    const save = button("Save to note", async () => {
       const entry = bound;
       if (!entry?.result || typeof entry.result === "string") return;
       save.disabled = true;
@@ -62,10 +61,7 @@ export function createReadingOverview(params: {
         await assertRequestContextCurrent(entry.context);
         if (!panel.isConnected || entry !== recent) return;
         await params.save(entry.result);
-        status.textContent = tr(
-          "Saved to a Zotero note.",
-          "Zotero 노트에 저장했습니다.",
-        );
+        status.textContent = "Saved to a Zotero note.";
       } catch (e) {
         status.textContent = String(e);
         save.disabled = false;
@@ -73,7 +69,7 @@ export function createReadingOverview(params: {
         rerun.disabled = false;
       }
     });
-    button(tr("Tools", "도구"), () => {
+    button("Tools", () => {
       close();
       params.workbench();
     });
@@ -93,10 +89,7 @@ export function createReadingOverview(params: {
       save.hidden = true;
       rerun.disabled = true;
       body.replaceChildren();
-      status.textContent = tr(
-        "Preparing the overview…",
-        "개요를 준비하고 있습니다…",
-      );
+      status.textContent = "Preparing the overview…";
       try {
         const context = await params.getContext();
         if (!panel.isConnected) return;
@@ -113,10 +106,8 @@ export function createReadingOverview(params: {
         const entry: Brief = { context, render };
         bound = entry;
         recent = entry;
-        const failed = tr(
-          "Wait for the current task or check your AI settings, then try again.",
-          "진행 중인 작업이 끝나면 AI 설정을 확인하고 다시 시도하세요.",
-        );
+        const failed =
+          "Wait for the current task or check your AI settings, then try again.";
         const finish = (result: PaperArtifactCard | string) => {
           if (recent !== entry) return;
           entry.result = result;
@@ -139,10 +130,7 @@ export function createReadingOverview(params: {
         status.textContent = result;
         return;
       }
-      status.textContent = tr(
-        "AI interpretation · Check claims against the PDF.",
-        "AI 해석 · 주요 주장은 원문과 대조하세요.",
-      );
+      status.textContent = "AI interpretation · Check claims against the PDF.";
       save.hidden = false;
       save.disabled = false;
       body.replaceChildren(

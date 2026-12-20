@@ -1,4 +1,3 @@
-import { tr } from "../ui/readerLocale";
 import * as katex from "katex";
 import { openPublicURL, safePublicURL } from "../message/publicLinks";
 import {
@@ -345,10 +344,7 @@ function buildMarkdownFragment(
       if (drawings && fence.language === "pp-draw") {
         const details = doc.createElement("details");
         const summary = doc.createElement("summary");
-        summary.textContent = tr(
-          "Drawing unavailable · View source",
-          "그림을 표시할 수 없음 · 원본 보기",
-        );
+        summary.textContent = "Drawing unavailable · View source";
         details.appendChild(summary);
         details.appendChild(pre);
         fragment.appendChild(details);

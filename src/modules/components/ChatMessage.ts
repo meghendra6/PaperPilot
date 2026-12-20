@@ -1,4 +1,3 @@
-import { readerLabel, tr } from "../ui/readerLocale";
 import { buildRequestSelection } from "../context/requestContext";
 import { hasReadableSelection } from "../ui/reading";
 import { sanitizeAssistantText } from "../message/assistantOutput";
@@ -321,7 +320,7 @@ export function bindMessageActions(
   const menu = messageDiv.ownerDocument.createElement("details");
   menu.className = "pp-message-actions";
   const summary = messageDiv.ownerDocument.createElement("summary");
-  summary.textContent = readerLabel("More");
+  summary.textContent = "More";
   menu.appendChild(summary);
   const actionStatus = messageDiv.ownerDocument.createElement("div");
   actionStatus.className = "pp-message-action-status";
@@ -353,13 +352,12 @@ export function bindMessageActions(
         source.className = "pp-btn pp-btn--ghost pp-original-page";
         const page =
           pageLabel || (pageIndex !== undefined ? String(pageIndex + 1) : "");
-        const label = page ? tr("p. " + page, page + "쪽") : "";
+        const label = page ? "p. " + page : "";
         source.textContent =
           (firstOfMany
-            ? [tr("First source", "첫 원문"), label].filter(Boolean).join(" · ")
-            : label || tr("Source", "원문")) + " ↗";
-        source.title =
-          selectedText || tr("Open original PDF page", "원문 페이지 열기");
+            ? ["First source", label].filter(Boolean).join(" · ")
+            : label || "Source") + " ↗";
+        source.title = selectedText || "Open original PDF page";
         source.addEventListener("click", async () => {
           source.disabled = true;
           try {
@@ -367,9 +365,7 @@ export function bindMessageActions(
           } catch (error) {
             showCitationNotice(
               messageDiv,
-              error instanceof Error
-                ? error.message
-                : tr("Source unavailable", "원문을 열 수 없습니다."),
+              error instanceof Error ? error.message : "Source unavailable",
             );
           } finally {
             source.disabled = false;
@@ -404,7 +400,7 @@ export function bindMessageActions(
     const button = messageDiv.ownerDocument.createElement("button");
     button.type = "button";
     button.className = "pp-btn pp-btn--ghost";
-    button.textContent = readerLabel(label);
+    button.textContent = label;
     button.addEventListener("click", async () => {
       if (button.disabled) return;
       button.disabled = true;
@@ -446,7 +442,7 @@ function renderPinnedMarker(footer: HTMLElement, pinned: boolean) {
   if (existing) return;
   const marker = footer.ownerDocument.createElement("span");
   marker.className = "pp-message-pin";
-  marker.textContent = readerLabel("Pinned");
+  marker.textContent = "Pinned";
   marker.title = "Included in later questions of this conversation.";
   footer.prepend(marker);
 }
@@ -512,7 +508,7 @@ export function addMessage(
     const copyBtn = doc.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "pp-btn pp-btn--ghost pp-message-copy";
-    copyBtn.textContent = readerLabel("Copy");
+    copyBtn.textContent = "Copy";
     let copyResetTimer: ReturnType<typeof setTimeout> | undefined;
     copyBtn.addEventListener("click", async () => {
       if (copyBtn.disabled) return;
@@ -526,15 +522,15 @@ export function addMessage(
           messageCopyText.get(messageDiv) || sanitizeAssistantText(text),
           doc,
         );
-        copyBtn.textContent = tr("Copied!", "복사됨");
+        copyBtn.textContent = "Copied!";
         copyBtn.dataset.state = "copied";
       } catch {
-        copyBtn.textContent = tr("Copy failed", "복사 실패");
+        copyBtn.textContent = "Copy failed";
         copyBtn.dataset.state = "failed";
       }
       copyBtn.disabled = false;
       copyResetTimer = setTimeout(() => {
-        copyBtn.textContent = readerLabel("Copy");
+        copyBtn.textContent = "Copy";
         delete copyBtn.dataset.state;
         copyResetTimer = undefined;
       }, 1500);
