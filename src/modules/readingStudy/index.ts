@@ -1,5 +1,4 @@
 import { readingPreset } from "../ui/reading";
-import { readerLabel } from "../ui/readerLocale";
 import {
   assertRequestContextCurrent,
   matchesRequestContentFingerprint,
@@ -23,7 +22,6 @@ export type StudyTab = "map" | StudyNote["kind"];
 interface PanelOptions {
   mount: HTMLElement;
   tab: StudyTab;
-  ko: boolean;
   getContext(): Promise<RequestContextSnapshot>;
   sessionId: string;
   isCurrent(): boolean;
@@ -43,13 +41,12 @@ interface PanelOptions {
 }
 
 export function showStudyPanel(options: PanelOptions) {
-  const { mount, sessionId, ko } = options;
-  const { t, element, muted, actions, page, editor } = studyControls(
+  const { mount, sessionId } = options;
+  const { element, muted, actions, page, editor } = studyControls(
     mount.ownerDocument,
-    ko,
   );
   const panel = element("section", "pp-chat-review pp-study");
-  panel.setAttribute("aria-label", t("Study this PDF", "PDF 읽기 도구"));
+  panel.setAttribute("aria-label", "Study this PDF");
   const tabs = element("div", "pp-study-tabs");
   const status = element("div", "pp-study-status");
   status.setAttribute("role", "status");
@@ -82,9 +79,7 @@ export function showStudyPanel(options: PanelOptions) {
   }
   const report = (error: unknown) => {
     status.textContent =
-      error instanceof Error
-        ? error.message
-        : t("Could not complete the action.", "작업을 완료할 수 없습니다.");
+      error instanceof Error ? error.message : "Could not complete the action.";
   };
   function button(
     label: string,
@@ -130,9 +125,7 @@ export function showStudyPanel(options: PanelOptions) {
   const close = () => {
     if (
       hasEdits() &&
-      !mount.ownerDocument.defaultView?.confirm(
-        t("Discard unsaved changes?", "저장하지 않은 변경 사항을 버릴까요?"),
-      )
+      !mount.ownerDocument.defaultView?.confirm("Discard unsaved changes?")
     )
       return;
     delete panel.dataset.editing;
@@ -140,9 +133,9 @@ export function showStudyPanel(options: PanelOptions) {
     options.input.focus();
   };
   const names = {
-    map: t("Map", "지도"),
-    glossary: t("Glossary", "용어집"),
-    review: t("Review", "다시 보기"),
+    map: "Map",
+    glossary: "Glossary",
+    review: "Review",
   };
   const controls = (Object.keys(names) as StudyTab[]).map((tab) => {
     const control = button(names[tab], () => void open(tab));
@@ -150,7 +143,7 @@ export function showStudyPanel(options: PanelOptions) {
     return { tab, control };
   });
   const dismiss = button("×", close);
-  dismiss.setAttribute("aria-label", t("Close", "닫기"));
+  dismiss.setAttribute("aria-label", "Close");
   tabs.append(dismiss);
   panel.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.isComposing) return;
@@ -165,10 +158,7 @@ export function showStudyPanel(options: PanelOptions) {
     const token = ++version;
     const current = () => token === version && active();
     body.replaceChildren();
-    status.textContent =
-      tab === "map"
-        ? t("Reading PDF text…", "PDF 원문을 읽는 중…")
-        : t("Loading…", "불러오는 중…");
+    status.textContent = tab === "map" ? "Reading PDF text…" : "Loading…";
     for (const entry of controls) {
       entry.control.disabled = false;
       entry.control.setAttribute("aria-pressed", String(entry.tab === tab));
@@ -191,12 +181,7 @@ export function showStudyPanel(options: PanelOptions) {
             snapshot.contentFingerprint,
           )
         )
-          throw new Error(
-            t(
-              "The active PDF changed. Reopen this panel.",
-              "PDF가 변경되었습니다. 패널을 다시 열어 주세요.",
-            ),
-          );
+          throw new Error("The active PDF changed. Reopen this panel.");
         return fresh;
       }
       async function contextAction(
@@ -219,7 +204,7 @@ export function showStudyPanel(options: PanelOptions) {
           );
         } else if (excerpt) {
           row.append(
-            button(t("Find in PDF", "PDF에서 찾기"), (stillRequested) =>
+            button("Find in PDF", (stillRequested) =>
               openChatCitation(
                 {
                   id: "study",
@@ -273,34 +258,25 @@ export function showStudyPanel(options: PanelOptions) {
         if (!current() || !(await livePDF())) return;
         status.textContent = "";
         const traceArgument = ask(
-          t("Trace argument", "논리 전개 보기"),
-          t(
-            "Trace the paper’s argument from the research question through the method and key equations to the results, figures and tables. What does the evidence support, under what conditions and with what limitations? Separate the authors’ claims from your interpretation. Cite exact PDF passages where possible and flag missing evidence.",
-            "이 논문의 연구 문제에서 방법과 핵심 수식을 거쳐 결과와 그림·표로 이어지는 논리를 설명해 주세요. 어떤 조건과 범위에서 근거가 주장을 뒷받침하며 한계는 무엇인가요? 저자의 주장과 해석을 구분하고, 가능하면 PDF 원문을 정확히 인용해 근거가 부족한 부분도 알려 주세요.",
-          ),
+          "Trace argument",
+          "Trace the paper’s argument from the research question through the method and key equations to the results, figures and tables. What does the evidence support, under what conditions and with what limitations? Separate the authors’ claims from your interpretation. Cite exact PDF passages where possible and flag missing evidence.",
           { excerpt: "" },
         );
-        traceArgument.title = t(
-          "Ask AI about the whole PDF",
-          "논문 전체에 대해 AI에게 질문하기",
-        );
+        traceArgument.title = "Ask AI about the whole PDF";
         if (!entries.length) {
           body.append(
             muted(
-              t(
-                "No headings, captions or numbered equations found in the PDF text.",
-                "PDF 원문에서 제목, 캡션, 번호가 있는 수식을 찾지 못했습니다.",
-              ),
+              "No headings, captions or numbered equations found in the PDF text.",
             ),
             traceArgument,
           );
           return;
         }
         const kinds = [
-          ["", t("All", "전체")],
-          ["section", t("Sections", "본문")],
-          ["caption", t("Figures & tables", "그림·표")],
-          ["equation", t("Equations", "수식")],
+          ["", "All"],
+          ["section", "Sections"],
+          ["caption", "Figures & tables"],
+          ["equation", "Equations"],
         ];
         const group = actions();
         const list = element("div", "pp-study-list");
@@ -316,16 +292,16 @@ export function showStudyPanel(options: PanelOptions) {
             if (kind && entry.kind !== kind) continue;
             const title =
               entry.kind === "equation"
-                ? t("Equation ", "수식 ") + entry.title
+                ? "Equation " + entry.title
                 : entry.kind === "caption"
                   ? entry.excerpt
                   : entry.title;
             const { details, row } = card(title, entry);
             row.append(
               entry.kind === "equation"
-                ? ask(t("Math", "수식 풀이"), MATH_WALKTHROUGH, entry)
+                ? ask("Math", MATH_WALKTHROUGH, entry)
                 : ask(
-                    t("Explain", "해설"),
+                    "Explain",
                     buildReaderActionQuestion("explain").question,
                     entry,
                   ),
@@ -348,14 +324,8 @@ export function showStudyPanel(options: PanelOptions) {
         body.append(
           muted(
             truncated
-              ? t(
-                  "Partial map from extracted text.",
-                  "추출 원문 일부만 표시합니다.",
-                )
-              : t(
-                  "From extracted text. Some locations may be missing.",
-                  "추출 원문 기준으로 일부 항목이 누락될 수 있습니다.",
-                ),
+              ? "Partial map from extracted text."
+              : "From extracted text. Some locations may be missing.",
           ),
           group,
           traceArgument,
@@ -370,14 +340,11 @@ export function showStudyPanel(options: PanelOptions) {
       if (!current() || !(await livePDF())) return;
       status.textContent = "";
       const privacy = book.persistent
-        ? t("Saved locally for this PDF.", "이 PDF에만 로컬 저장됩니다.")
-        : t(
-            "Temporary only. These notes disappear when Zotero restarts.",
-            "임시 보관 중입니다. Zotero를 다시 시작하면 사라집니다.",
-          );
+        ? "Saved locally for this PDF."
+        : "Temporary only. These notes disappear when Zotero restarts.";
       const search = element("input");
       search.type = "search";
-      search.placeholder = t("Search", "검색");
+      search.placeholder = "Search";
       search.setAttribute("aria-label", names[tab] + " " + search.placeholder);
       const list = element("div", "pp-study-list");
       search.addEventListener("input", () => {
@@ -390,7 +357,7 @@ export function showStudyPanel(options: PanelOptions) {
         }
       });
       const add = button(
-        tab === "glossary" ? t("+ Term", "+ 용어") : t("+ Question", "+ 질문"),
+        tab === "glossary" ? "+ Term" : "+ Question",
         async (stillRequested) => {
           const fresh = await livePDF();
           if (!fresh || !stillRequested()) return;
@@ -433,15 +400,15 @@ export function showStudyPanel(options: PanelOptions) {
         if (!next && !mount.hidden) add.focus();
         status.textContent = next
           ? book.persistent
-            ? t("Saved", "저장됨")
-            : t("Kept until restart", "재시작 전까지 임시 보관됨")
-          : t("Removed", "삭제됨");
+            ? "Saved"
+            : "Kept until restart"
+          : "Removed";
       }
 
       function reviewTitle(note: Extract<StudyNote, { kind: "review" }>) {
         const action = readingPreset(note.question);
         if (!action || !note.anchor.excerpt) return note.question;
-        return readerLabel(action) + " · " + short(note.anchor.excerpt, 48);
+        return action + " · " + short(note.anchor.excerpt, 48);
       }
       function renderList(focusId?: string) {
         const query = search.value.toLowerCase().trim();
@@ -476,16 +443,10 @@ export function showStudyPanel(options: PanelOptions) {
           list.append(
             muted(
               query
-                ? t("No matches.", "검색 결과가 없습니다.")
+                ? "No matches."
                 : tab === "review"
-                  ? t(
-                      "Save a question here or from a chat answer.",
-                      "여기에서 직접 질문을 추가하거나 채팅 답변에서 저장하세요.",
-                    )
-                  : t(
-                      "Select a term or save it from a chat answer. Add separate entries for different meanings.",
-                      "용어를 선택하거나 답변에서 저장하세요. 뜻이 다르면 따로 추가할 수 있습니다.",
-                    ),
+                  ? "Save a question here or from a chat answer."
+                  : "Select a term or save it from a chat answer. Add separate entries for different meanings.",
             ),
           );
         const senses = new Map<string, number>();
@@ -514,7 +475,7 @@ export function showStudyPanel(options: PanelOptions) {
           const answer = note.answer;
           if (answer && book.persistent)
             row.append(
-              button(t("Answer", "이전 답변"), (stillRequested) =>
+              button("Answer", (stillRequested) =>
                 contextAction(stillRequested, () =>
                   options.onAnswer(
                     answer.sessionId,
@@ -526,33 +487,27 @@ export function showStudyPanel(options: PanelOptions) {
             );
           if (note.kind === "review") {
             row.append(
-              ask(t("Ask", "질문하기"), note.question, note.anchor),
-              button(
-                note.resolved ? t("Reopen", "다시 열기") : t("Resolve", "해결"),
-                () => update(note, { ...note, resolved: !note.resolved }),
+              ask("Ask", note.question, note.anchor),
+              button(note.resolved ? "Reopen" : "Resolve", () =>
+                update(note, { ...note, resolved: !note.resolved }),
               ),
             );
           } else {
             row.append(
               ask(
-                t("Trace", "개념 추적"),
+                "Trace",
                 note.term === note.anchor.excerpt
                   ? buildReaderActionQuestion("trace-concept").question
-                  : t(
-                      "Find the definition and distinct uses of this term in the paper. Cite the passages.",
-                      "논문에서 다음 용어의 정의와 서로 다른 용례를 찾아 원문을 인용해 주세요.",
-                    ) +
+                  : "Find the definition and distinct uses of this term in the paper. Cite the passages." +
                       " " +
                       note.term,
                 note.anchor,
               ),
             );
           }
-          const remove = button(t("Remove", "삭제"), () => {
-            const confirm = button(t("Confirm removal", "삭제 확인"), () =>
-              update(note),
-            );
-            const cancel = button(t("Cancel", "취소"), () => {
+          const remove = button("Remove", () => {
+            const confirm = button("Confirm removal", () => update(note));
+            const cancel = button("Cancel", () => {
               confirm.replaceWith(remove);
               cancel.remove();
               remove.focus();
@@ -561,9 +516,7 @@ export function showStudyPanel(options: PanelOptions) {
             cancel.focus();
           });
           row.append(
-            button(t("Edit", "편집"), () =>
-              edit({ note, anchors: [note.anchor] }, note),
-            ),
+            button("Edit", () => edit({ note, anchors: [note.anchor] }, note)),
             remove,
           );
           list.append(details);
@@ -584,23 +537,14 @@ export function showStudyPanel(options: PanelOptions) {
         body.replaceChildren(muted(privacy));
         const { note } = draft;
         if (fromChat && !previous && note.kind === "glossary" && note.meaning) {
-          body.append(
-            muted(
-              t(
-                "Check the AI draft before saving.",
-                "AI가 작성한 초안을 확인한 뒤 저장하세요.",
-              ),
-            ),
-          );
+          body.append(muted("Check the AI draft before saving."));
         }
         const form = editor(draft);
         hasEdits = form.hasEdits;
         const row = actions();
         row.append(
           button(
-            book.persistent
-              ? t("Save", "저장")
-              : t("Keep for now", "임시 보관"),
+            book.persistent ? "Save" : "Keep for now",
             () => {
               const next = form.value();
               if (
@@ -610,18 +554,15 @@ export function showStudyPanel(options: PanelOptions) {
               ) {
                 status.textContent =
                   tab === "glossary"
-                    ? t(
-                        "Enter both the term and its meaning.",
-                        "용어와 뜻을 모두 입력하세요.",
-                      )
-                    : t("Enter a question.", "질문을 입력하세요.");
+                    ? "Enter both the term and its meaning."
+                    : "Enter a question.";
                 return;
               }
               return update(previous, next);
             },
             true,
           ),
-          button(t("Cancel", "취소"), () => {
+          button("Cancel", () => {
             browse();
             add.focus();
           }),

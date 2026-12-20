@@ -90,7 +90,7 @@ test("stale passage navigation drops only the affected jump button", async (t) =
   assert.equal(article.querySelectorAll("math").length, 6);
 });
 
-test("Korean reader labels distinguish illustrative steps from matched paper text", (t) => {
+test("figure explanation controls stay in English in Korean Zotero", (t) => {
   const previous = globalThis.Zotero;
   t.after(() => {
     if (previous === undefined) delete globalThis.Zotero;
@@ -98,19 +98,19 @@ test("Korean reader labels distinguish illustrative steps from matched paper tex
   });
   globalThis.Zotero = { locale: "ko-KR" };
   const { article } = render();
-  assert.match(article.textContent, /기호와 풀이 과정/);
-  assert.match(article.textContent, /설명용 그림/);
+  assert.match(article.textContent, /Symbols and steps/);
+  assert.match(article.textContent, /Illustration/);
   assert.equal(
     article.querySelector(".figure-basis--inference").textContent,
-    "추론",
+    "Inference",
   );
   assert.equal(
     article.querySelector("button.figure-passage").textContent,
-    "PDF 3쪽",
+    "PDF p. 3",
   );
   assert.equal(
     article.querySelector("span.figure-passage").textContent,
-    "위치 미확인",
+    "Location unverified",
   );
 });
 

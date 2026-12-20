@@ -390,11 +390,10 @@ The preferences UI currently exposes settings across these areas:
 
 Important current details:
 
-- The main chat, selection, Study and area explanation controls follow Zotero’s interface language, using Korean for Korean Zotero and English otherwise.
-- most controls use English labels; Critical Read guidance, step titles and report labels follow the response-language preference
+- Paper Pilot uses English for all interface controls, including Critical Read and the Claim Ledger, regardless of Zotero’s display language.
 - response language is normalized to **English**, **Korean**, or **Chinese**
 - Korean answers use natural Korean sentences while retaining English technical terms from the paper or question by default; request a Korean term explicitly when needed
-- response language applies to new reader answers and artifacts plus Critical Read presentation copy; saved prose is not translated, and Studio academic manuscripts default to English unless explicitly requested otherwise
+- The response language applies to new answers, generated artifacts and Critical Read reports. Existing text stays in its original language. Studio academic manuscripts default to English unless explicitly requested otherwise.
 - runtime code already reads many engine, retrieval, workspace, and privacy preferences
 - structured PDF extraction uses a bundled OpenDataLoader JAR and falls back to Zotero `attachmentText` if Java/runtime extraction is unavailable
 - full real-runtime QA of every preference path is still part of the remaining manual verification work

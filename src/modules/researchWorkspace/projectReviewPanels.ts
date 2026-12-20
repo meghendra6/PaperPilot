@@ -315,7 +315,7 @@ export function renderLivingReviewPanel(
       "span",
       "pprw-muted",
       inbox.lastCheckedAt
-        ? `Last checked ${new Date(inbox.lastCheckedAt).toLocaleString()}`
+        ? `Last checked ${new Date(inbox.lastCheckedAt).toLocaleString("en-US")}`
         : "Not checked yet — the first check records a baseline without alerts.",
     ),
   );
@@ -364,7 +364,7 @@ export function renderLivingReviewPanel(
         doc,
         "p",
         "pprw-muted",
-        `Detected ${new Date(change.detectedAt).toLocaleString()}`,
+        `Detected ${new Date(change.detectedAt).toLocaleString("en-US")}`,
       ),
     );
     if (!change.resolution) {

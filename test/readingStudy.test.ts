@@ -270,6 +270,7 @@ function setup(t: TestContext) {
   const stat = { size: 45, lastModified: 125 };
   const pages: number[][] = [];
   runtime.Zotero = {
+    locale: "ko-KR",
     Profile: { dir: "/profile" + ++profileSerial },
     Items: {
       getAsync: async (id: number) => (id === 42 ? parent : attachment),
@@ -410,7 +411,6 @@ function ui(t: TestContext) {
     mount,
     input,
     sessionId: "chat",
-    ko: false,
     getContext: async () => ({ ...context, selectedText: "y", pageIndex: 10 }),
     isCurrent: active,
     onAsk: (prompt: string, snapshot: RequestContextSnapshot) => {
@@ -549,17 +549,16 @@ test("reading map reads on demand, preserves page jumps, and ignores a delayed r
   assert.equal(files.size, 0);
 });
 
-test("Korean manual editor retains unsaved work on Escape or a PDF switch and only discards after confirmation", async (t) => {
+test("English study controls retain unsaved Korean text on Escape or a PDF switch and only discards after confirmation", async (t) => {
   const { options, mount, click, doc, files } = ui(t);
   let current = context;
   const panel = showStudyPanel({
     ...options,
     tab: "review",
-    ko: true,
     getContext: async () => current,
   });
   await tick();
-  await click("+ 질문");
+  await click("+ Question");
   assert.equal(panel.dataset.editing, "true");
   const field = mount.querySelector("textarea");
   assert.ok(field && doc.defaultView);
@@ -580,10 +579,10 @@ test("Korean manual editor retains unsaved work on Escape or a PDF switch and on
   assert.equal(field.value, "무엇을 비교하나요?");
   assert.ok(panel.isConnected);
   current = { ...context, sourceID: "zotero:2:PAPER:OTHER" };
-  await click("저장");
+  await click("Save");
   assert.equal(files.size, 0);
   assert.equal(panel.dataset.editing, "true");
-  assert.match(panel.textContent || "", /PDF가 변경/);
+  assert.match(panel.textContent || "", /active PDF changed/);
   confirmed = true;
   await click("×");
   assert.equal(attempts, 2);

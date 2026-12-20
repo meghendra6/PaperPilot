@@ -1,4 +1,3 @@
-import { readerLabel, tr } from "../ui/readerLocale";
 import { snapshotDrawing } from "./drawingSnapshot";
 import { type ChatDrawing, type Point } from "../message/chatDrawing";
 import { drawingSvg, penPath } from "./drawingSvg";
@@ -122,7 +121,7 @@ function control(doc: Document, name: string, action: () => void) {
   const button = doc.createElementNS(HTML_NS, "button") as HTMLButtonElement;
   button.type = "button";
   button.className = "pp-btn pp-btn--ghost";
-  button.textContent = readerLabel(name);
+  button.textContent = name;
   button.addEventListener("click", action);
   return button;
 }
@@ -169,10 +168,8 @@ function addParameters(
         values[index] = next[index];
         status.textContent = "";
       } catch {
-        status.textContent = tr(
-          "This value is undefined. The previous view is still shown.",
-          "이 값에서는 계산할 수 없어 이전 그림을 유지합니다.",
-        );
+        status.textContent =
+          "This value is undefined. The previous view is still shown.";
       }
       refresh();
     });
@@ -214,7 +211,6 @@ function addDrawingView(
         : drawing.kind === "flow"
           ? "Flow diagram"
           : "Sketch";
-  heading.textContent = readerLabel(heading.textContent);
   bar.append(heading);
   const caption = doc.createElementNS(HTML_NS, close ? "p" : "figcaption");
   if (drawing.kind === "tensor") {
@@ -242,10 +238,8 @@ function addDrawingView(
   const marks: SVGPathElement[] = [];
   const rotate = control(doc, "Rotate", () => turn(Math.PI / 8));
   if (tensor) {
-    rotate.title = tr(
-      "Drag the tensor or use the left and right arrow keys on this button",
-      "텐서를 드래그하거나 이 버튼에서 좌우 방향키로 회전하세요.",
-    );
+    rotate.title =
+      "Drag the tensor or use the left and right arrow keys on this button";
     rotate.addEventListener("keydown", (event) => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
@@ -280,30 +274,15 @@ function addDrawingView(
       for (const { slider } of sliders) slider.disabled = rotate.disabled;
       notice.textContent =
         marks.length >= 100
-          ? tr(
-              "Pen limit reached. Undo or clear a stroke.",
-              "펜 획수 제한에 도달했습니다. 실행을 취소하거나 지우세요.",
-            )
+          ? "Pen limit reached. Undo or clear a stroke."
           : marks.length || penActive
-            ? tr(
-                "Pen marks are temporary and disappear when you close this view.",
-                "확대창을 닫으면 펜 표시가 사라집니다.",
-              ) +
+            ? "Pen marks are temporary and disappear when you close this view." +
               (tensor || sliders.length
-                ? tr(
-                    " Clear marks and switch off Pen to change the view.",
-                    " 그림을 조절하려면 표시를 지우고 펜을 끄세요.",
-                  )
+                ? " Clear marks and switch off Pen to change the view."
                 : "")
             : tensor
-              ? tr(
-                  "Drag to rotate. Use Pen to mark this view.",
-                  "드래그하면 회전합니다. 펜으로 그려 보세요.",
-                )
-              : tr(
-                  "Use Pen to mark this view temporarily.",
-                  "펜으로 그림 위에 임시 표시를 할 수 있습니다.",
-                );
+              ? "Drag to rotate. Use Pen to mark this view."
+              : "Use Pen to mark this view temporarily.";
       svg.style.cursor = penActive
         ? "crosshair"
         : tensor && !marks.length
@@ -472,10 +451,7 @@ function makeMovable(dialog: HTMLDialogElement, dismiss: () => void) {
   if (!grip || !win) return;
   grip.tabIndex = 0;
   grip.textContent = "⠿ " + grip.textContent;
-  grip.title = tr(
-    "Drag or use arrow keys to move",
-    "드래그하거나 방향키로 이동",
-  );
+  grip.title = "Drag or use arrow keys to move";
   grip.setAttribute("aria-label", grip.title);
   dialog.classList.add("pp-drawing-floating");
   const move = (x: number, y: number) => {

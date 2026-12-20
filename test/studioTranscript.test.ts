@@ -3,7 +3,10 @@ import { test } from "node:test";
 import type { StudioConversation } from "../src/modules/studio/aiContracts";
 import { engineBar } from "../src/modules/studio/aiEngine";
 import { studioModelDefaults } from "../src/modules/studio/aiModels";
-import { renderTranscript } from "../src/modules/studio/aiTranscript";
+import {
+  formatTime,
+  renderTranscript,
+} from "../src/modules/studio/aiTranscript";
 import { createGlobalStateRestorer } from "./helpers/globalState";
 
 // Exercise the actual review inputs and click handlers without a native window.
@@ -86,6 +89,12 @@ function fixture() {
     host.all().filter((item) => item.className === name);
   return { render, byClass, reviewDrafts };
 }
+
+test("Studio displays English month and time labels in the local time zone", () => {
+  const local = new Date(2026, 9, 24, 15, 7).toISOString();
+  assert.match(formatTime(local), /^Oct 24.*03:07\sPM$/);
+  assert.match(formatTime(local, false), /^03:07\sPM$/);
+});
 
 test("the assistant switches to the resumed Antigravity model without retaining loopback settings", (t) => {
   t.after(createGlobalStateRestorer(["document"]));

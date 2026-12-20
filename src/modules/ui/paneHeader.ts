@@ -1,4 +1,3 @@
-import { tr } from "./readerLocale";
 import { getPref } from "../../utils/prefs";
 import { getStatusLabel } from "../ai/statusLabels";
 import type { EngineMode } from "../ai/types";
@@ -579,7 +578,7 @@ export function renderModeHeader(
     trigger.title = [
       chip.textContent,
       status.textContent,
-      tr("Open engine settings", "AI 설정 열기"),
+      "Open engine settings",
     ]
       .filter(Boolean)
       .join(". ");

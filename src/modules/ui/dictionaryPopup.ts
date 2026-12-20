@@ -9,17 +9,6 @@ import { requestDictionary } from "../dictionaryRequest";
 
 const ROOT_ID = "paperpilot-dictionary-window";
 const HTML_NS = "http://www.w3.org/1999/xhtml";
-const KOREAN_COPY = {
-  "reader-action-dictionary": "네이버 사전",
-  "dictionary-lookup-hint":
-    "선택한 단어의 뜻을 별도 사전 창에서 확인합니다 (인터넷 연결 필요).",
-  "dictionary-open-browser": "네이버에서 더 보기",
-  "dictionary-loading": "뜻을 찾는 중…",
-  "dictionary-empty": "일치하는 단어의 뜻을 찾지 못했습니다.",
-  "dictionary-error": "뜻을 불러오지 못했습니다. 다시 시도해 주세요.",
-  "dictionary-retry": "다시 시도",
-  "dictionary-close": "사전 닫기",
-} as const;
 
 export type DictionaryWindowState = {
   dialog: DialogHelper;
@@ -27,10 +16,6 @@ export type DictionaryWindowState = {
   refresh?: () => void;
   dispose: () => void;
 };
-
-function dictionaryString(key: keyof typeof KOREAN_COPY) {
-  return Zotero.locale.startsWith("ko") ? KOREAN_COPY[key] : getString(key);
-}
 
 function element<K extends keyof HTMLElementTagNameMap>(
   doc: Document,
@@ -116,7 +101,7 @@ function mountDictionaryWindow(state: DictionaryWindowState) {
     element(
       doc,
       "div",
-      dictionaryString("reader-action-dictionary"),
+      getString("reader-action-dictionary"),
       "dictionary-label",
     ),
     heading,
@@ -125,7 +110,7 @@ function mountDictionaryWindow(state: DictionaryWindowState) {
   const close = element(
     doc,
     "button",
-    dictionaryString("dictionary-close"),
+    getString("dictionary-close"),
     "dictionary-close",
   );
   close.type = "button";
@@ -137,7 +122,7 @@ function mountDictionaryWindow(state: DictionaryWindowState) {
   const more = element(
     doc,
     "button",
-    dictionaryString("dictionary-open-browser"),
+    getString("dictionary-open-browser"),
     "dictionary-more",
   );
   more.type = "button";
@@ -171,9 +156,9 @@ function mountDictionaryWindow(state: DictionaryWindowState) {
     const lookup = state.lookup;
     heading.textContent = lookup.term;
     query.textContent = "";
-    doc.title = `${lookup.term} · ${dictionaryString("reader-action-dictionary")}`;
+    doc.title = `${lookup.term} · ${getString("reader-action-dictionary")}`;
     sourceURL = lookup.url;
-    body.textContent = dictionaryString("dictionary-loading");
+    body.textContent = getString("dictionary-loading");
     body.setAttribute("aria-busy", "true");
     try {
       request = requestDictionary(lookup);
@@ -186,22 +171,18 @@ function mountDictionaryWindow(state: DictionaryWindowState) {
         body.replaceChildren(renderEntry(doc, entry));
         sourceURL = entry.url;
       } else {
-        body.textContent = dictionaryString("dictionary-empty");
+        body.textContent = getString("dictionary-empty");
       }
     } catch (error) {
       if (!active || current !== generation) return;
       Zotero.logError(
         error instanceof Error ? error : new Error(String(error)),
       );
-      const retry = element(
-        doc,
-        "button",
-        dictionaryString("dictionary-retry"),
-      );
+      const retry = element(doc, "button", getString("dictionary-retry"));
       retry.type = "button";
       retry.addEventListener("click", () => void load(), { once: true });
       body.replaceChildren(
-        element(doc, "p", dictionaryString("dictionary-error")),
+        element(doc, "p", getString("dictionary-error")),
         retry,
       );
     } finally {
@@ -236,7 +217,7 @@ export function openDictionaryPopup(lookup: DictionaryLookup) {
     tag: "div",
     namespace: "html",
     id: ROOT_ID,
-    attributes: { "aria-label": dictionaryString("reader-action-dictionary") },
+    attributes: { "aria-label": getString("reader-action-dictionary") },
   });
   const state: DictionaryWindowState = {
     dialog,
@@ -254,7 +235,7 @@ export function openDictionaryPopup(lookup: DictionaryLookup) {
         beforeUnloadCallback: () => state.dispose(),
         unloadCallback: () => state.dispose(),
       })
-      .open(dictionaryString("reader-action-dictionary"), {
+      .open(getString("reader-action-dictionary"), {
         width: 400,
         height: 360,
         centerscreen: true,
@@ -275,11 +256,11 @@ export function buildDictionaryButton(doc: Document, text?: string) {
   const button = element(
     doc,
     "button",
-    dictionaryString("reader-action-dictionary"),
+    getString("reader-action-dictionary"),
     "pp-btn pp-btn--secondary pp-selection-action",
   );
   button.type = "button";
-  button.title = dictionaryString("dictionary-lookup-hint");
+  button.title = getString("dictionary-lookup-hint");
   button.setAttribute("aria-haspopup", "dialog");
   button.addEventListener("click", () => {
     const openSafely = () => {
@@ -291,8 +272,8 @@ export function buildDictionaryButton(doc: Document, text?: string) {
         );
         Zotero.alert(
           Zotero.getMainWindow(),
-          dictionaryString("reader-action-dictionary"),
-          dictionaryString("dictionary-error"),
+          getString("reader-action-dictionary"),
+          getString("dictionary-error"),
         );
       }
     };

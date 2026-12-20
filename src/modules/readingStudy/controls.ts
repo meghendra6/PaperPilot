@@ -6,8 +6,7 @@ export function short(value: string, max = 80) {
   return clean.length > max ? clean.slice(0, max) + "…" : clean;
 }
 
-export function studyControls(doc: Document, ko: boolean) {
-  const t = (en: string, kr: string) => (ko ? kr : en);
+export function studyControls(doc: Document) {
   function element<K extends keyof HTMLElementTagNameMap>(
     tag: K,
     className = "",
@@ -26,7 +25,7 @@ export function studyControls(doc: Document, ko: boolean) {
   const page = ({ pageIndex, pageLabel }: StudyAnchor) => {
     const label =
       pageLabel || (pageIndex === undefined ? "" : String(pageIndex + 1));
-    return label && t("p. " + label, label + "쪽");
+    return label && "p. " + label;
   };
 
   // Read values from the form, keeping the saved note immutable even when
@@ -45,17 +44,17 @@ export function studyControls(doc: Document, ko: boolean) {
     if (note.kind === "glossary") {
       term.value = note.term;
       term.maxLength = limits.term;
-      field(t("Term or symbol", "용어·기호"), term);
+      field("Term or symbol", term);
       main.value = note.meaning;
       main.maxLength = limits.meaning;
-      field(t("Meaning here", "이 논문에서의 뜻"), main);
+      field("Meaning here", main);
       shape.value = note.shape;
       shape.maxLength = limits.shape;
-      field(t("Shape, if known", "차원·형상 (선택)"), shape);
+      field("Shape, if known", shape);
     } else {
       main.value = note.question;
       main.maxLength = limits.question;
-      field(t("Question to revisit", "다시 볼 질문"), main);
+      field("Question to revisit", main);
     }
     const preview = element("div", "pp-study-preview");
     const select = element("select");
@@ -68,11 +67,11 @@ export function studyControls(doc: Document, ko: boolean) {
             "",
             [page(anchor), short(anchor.excerpt, 42)]
               .filter(Boolean)
-              .join(" · ") || t("Whole PDF", "논문 전체"),
+              .join(" · ") || "Whole PDF",
           ),
         );
       }
-      field(t("Link a passage", "연결할 구절"), select);
+      field("Link a passage", select);
       select.addEventListener("change", () => {
         preview.textContent = selected().excerpt;
       });
@@ -102,5 +101,5 @@ export function studyControls(doc: Document, ko: boolean) {
       focus: () => (note.kind === "glossary" ? term : main).focus(),
     };
   }
-  return { t, element, muted, actions, page, editor };
+  return { element, muted, actions, page, editor };
 }

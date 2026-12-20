@@ -121,30 +121,14 @@ type ClaimLedgerLanguage = "en" | "ko" | "zh";
 
 interface ClaimLedgerLabels {
   language: ClaimLedgerLanguage;
-  guidance: string;
   claims: string;
   readyToCite: string;
   needsReview: string;
   conflicting: string;
   checkedEvidence: string;
-  copyMarkdown: string;
-  copied: string;
-  copyFailed: string;
-  filters: string;
-  all: string;
-  ready: string;
-  review: string;
-  conflicts: string;
-  claimType: string;
-  allTypes: string;
-  showing: (visible: number, total: number) => string;
-  noMatches: string;
-  evidence: string;
   supportingEvidence: string;
   contradictingEvidence: string;
   noEvidence: string;
-  noQuote: string;
-  openPDF: string;
   status: Record<string, string>;
   details: Record<string, string>;
   kinds: Record<string, string>;
@@ -155,31 +139,14 @@ interface ClaimLedgerLabels {
 const CLAIM_LEDGER_LABELS: Record<ClaimLedgerLanguage, ClaimLedgerLabels> = {
   en: {
     language: "en",
-    guidance:
-      "Review claims first, then open the evidence only where it affects your reading or writing. Only locally checked evidence is ready to cite.",
     claims: "Claims",
     readyToCite: "Ready to cite",
     needsReview: "Needs review",
     conflicting: "Conflicting",
     checkedEvidence: "Checked evidence",
-    copyMarkdown: "Copy readable Markdown",
-    copied: "Copied",
-    copyFailed: "Copy failed",
-    filters: "Evidence review filter",
-    all: "All",
-    ready: "Ready",
-    review: "Review needed",
-    conflicts: "Conflicts",
-    claimType: "Claim type",
-    allTypes: "All claim types",
-    showing: (visible, total) => `Showing ${visible} of ${total} claims`,
-    noMatches: "No claims match the current filters.",
-    evidence: "View evidence",
     supportingEvidence: "Supporting evidence",
     contradictingEvidence: "Contradicting evidence",
     noEvidence: "No supporting evidence was returned for this claim.",
-    noQuote: "No quote was returned for this locator.",
-    openPDF: "Open in PDF",
     status: {
       ready: "Local evidence checked",
       "needs-review": "Source review needed",
@@ -204,31 +171,14 @@ const CLAIM_LEDGER_LABELS: Record<ClaimLedgerLanguage, ClaimLedgerLabels> = {
   },
   ko: {
     language: "ko",
-    guidance:
-      "먼저 주장을 훑고, 읽기나 글쓰기에 필요한 근거만 펼쳐 확인하세요. 로컬 원문 확인이 끝난 근거만 인용에 사용할 수 있습니다.",
     claims: "전체 주장",
     readyToCite: "인용 준비",
     needsReview: "확인 필요",
     conflicting: "상충",
     checkedEvidence: "확인된 근거",
-    copyMarkdown: "읽기 좋은 Markdown 복사",
-    copied: "복사됨",
-    copyFailed: "복사 실패",
-    filters: "근거 검토 필터",
-    all: "전체",
-    ready: "인용 준비",
-    review: "확인 필요",
-    conflicts: "상충",
-    claimType: "주장 유형",
-    allTypes: "모든 주장 유형",
-    showing: (visible, total) => `주장 ${total}개 중 ${visible}개 표시`,
-    noMatches: "현재 조건에 맞는 주장이 없습니다.",
-    evidence: "근거 보기",
     supportingEvidence: "지지 근거",
     contradictingEvidence: "상충 근거",
     noEvidence: "이 주장에 제시된 지지 근거가 없습니다.",
-    noQuote: "이 위치에 대한 인용문이 제공되지 않았습니다.",
-    openPDF: "PDF에서 열기",
     status: {
       ready: "로컬 원문 확인됨",
       "needs-review": "원문 확인 필요",
@@ -262,31 +212,14 @@ const CLAIM_LEDGER_LABELS: Record<ClaimLedgerLanguage, ClaimLedgerLabels> = {
   },
   zh: {
     language: "zh",
-    guidance:
-      "先浏览主张，再只展开影响阅读或写作的证据。只有经过本地原文核验的证据才适合引用。",
     claims: "全部主张",
     readyToCite: "可供引用",
     needsReview: "需要核验",
     conflicting: "存在冲突",
     checkedEvidence: "已核验证据",
-    copyMarkdown: "复制易读 Markdown",
-    copied: "已复制",
-    copyFailed: "复制失败",
-    filters: "证据核验筛选",
-    all: "全部",
-    ready: "可供引用",
-    review: "需要核验",
-    conflicts: "冲突",
-    claimType: "主张类型",
-    allTypes: "全部主张类型",
-    showing: (visible, total) => `显示 ${visible}/${total} 条主张`,
-    noMatches: "没有符合当前筛选条件的主张。",
-    evidence: "查看证据",
     supportingEvidence: "支持证据",
     contradictingEvidence: "冲突证据",
     noEvidence: "该主张没有返回支持证据。",
-    noQuote: "该位置没有返回引文。",
-    openPDF: "在 PDF 中打开",
     status: {
       ready: "本地原文已核验",
       "needs-review": "需要原文核验",
@@ -438,7 +371,14 @@ function renderClaimEvidenceGroup(
       quote.setAttribute("lang", "");
       row.append(quote);
     } else if (!item.detail) {
-      row.append(element(doc, "p", "pprw-claim-no-quote", labels.noQuote));
+      row.append(
+        element(
+          doc,
+          "p",
+          "pprw-claim-no-quote",
+          "No quote was returned for this locator.",
+        ),
+      );
     }
     if (item.detail) {
       row.append(
@@ -455,7 +395,7 @@ function renderClaimEvidenceGroup(
         doc,
         "button",
         "pprw-button pp-btn pp-btn--ghost pprw-claim-open",
-        labels.openPDF,
+        "Open in PDF",
       );
       open.type = "button";
       open.addEventListener("click", () => {
@@ -475,7 +415,8 @@ function renderClaimLedger(
   options: ResearchWorkspaceArtifactRendererOptions,
 ) {
   const root = element(doc, "div", "pprw-render pprw-render--claim-ledger");
-  const labels = claimLedgerLabels(options.responseLanguage);
+  const labels = CLAIM_LEDGER_LABELS.en;
+  const reportLabels = claimLedgerLabels(options.responseLanguage);
   root.lang = labels.language;
   const overview = element(doc, "section", "pprw-claim-overview");
   const metrics = element(doc, "div", "pprw-claim-metrics");
@@ -495,7 +436,12 @@ function renderClaimLedger(
   }
   const guidance = element(doc, "div", "pprw-claim-guidance");
   guidance.append(
-    element(doc, "p", "", labels.guidance),
+    element(
+      doc,
+      "p",
+      "",
+      "Review claims first, then open the evidence only where it affects your reading or writing. Only locally checked evidence is ready to cite.",
+    ),
     element(
       doc,
       "p",
@@ -511,19 +457,19 @@ function renderClaimLedger(
       doc,
       "button",
       "pprw-button pp-btn pp-btn--ghost pprw-claim-copy",
-      labels.copyMarkdown,
+      "Copy readable Markdown",
     );
     copy.type = "button";
     copy.addEventListener("click", () => {
       copy.disabled = true;
       void Promise.resolve(
-        options.onCopyText?.(claimLedgerMarkdown(view, labels)),
+        options.onCopyText?.(claimLedgerMarkdown(view, reportLabels)),
       )
         .then(() => {
-          copy.textContent = labels.copied;
+          copy.textContent = "Copied";
         })
         .catch(() => {
-          copy.textContent = labels.copyFailed;
+          copy.textContent = "Copy failed";
         })
         .finally(() => {
           copy.disabled = false;
@@ -537,15 +483,15 @@ function renderClaimLedger(
   const controls = element(doc, "div", "pprw-claim-controls");
   const filterGroup = element(doc, "div", "pprw-claim-filters");
   filterGroup.setAttribute("role", "group");
-  filterGroup.setAttribute("aria-label", labels.filters);
+  filterGroup.setAttribute("aria-label", "Evidence review filter");
   const filterDefinitions: Array<{
     value: "all" | ResearchWorkspaceClaimReviewStatus;
     label: string;
   }> = [
-    { value: "all", label: labels.all },
-    { value: "ready", label: labels.ready },
-    { value: "needs-review", label: labels.review },
-    { value: "conflicting", label: labels.conflicts },
+    { value: "all", label: "All" },
+    { value: "ready", label: "Ready" },
+    { value: "needs-review", label: "Review needed" },
+    { value: "conflicting", label: "Conflicts" },
   ];
   const filterButtons = filterDefinitions.map((filter, index) => {
     const control = element(doc, "button", "pprw-claim-filter", filter.label);
@@ -556,13 +502,11 @@ function renderClaimLedger(
     return control;
   });
   const typeLabel = element(doc, "label", "pprw-claim-type-control");
-  typeLabel.append(
-    element(doc, "span", "pp-visually-hidden", labels.claimType),
-  );
+  typeLabel.append(element(doc, "span", "pp-visually-hidden", "Claim type"));
   const typeSelect = element(doc, "select", "pprw-select pprw-claim-type");
   const claimKinds = [...new Set(view.claims.map((claim) => claim.claimKind))];
   for (const [value, label] of [
-    ["all", labels.allTypes],
+    ["all", "All claim types"],
     ...claimKinds.map((kind) => [kind, localizedClaimKind(kind, labels)]),
   ]) {
     const option = element(doc, "option", "", label);
@@ -596,8 +540,10 @@ function renderClaimLedger(
       String(index + 1).padStart(2, "0"),
     );
     const main = element(doc, "div", "pprw-claim-main");
+    const statement = element(doc, "p", "pprw-claim-statement", claim.text);
+    statement.lang = reportLabels.language;
     main.append(
-      element(doc, "p", "pprw-claim-statement", claim.text),
+      statement,
       element(
         doc,
         "p",
@@ -608,7 +554,7 @@ function renderClaimLedger(
     summary.append(
       number,
       main,
-      element(doc, "span", "pprw-claim-disclosure", labels.evidence),
+      element(doc, "span", "pprw-claim-disclosure", "View evidence"),
     );
     const body = element(doc, "div", "pprw-claim-body");
     body.append(
@@ -643,7 +589,7 @@ function renderClaimLedger(
     doc,
     "p",
     "pprw-claim-no-matches",
-    labels.noMatches,
+    "No claims match the current filters.",
   );
   noMatches.hidden = true;
   list.append(noMatches);
@@ -669,7 +615,7 @@ function renderClaimLedger(
         button.dataset.filter === activeFilter ? "true" : "false",
       );
     }
-    count.textContent = labels.showing(visible, view.summary.total);
+    count.textContent = `Showing ${visible} of ${view.summary.total} claims`;
     noMatches.hidden = visible > 0;
   };
   for (const button of filterButtons) {

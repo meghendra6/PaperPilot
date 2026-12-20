@@ -4,7 +4,6 @@ import {
   type RequestContextSnapshot,
 } from "../context/requestContext";
 import type { MessageRecord } from "../message/types";
-import { readerLabel, tr } from "./readerLocale";
 import {
   matchesConversationSource,
   matchesConversationSummary,
@@ -81,7 +80,7 @@ export function readingQuestionLabel(
   if (!selectedText) return question;
   const page =
     pageLabel || (pageIndex === undefined ? "" : String(pageIndex + 1));
-  return `${readerLabel(label)}${page ? tr(" · p. " + page, " · " + page + "쪽") : ""}\n“${excerpt(selectedText)}”`;
+  return `${label}${page ? " · p. " + page : ""}\n“${excerpt(selectedText)}”`;
 }
 
 /** A new selection, even on the same paper, must not redirect a follow-up. */
@@ -102,7 +101,7 @@ function button(doc: Document, label: string, action: () => void) {
   const node = doc.createElement("button");
   node.type = "button";
   node.className = "pp-btn pp-btn--ghost";
-  node.textContent = readerLabel(label);
+  node.textContent = label;
   node.addEventListener("click", action);
   return node;
 }
@@ -118,13 +117,10 @@ export function appendReadingFollowUps(
   const row = target.ownerDocument.createElement("div");
   row.className = "pp-reading-actions pp-reading-followups";
   row.setAttribute("role", "group");
-  row.setAttribute(
-    "aria-label",
-    tr("Ask about the same passage", "이 구절에 이어서 질문하기"),
-  );
+  row.setAttribute("aria-label", "Ask about the same passage");
   const more = target.ownerDocument.createElement("details");
   const summary = target.ownerDocument.createElement("summary");
-  summary.textContent = readerLabel("More");
+  summary.textContent = "More";
   more.append(summary);
   const options = new Map<string, string>(actions);
   const trace = buildReaderActionQuestion("trace-concept").question;
@@ -164,11 +160,8 @@ export function createToolsToggle(
     resize.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
     toggle.title = open
-      ? tr("Hide tools to focus on reading", "도구 접기")
-      : tr(
-          "Show Workbench, Related papers and Past sessions",
-          "연구 도구와 이전 대화 열기",
-        );
+      ? "Hide tools to focus on reading"
+      : "Show Workbench, Related papers and Past sessions";
   }
   setOpen(false);
   return { toggle, setOpen };
@@ -187,18 +180,13 @@ export function renderReadingStart(
   heading.textContent = title || "Start with this paper";
   const body = doc.createElement("div");
   body.className = "pp-chat-help__body";
-  body.textContent = tr(
-    "Select a passage in the PDF and choose Explain, or ask a question below.",
-    "PDF에서 구절을 선택해 해설을 열거나 아래에 질문을 입력하세요.",
-  );
+  body.textContent =
+    "Select a passage in the PDF and choose Explain, or ask a question below.";
   const row = doc.createElement("div");
   row.className = "pp-reading-actions";
   const overview = button(doc, "Paper overview", onOverview);
   overview.className = "pp-btn pp-btn--secondary";
-  overview.title = tr(
-    "Read the AI overview for this PDF",
-    "이 PDF의 AI 개요 보기",
-  );
+  overview.title = "Read the AI overview for this PDF";
   row.append(overview);
   if (onMap) row.append(button(doc, "Reading map", onMap));
   help.append(heading, body, row);
@@ -307,8 +295,7 @@ export function showReadingPanel(params: {
   if (checkpoint.summary) {
     const summary = doc.createElement("div");
     summary.className = "pp-reading-recap";
-    summary.textContent =
-      tr("Previous AI recap\n", "이전 AI 요약\n") + checkpoint.summary;
+    summary.textContent = "Previous AI recap\n" + checkpoint.summary;
     fields.push(summary);
   }
   const row = doc.createElement("div");
@@ -319,10 +306,7 @@ export function showReadingPanel(params: {
   if (pageIndex !== undefined) {
     const go = button(
       doc,
-      tr(
-        `Open p. ${pageLabel || pageIndex + 1}`,
-        `${pageLabel || pageIndex + 1}쪽 열기`,
-      ),
+      `Open p. ${pageLabel || pageIndex + 1}`,
       async () => {
         go.disabled = true;
         try {
@@ -356,13 +340,13 @@ export function showReadingPanel(params: {
     row.append(params.summaryButton);
   const details = doc.createElement("details");
   const label = doc.createElement("summary");
-  label.textContent = excerpt(readerLabel(checkpoint.question));
+  label.textContent = excerpt(checkpoint.question);
   label.title = label.textContent;
   details.append(label, ...fields);
   fields.splice(0, fields.length, row, notice, details);
   const panel = showChatReviewPanel({
     mount,
-    title: tr("Last question", "마지막 질문"),
+    title: "Last question",
     body: "",
     fields,
     returnFocus: params.input,

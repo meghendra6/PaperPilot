@@ -7,7 +7,6 @@ import {
   updateChatDraft,
   type ChatDraftContext,
 } from "./chatDraft";
-import { tr } from "./readerLocale";
 
 export function liveReaderContext(
   reader: any,
@@ -61,7 +60,7 @@ export function scopePage(context: ChatDraftContext) {
   const value =
     context.pageLabel ||
     (context.pageIndex != null ? String(context.pageIndex + 1) : "");
-  return value ? tr("p. " + value, value + "쪽") : "";
+  return value ? "p. " + value : "";
 }
 
 /** The preview is also the source of the send snapshot. A live sample never writes a draft. */
@@ -133,14 +132,16 @@ export function installReadingScope(params: {
     const count = next.annotationIDs?.length;
     const hasQuote = Boolean(count || next.text);
     const label = count
-      ? tr(count + " annotations", "주석 " + count + "개")
+      ? count === 1
+        ? "1 annotation"
+        : count + " annotations"
       : hasQuote
         ? fixed
-          ? tr("Pinned passage", "고정 구절")
-          : tr("Selection", "현재 선택")
+          ? "Pinned passage"
+          : "Selection"
         : fixed
-          ? tr("Whole PDF", "논문 전체")
-          : tr("PDF · Follow selection", "논문 전체 · 선택 자동 반영");
+          ? "Whole PDF"
+          : "PDF · Follow selection";
     const ownPage = scopePage(next);
     const summaryText = [
       label,
@@ -164,19 +165,10 @@ export function installReadingScope(params: {
       title,
       next.text ||
         (count
-          ? tr(
-              "Annotations are read when sent.",
-              "보낼 때 주석 원문과 메모를 불러옵니다.",
-            )
+          ? "Annotations are read when sent."
           : fixed
-            ? tr(
-                "Selected passages will be left out of this question.",
-                "이번 질문에는 선택한 구절을 첨부하지 않습니다.",
-              )
-            : tr(
-                "Select text in this PDF to attach it to your next question.",
-                "PDF에서 선택한 구절을 다음 질문에 첨부합니다.",
-              )),
+            ? "Selected passages will be left out of this question."
+            : "Select text in this PDF to attach it to your next question."),
     ]
       .filter(Boolean)
       .join("\n");
@@ -192,10 +184,10 @@ export function installReadingScope(params: {
       button.addEventListener("click", fn);
       card.append(button);
     }
-    if (fixed) control(tr("Follow", "선택 반영"), () => choose());
-    else if (hasQuote) control(tr("Pin", "고정"), () => choose(next));
+    if (fixed) control("Follow", () => choose());
+    else if (hasQuote) control("Pin", () => choose(next));
     if (hasQuote)
-      control(tr("Whole PDF", "논문 전체"), () =>
+      control("Whole PDF", () =>
         choose({
           attachmentID: now?.attachmentID ?? next.attachmentID,
           text: "",

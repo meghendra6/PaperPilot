@@ -121,7 +121,7 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 
 ### Reading a paper in a narrow pane
 
-- [ ] Check 280 × 540 and 304 × 660 in both themes. In a Korean Zotero profile, check Korean reading labels even with an English response language. Switch the active half of a split view and compare the page in the header with the PDF.
+- [ ] Check 280 × 540 and 304 × 660 in both themes. In a Korean Zotero profile, check that **Paper overview**, **/ Actions**, **Study**, selection menus, dictionary controls, area explanation controls and timestamps remain in English with Korean, Chinese and English responses. Switch the active half of a split view and compare the page in the header with the PDF.
 - [ ] With a selection A, open the pane and change the selection to B. Send and inspect the question's stored passage. Repeat with Pin and Whole PDF. Only Pin should keep A. Follow should return to the live selection.
 - [ ] Select the same symbol on a different page just before Send. Check the preview and submitted page agree. With multiple annotations across pages, verify First source opens the first quoted passage. Edit the question after replacing the PDF and check it requests a new selection.
 - [ ] Use Map to open a numbered equation and a figure caption. An excerpt with no page must have a unique source match to navigate. Check that browsing and filtering start no provider. Trace argument should use the full current PDF.
@@ -135,7 +135,7 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 
 On 2026-12-19 a temporary harness ran the packaged pane in isolated Zotero 10.0.11 macOS profiles. It used a fixture PDF, a simulated reader selection, a synthetic answer and a stub brief. The check exercised Korean light and English dark UI, saving glossary and review entries, resolving a question, opening the local map, returning to chat, changing a selection and pinning one. A modeless drawing moved by keyboard. An actual Zotero child note referenced an embedded PNG with the selected radius and caption. At 304 × 660 the Korean transcript measured 415 CSS pixels high and 325 with Resume open. These checks intercepted model requests before execution.
 
-<img src="./images/reader-study.png" width="285" alt="Korean passage explanation with the page link and actions"> <img src="./images/reader-glossary.png" width="285" alt="A saved symbol with its definition, excerpt and page">
+<img src="./images/reader-study.png" width="285" alt="Korean passage explanation with English controls"> <img src="./images/reader-glossary.png" width="285" alt="A saved symbol with its definition, excerpt and page">
 
 On 2026-12-20 an isolated Zotero 10.0.11 macOS run opened a fixture PDF
 in the reader and exercised the packaged pane at 304 × 660. A scripted
@@ -148,7 +148,13 @@ transcript and checked the note preview hid it and exposed the Save
 button. These checks used scripted answers and did not exercise
 authenticated providers or other Zotero versions.
 
-<img src="./images/reader-overview.png" width="245" alt="Korean overview distinguishing evidence from inference"> <img src="./images/reader-drawing-dark.png" width="245" alt="A drawing and its page link in a dark reader"> <img src="./images/reader-chat-note.png" width="245" alt="Preview of the question and answer with optional PNG export">
+After switching to English controls, the same fixture ran in Korean Zotero
+with Korean responses and in English Zotero with Chinese responses. The local
+test CLI received the selected language in the overview, Explain and Draw
+requests. Captions and generated prose retained that language while the
+reader controls and note preview labels stayed in English.
+
+<img src="./images/reader-overview.png" width="245" alt="Korean overview distinguishing evidence from inference"> <img src="./images/reader-drawing-dark.png" width="245" alt="A Chinese drawing and its page link in a dark reader"> <img src="./images/reader-chat-note.png" width="245" alt="Preview of the question and answer with optional PNG export">
 
 ### Inline chat drawings
 
@@ -1149,16 +1155,18 @@ After running mastery and one or more workbench tools (research brief, contribut
 
 - With Critical Read open on Step 1, switch between Korean, Chinese, and English.
   Check the seven-step heading, ready status, step title, instruction, assessment
-  checklist, extraction notice, and input placeholder immediately use the selected
-  language without starting an AI run. Feature names and action buttons such as
-  `Critical Read`, `Run step 1`, and `Save report to note` must stay in English.
-  Type an unsent assessment before switching; the text and run-button availability
-  must survive the switch. Original abstract, captions, and locators stay verbatim.
+  checklist, extraction notice, input placeholder and buttons stay in English.
+  Switching the response language must preserve typed assessments and button
+  availability without starting an AI run. Original abstract, captions, and locators stay verbatim.
 - Repeat with restored sessions, all seven steps, a running step, a revised step,
   and a completed report. Check completed counts remain unchanged by language
-  changes, completed cards and revision dialogs use the selected language, and
+  changes, completed card labels and revision dialogs stay in English, and
   original reader/model prose is preserved. Save a report to a test note and check
   its headings use the selected language. Existing notes must remain untouched.
+
+- Check Claim Ledger filters, counts and status labels in a Korean Zotero profile.
+  They should use English. Copy the Markdown and verify that its headings follow
+  the selected response language and its quotations stay verbatim.
 
 ## Chat and project intake release checks
 

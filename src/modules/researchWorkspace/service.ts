@@ -444,7 +444,7 @@ class ResearchWorkspaceService {
     const preset = getEvidenceMatrixPreset(presetID);
     return (0, engine_1.createEvidenceMatrix)({
       id: id("matrix"),
-      title: `${preset.label} · ${new Date().toLocaleDateString()}`,
+      title: `${preset.label} · ${new Date().toLocaleDateString("en-US")}`,
       columns: [...preset.columns, ...additionalColumns],
       papers: papers.map((paper) => ({
         paperKey: paper.paperKey,
@@ -509,7 +509,7 @@ class ResearchWorkspaceService {
         (0, parser_5.parseLiteratureGraphResponse)({
           response,
           id: graphID,
-          title: `Relationship Graph · ${new Date().toLocaleDateString()}`,
+          title: `Relationship Graph · ${new Date().toLocaleDateString("en-US")}`,
           allowedPaperKeys: new Set(papers.map((paper) => paper.paperKey)),
           allowedAttachmentKeys: new Set(
             papers.map((paper) => paper.attachmentKey),

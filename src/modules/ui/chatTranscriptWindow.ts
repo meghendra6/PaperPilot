@@ -1,5 +1,3 @@
-import { tr } from "./readerLocale";
-
 export const CHAT_TRANSCRIPT_WINDOW_SIZE = 48;
 export const CHAT_TRANSCRIPT_WINDOW_STEP = 16;
 
@@ -154,7 +152,7 @@ function showNewResponseButton(container: HTMLElement): void {
   button.type = "button";
   button.className = "pp-btn pp-chat-new-response";
   button.dataset.ppNewResponse = "true";
-  button.textContent = tr("New response · Jump to latest", "새 답변으로 이동");
+  button.textContent = "New response · Jump to latest";
   button.addEventListener("click", () => {
     showChatLatest(container);
     button.remove();

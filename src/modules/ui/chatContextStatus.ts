@@ -1,4 +1,3 @@
-import { readerLabel, tr } from "./readerLocale";
 /**
  * Context status shown above the composer. Warnings come first and stay
  * fully visible. Routine diagnostics fit on one ellipsized line.
@@ -32,25 +31,18 @@ export function buildChatContextStatus(params: {
   omitted: number;
   warnings: readonly string[];
 }): ChatContextStatus {
-  const counts = `${params.includedTurns} prior turns, ${params.includedPins} pins${params.usedSummary ? ", summary" : ""}; ${params.omitted} omitted`;
+  const turns =
+    params.includedTurns === 1
+      ? "1 prior turn"
+      : `${params.includedTurns} prior turns`;
+  const pins =
+    params.includedPins === 1 ? "1 pin" : `${params.includedPins} pins`;
+  const counts = `${turns}, ${pins}${params.usedSummary ? ", summary" : ""}; ${params.omitted} omitted`;
   return {
     warnings: Array.from(
       new Set(params.warnings.map((warning) => warning.trim())),
     ).filter(Boolean),
-    continuity: joinSegments([
-      readerLabel(params.continuityMode),
-      tr(
-        counts,
-        [
-          params.includedTurns && "이전 질문 " + params.includedTurns + "개",
-          params.includedPins && "고정 " + params.includedPins + "개",
-          params.usedSummary && "요약 포함",
-          params.omitted && "제외 " + params.omitted + "개",
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      ),
-    ]),
+    continuity: joinSegments([params.continuityMode, counts]),
     source: joinSegments([params.paperTitle, params.attachmentKey]),
   };
 }

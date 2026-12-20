@@ -264,9 +264,14 @@ passage, annotation list or selected page requires another Send. Edits
 keep the original PDF identity and revision until the reader chooses a
 different scope. When several annotations are attached, First source
 opens the first quoted passage and retrieval still uses each quote on its
-own page. Korean Zotero
-locales use Korean reading controls through `ui/readerLocale.ts` independently
-of the answer language.
+own page.
+
+Paper Pilot controls, guidance and date labels use English independently of
+the host locale and the response language. Selection and dictionary controls
+use the English Fluent resources. The response preference controls generated
+prose and localized report content, including Claim Ledger Markdown.
+Paper titles, quotations, dictionary definitions and user input retain
+their original wording.
 
 `session/sourceScope.ts` checks the PDF source ID and fingerprint before
 including a turn, pin or summary in a model request. A sync-only version
@@ -1222,11 +1227,9 @@ the same idempotent stop hook; disabling the add-on then performs UI cleanup.
 
 `criticalRead/localization.ts` supplies presentation copy for the canonical
 seven-step reader workflow. Step IDs and persisted workflow/output values remain
-stable. Feature names and action buttons retain their English labels; guidance
-and report labels follow the response language.
-`ui/criticalReadSection.ts` resolves labels at render time; report previews
-and new notes rebuild headings from structured state in the selected response
-language. Preference changes notify open reader panes through
+stable. The step names, instructions, status text and buttons in
+`ui/criticalReadSection.ts` use English. Report previews and new notes
+rebuild headings from structured state in the selected response language. Preference changes notify open reader panes through
 `translation/responseLanguage.ts`, with subscriptions disposed with the pane.
 This does not regenerate saved AI prose or translate verbatim paper evidence.
 `ui/criticalReadDraft.ts` keeps unsent Critical Read input and expanded steps in

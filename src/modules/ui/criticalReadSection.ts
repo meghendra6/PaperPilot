@@ -26,7 +26,9 @@ export interface CriticalReadSectionActions {
   onToggleStep?(stepID: CriticalReadStepID, expanded: boolean): void;
 }
 
-type Localize = ReturnType<typeof createCriticalReadLocalizer>;
+// The response preference applies to the report body and generated prose.
+const UI_LANGUAGE = "English";
+const t = createCriticalReadLocalizer(UI_LANGUAGE);
 type BlockKind = "reader" | "paper" | "agent" | "external";
 
 /**
@@ -192,7 +194,6 @@ function withLocator(text: string, locator?: string) {
 /** Typed Paper Pilot output lines, in the order the workflow produces them. */
 function agentOutputLines(
   output: NonNullable<CriticalReadStepState["output"]>,
-  t: Localize,
 ): string[][] {
   const lines: string[][] = [output.items];
   if (output.scanObservations) {
@@ -296,12 +297,10 @@ function renderCompletedStep(params: {
   doc: Document;
   step: CriticalReadStepState;
   state: CriticalReadState;
-  t: Localize;
-  responseLanguage?: unknown;
   expanded: boolean;
   actions: CriticalReadSectionActions;
 }) {
-  const { doc, step, t } = params;
+  const { doc, step } = params;
   const details = doc.createElement("details");
   details.className = "pp-critical-read__completed";
   details.open = params.expanded;
@@ -312,7 +311,7 @@ function renderCompletedStep(params: {
     doc.createElement("summary"),
     `summary-${step.id}`,
   );
-  summary.textContent = `${step.id}. ${getCriticalReadStepCopy(step.id, params.responseLanguage).title}`;
+  summary.textContent = `${step.id}. ${getCriticalReadStepCopy(step.id, UI_LANGUAGE).title}`;
   details.appendChild(summary);
   if (step.readerInput) {
     const reader = appendBlock(doc, details, "reader", t("Your assessment"));
@@ -341,7 +340,7 @@ function renderCompletedStep(params: {
     const synthesis = doc.createElement("p");
     synthesis.textContent = step.output.summary;
     agent.appendChild(synthesis);
-    for (const lines of agentOutputLines(step.output, t)) {
+    for (const lines of agentOutputLines(step.output)) {
       appendList(doc, agent, lines);
     }
     appendLabelledList(
@@ -385,11 +384,10 @@ function renderCompletedStep(params: {
 function renderReport(params: {
   doc: Document;
   state: CriticalReadState;
-  t: Localize;
   paperTitle?: string;
   responseLanguage?: unknown;
 }) {
-  const { doc, t } = params;
+  const { doc } = params;
   const report = doc.createElement("details");
   report.open = true;
   const reportSummary = doc.createElement("summary");
@@ -440,7 +438,6 @@ function renderCriticalReadBody(params: {
 }) {
   const { root, state } = params;
   const doc = root.ownerDocument;
-  const t = createCriticalReadLocalizer(params.responseLanguage);
   const shell = ensureShell(root);
   const previousInput = shell.input;
   const selection =
@@ -478,10 +475,7 @@ function renderCriticalReadBody(params: {
 
   shell.status.hidden = false;
   // Rewriting an unchanged live region would announce it again.
-  const statusText = localizeCriticalReadStatus(
-    state.status,
-    params.responseLanguage,
-  );
+  const statusText = localizeCriticalReadStatus(state.status, UI_LANGUAGE);
   if (shell.status.textContent !== statusText)
     shell.status.textContent = statusText;
 
@@ -506,8 +500,6 @@ function renderCriticalReadBody(params: {
         doc,
         step,
         state,
-        t,
-        responseLanguage: params.responseLanguage,
         expanded: expanded.has(step.id),
         actions: params.actions,
       }),
@@ -540,7 +532,6 @@ function renderCriticalReadBody(params: {
       renderReport({
         doc,
         state,
-        t,
         paperTitle: params.paperTitle,
         responseLanguage: params.responseLanguage,
       }),
@@ -555,22 +546,17 @@ function renderCriticalReadBody(params: {
   const card = doc.createElement("div");
   card.className = "pp-critical-read__step";
   const stepTitle = doc.createElement("strong");
-  stepTitle.textContent = `${step.id}. ${getCriticalReadStepCopy(step.id, params.responseLanguage).title}`;
+  const copy = getCriticalReadStepCopy(step.id, UI_LANGUAGE);
+  stepTitle.textContent = `${step.id}. ${copy.title}`;
   const instruction = doc.createElement("p");
-  instruction.textContent = getCriticalReadStepCopy(
-    step.id,
-    params.responseLanguage,
-  ).instruction;
+  instruction.textContent = copy.instruction;
   card.append(stepTitle, instruction);
 
   if (step.staleReason) {
     const reopened = doc.createElement("div");
     reopened.className = "pp-critical-read__orientation";
     reopened.textContent = t("Reopened: {reason}", {
-      reason: localizeCriticalReadStaleReason(
-        step.staleReason,
-        params.responseLanguage,
-      ),
+      reason: localizeCriticalReadStaleReason(step.staleReason, UI_LANGUAGE),
     });
     card.appendChild(reopened);
   }
