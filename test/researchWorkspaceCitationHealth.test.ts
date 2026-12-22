@@ -505,6 +505,106 @@ test("local Zotero metadata collection detects correction and retraction signals
   );
 });
 
+test("the library scan loads fields first and calls getField on the item", async () => {
+  // Zotero's own getField() and getTags() read state from `this` and throw
+  // while the library's data is not loaded.
+  class ZoteroItem {
+    loaded = false;
+    libraryID = 1;
+    key: string;
+    constructor(
+      public id: number,
+      private fields: Record<string, string>,
+    ) {
+      this.key = `ITEM-${id}`;
+    }
+    private require() {
+      if (!this.loaded) throw new Error("'itemData' not loaded");
+    }
+    isRegularItem() {
+      return true;
+    }
+    isAttachment() {
+      return false;
+    }
+    isNote() {
+      return false;
+    }
+    getField(field: string) {
+      this.require();
+      return this.fields[field] ?? "";
+    }
+    getCreators() {
+      this.require();
+      return [{ firstName: "Ada", lastName: "Lovelace" }];
+    }
+    getTags() {
+      this.require();
+      return [];
+    }
+  }
+  const runtime = globalThis as any;
+  const original = runtime.Zotero;
+  const readable = new ZoteroItem(1, {
+    title: "Attention Is All You Need",
+    DOI: "10.1000/attention",
+    extra: "PMID: 123\nRetraction notice: 2021-03-01",
+  });
+  // getAll() also returns PDF annotations; a feed is not the user's library.
+  const annotation = new ZoteroItem(3, {});
+  annotation.isRegularItem = () => false;
+  const items = [
+    annotation,
+    readable,
+    new ZoteroItem(2, { title: "Unreadable" }),
+  ];
+  runtime.Zotero = {
+    Libraries: {
+      userLibraryID: 1,
+      getAll: () => [
+        { libraryID: 1, libraryType: "user" },
+        { libraryID: 9, libraryType: "feed" },
+      ],
+    },
+    Items: {
+      getAll: async () => items,
+      loadDataTypes: async (loading: unknown[], types: string[]) => {
+        assert.ok(!loading.includes(annotation));
+        assert.deepEqual(types, ["itemData", "creators", "tags"]);
+        readable.loaded = true;
+      },
+    },
+  };
+  try {
+    const snapshot = await collectCitationHealthLocalLibrarySnapshot([1], {
+      observedAt: GENERATED_AT,
+    });
+    assert.deepEqual(
+      snapshot.items.map((entry) => [
+        entry.title,
+        entry.doi,
+        entry.authors,
+        entry.signals.map((signal) => [signal.kind, signal.field]),
+      ]),
+      [
+        [
+          "Attention Is All You Need",
+          "10.1000/attention",
+          ["Ada Lovelace"],
+          [["retraction", "extra"]],
+        ],
+      ],
+    );
+    assert.deepEqual(snapshot.libraryIDs, [1]);
+    assert.match(
+      snapshot.limitations.join("\n"),
+      /^1 item in library 1 could not be read/,
+    );
+  } finally {
+    runtime.Zotero = original;
+  }
+});
+
 test("ordinary title words do not become correction or withdrawal signals", async () => {
   const snapshot = await collectCitationHealthLocalLibrarySnapshot([1], {
     observedAt: GENERATED_AT,
@@ -649,5 +749,67 @@ test("citation-health artifact persistence validates the deterministic payload",
   assert.throws(
     () => parseResearchWorkspaceArtifactFile(staleLineage),
     /members revision must match artifact lineage/,
+  );
+});
+
+test("a database error with a long query becomes a limitation, not a failed report", async () => {
+  const snapshot = await collectCitationHealthLocalLibrarySnapshot([1], {
+    observedAt: GENERATED_AT,
+    getAllLibraries: async () => [],
+    getAllItems: async () => {
+      throw new Error(`disk I/O error [QUERY: ${"1, ".repeat(3_000)}]`);
+    },
+  });
+  assert.equal(snapshot.limitations.length, 1);
+  assert.match(snapshot.limitations[0], /disk I\/O error/);
+  assert.ok(snapshot.limitations[0].length < 400);
+});
+
+test("a retraction signal needs more than a surname and year to rank high", () => {
+  const fixture = details();
+  const payload = fixture.details.artifacts[0].payload as {
+    contexts: Array<{ reference: Record<string, unknown> }>;
+  };
+  // "(Wang, 2020)" without a parsed bibliography entry.
+  payload.contexts[2].reference = {
+    raw: "(Wang, 2020)",
+    firstAuthor: "Wang",
+    year: 2020,
+  };
+  const retracted = (overrides: Partial<CitationHealthLocalLibraryItem>) =>
+    localItem({
+      signals: [{ kind: "retraction", field: "tag", excerpt: "Retracted" }],
+      ...overrides,
+    });
+  const report = buildCitationHealthReport({
+    details: fixture.details,
+    generatedAt: GENERATED_AT,
+    localLibrary: localSnapshot([
+      // Matched by its Zotero key. Zotero allows an item without a title.
+      retracted({ title: "" }),
+      retracted({
+        itemID: 902,
+        itemKey: "OTHER-WANG",
+        title: "Catalytic oxidation of toluene",
+        doi: "10.9000/toluene",
+        year: 2020,
+        authors: ["Li Chen", "Qi Wang"],
+      }),
+    ]),
+  });
+  const signals = Object.fromEntries(
+    report.findings
+      .filter((entry) => entry.kind === "local-correction-retraction-signal")
+      .map((entry) => [entry.localItem!.itemKey, entry]),
+  );
+  assert.equal(signals["LOCAL-SHARED"].severity, "high");
+  assert.equal(
+    signals["LOCAL-SHARED"].localItem!.title,
+    "Untitled item LOCAL-SHARED",
+  );
+  assert.equal(signals["OTHER-WANG"].severity, "review");
+  assert.match(
+    signals["OTHER-WANG"].limitations.join(" "),
+    /only by surname and year/,
   );
 });

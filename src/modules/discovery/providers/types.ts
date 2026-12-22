@@ -29,6 +29,79 @@ export function createDiscoveryAbortController(): AbortController {
   return new Constructor();
 }
 
+/**
+ * Keeps the timeout and cancellation active until the body has been read.
+ * Zotero's add-on sandbox has `fetch` and `Response` but no `ReadableStream`
+ * constructor, so this wraps the body's reader instead of building a stream.
+ */
+function guardResponseBody(
+  response: Response,
+  signal: AbortSignal,
+  onSettled: () => void,
+): Response {
+  const reader = response.body!.getReader();
+  let settled = false;
+  let failReads!: (reason: unknown) => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    failReads = reject;
+  });
+  // An abort can arrive when nobody is reading.
+  aborted.catch(() => undefined);
+  const settle = () => {
+    if (settled) return;
+    settled = true;
+    signal.removeEventListener("abort", onAbort);
+    onSettled();
+  };
+  const onAbort = () => {
+    const reason = signal.reason || new Error("Request cancelled.");
+    settle();
+    // Reject before cancelling: cancel() ends a pending read as a normal end of
+    // body, which would pass a truncated response off as a complete one.
+    failReads(reason);
+    void reader.cancel(reason).catch(() => undefined);
+  };
+  const read = async () => {
+    try {
+      const chunk = await Promise.race([aborted, reader.read()]);
+      if (chunk.done) settle();
+      return chunk;
+    } catch (error) {
+      settle();
+      throw error;
+    }
+  };
+  const cancel = async (reason?: unknown) => {
+    settle();
+    await reader.cancel(reason).catch(() => undefined);
+  };
+  const text = async () => {
+    const decoder = new TextDecoder();
+    let output = "";
+    for (;;) {
+      const { value, done } = await read();
+      if (done) return output + decoder.decode();
+      output += decoder.decode(value, { stream: true });
+    }
+  };
+  const guarded: Record<PropertyKey, unknown> = {
+    body: { getReader: () => ({ read, cancel }), cancel },
+    text,
+    json: async () => JSON.parse(await text()) as unknown,
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  if (signal.aborted) onAbort();
+  // Status, headers, URL and the connection address stay those of the response.
+  return new Proxy(response, {
+    get(target, property) {
+      if (Object.prototype.hasOwnProperty.call(guarded, property))
+        return guarded[property];
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 export function withDiscoveryFetchTimeout(
   fetcher: DiscoveryFetch = fetch,
   timeoutMs = 15_000,
@@ -67,78 +140,7 @@ export function withDiscoveryFetchTimeout(
         return response;
       }
 
-      const reader = response.body.getReader();
-      let terminated = false;
-      const terminate = () => {
-        if (terminated) return;
-        terminated = true;
-        cleanup();
-      };
-      const body = new ReadableStream({
-        start(streamController) {
-          controller.signal.addEventListener(
-            "abort",
-            () => {
-              if (terminated) return;
-              terminate();
-              void reader
-                .cancel(controller.signal.reason)
-                .catch(() => undefined);
-              streamController.error(
-                controller.signal.reason || new Error("Request cancelled."),
-              );
-            },
-            { once: true },
-          );
-        },
-        async pull(streamController) {
-          try {
-            const { value, done } = await reader.read();
-            if (terminated) return;
-            if (done) {
-              terminate();
-              streamController.close();
-            } else {
-              streamController.enqueue(value);
-            }
-          } catch (error) {
-            if (terminated) return;
-            terminate();
-            streamController.error(error);
-          }
-        },
-        async cancel(reason) {
-          terminate();
-          await reader.cancel(reason).catch(() => undefined);
-        },
-      });
-      const wrapped = new Response(body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: response.headers,
-      });
-      for (const property of ["url", "redirected", "type"] as const) {
-        try {
-          Object.defineProperty(wrapped, property, {
-            configurable: true,
-            value: response[property],
-          });
-        } catch {
-          // These response metadata fields are best-effort in test shims.
-        }
-      }
-      const connectionAddress = (
-        response as Response & {
-          remoteAddress?: string;
-        }
-      ).remoteAddress;
-      if (connectionAddress) {
-        Object.defineProperty(wrapped, "remoteAddress", {
-          configurable: true,
-          value: connectionAddress,
-        });
-      }
-      return wrapped;
+      return guardResponseBody(response, controller.signal, cleanup);
     } catch (error) {
       cleanup();
       throw error;
