@@ -223,13 +223,24 @@ function inferTrack(page: string, url: string) {
 
 // Sources that state the track in the paper's ID or in a field of their own.
 // Only that statement counts for them; the page's prose is never searched.
-const SOURCES_WITH_STATED_TRACK = new Set(["acl-anthology"]);
+const SOURCES_WITH_STATED_TRACK = new Set(["acl-anthology", "neurips"]);
+
+const MAIN_TRACK_FIELDS: Record<string, RegExp> = {
+  // NeurIPS pages name the track since volume 35. Volumes 1-34 name none and
+  // hold main-conference papers only; the first dataset track has its own site.
+  neurips:
+    /^(?:main conference track$|advances in neural information processing systems (?:\d|[12]\d|3[0-4])\b)/i,
+};
 
 function statedTrack(inspection: EvidenceInspection) {
-  if (ACL_ANTHOLOGY_MAIN_VOLUME.test(inspection.url)) {
+  const field = inspection.trackField || "";
+  if (
+    ACL_ANTHOLOGY_MAIN_VOLUME.test(inspection.url) ||
+    MAIN_TRACK_FIELDS[inspection.sourceFamily]?.test(field)
+  ) {
     return { label: "Main conference", main: true };
   }
-  return nonMainTrack(`${inspection.trackField || ""} ${inspection.url}`);
+  return nonMainTrack(`${field} ${inspection.url}`);
 }
 
 /**

@@ -60,7 +60,12 @@ const SOURCE_FAMILIES: Array<{
   {
     id: "neurips",
     type: "official_proceedings",
-    domains: ["proceedings.neurips.cc"],
+    domains: [
+      "proceedings.neurips.cc",
+      "papers.neurips.cc",
+      "papers.nips.cc",
+      "datasets-benchmarks-proceedings.neurips.cc",
+    ],
   },
   { id: "acm", type: "publisher_proceedings", domains: ["dl.acm.org"] },
   {
@@ -501,21 +506,35 @@ function stripHtml(value: string) {
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/gi, " ")
+    .replace(/&#x([0-9a-f]{1,5});/gi, (_match, code) =>
+      String.fromCodePoint(Number.parseInt(code, 16)),
+    )
+    .replace(/&#(\d{1,6});/g, (_match, code) =>
+      String.fromCodePoint(Number(code)),
+    )
+    .replace(/&(quot|apos|lt|gt);/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-// The field in which a proceedings site states the track or volume of a paper.
-const TRACK_FIELDS: Record<string, RegExp> = {
-  "acl-anthology": /<dt>\s*Volume:\s*<\/dt>\s*<dd>([\s\S]*?)<\/dd>/i,
+// Where a proceedings site states the track or, without one, the volume of a
+// paper. The first field present on the page counts.
+const TRACK_FIELDS: Record<string, RegExp[]> = {
+  "acl-anthology": [/<dt>\s*Volume:\s*<\/dt>\s*<dd>([\s\S]*?)<\/dd>/i],
+  neurips: [
+    /<span class="paper-track">([\s\S]*?)<\/span>/i,
+    /<p class="paper-meta">\s*<a\b[^>]*>([\s\S]*?)<\/a>/i,
+  ],
 };
 
 function readTrackField(body: string, sourceFamily: string) {
-  const match = TRACK_FIELDS[sourceFamily]?.exec(
-    body.slice(0, MAX_HTML_HEURISTIC_BYTES),
-  );
-  return (match && stripHtml(match[1])) || undefined;
+  const head = body.slice(0, MAX_HTML_HEURISTIC_BYTES);
+  for (const pattern of TRACK_FIELDS[sourceFamily] ?? []) {
+    const field = stripHtml(pattern.exec(head)?.[1] || "");
+    if (field) return field;
+  }
+  return undefined;
 }
 
 function linkedHostnames(value: string, baseURL: string) {
@@ -683,10 +702,8 @@ export async function inspectOfficialEvidenceURL(params: {
       });
   if (isPdf) void response.body?.cancel().catch(() => undefined);
   const title =
-    body
-      .match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]
-      ?.replace(/\s+/g, " ")
-      .trim() || undefined;
+    stripHtml(body.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "") ||
+    undefined;
   const sourceFamily =
     classifyOfficialEvidenceURL(finalURL)?.id || "generic-official-web";
   const trackField = readTrackField(body, sourceFamily);

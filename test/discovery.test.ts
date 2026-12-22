@@ -3118,7 +3118,7 @@ test("a nearby previous row and abstract prose cannot supply main-track evidence
 test("only an official decision turns oral or poster into a main track", async () => {
   for (const [url, label] of [
     ["https://openreview.net/forum?id=paper", "Poster"],
-    ["https://proceedings.neurips.cc/paper/2026/hash/paper.html", "Oral"],
+    ["https://www.usenix.org/conference/example26/presentation/paper", "Oral"],
     ["https://proceedings.mlr.press/v300/paper.html", "Poster"],
   ] as const) {
     const discovery = parseDiscoveryResult(
@@ -3980,6 +3980,35 @@ test("a title or a URL made from the title is not read as a track label", async 
   const verified = await verifyOfficialPage("cvf-main-industry-title");
   assert.equal(
     verified.otherPeerReviewed[0].publicationClass,
+    "published_track_unknown",
+  );
+});
+
+test("a NeurIPS page is judged by the track field next to its title", async () => {
+  const main = await verifyOfficialPage("neurips-main");
+  assert.equal(main.verifiedMain[0]?.publicationClass, "verified_main");
+
+  const datasets = await verifyOfficialPage("neurips-datasets-track");
+  assert.deepEqual(datasets.verifiedMain, []);
+  assert.equal(
+    datasets.otherPeerReviewed[0].publicationClass,
+    "published_track_unknown",
+  );
+});
+
+test("a NeurIPS page without a track field is main only up to volume 34", async () => {
+  const early = await verifyOfficialPage("neurips-volume-without-track");
+  assert.equal(early.verifiedMain[0]?.publicationClass, "verified_main");
+
+  const withoutField = await verifyOfficialPage("neurips-main", {
+    html: OFFICIAL_PAGES["neurips-main"].html.replace(
+      '<span class="paper-track">Main Conference Track</span>',
+      "",
+    ),
+  });
+  assert.deepEqual(withoutField.verifiedMain, []);
+  assert.equal(
+    withoutField.otherPeerReviewed[0].publicationClass,
     "published_track_unknown",
   );
 });

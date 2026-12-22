@@ -77,7 +77,8 @@ language; existing Zotero notes and verbatim source material remain unchanged.
   - an open-world generic source must prove venue-owned program/proceedings authority; an arbitrary public author, lab, or project page is not official evidence
   - generic venue sites require a corroborating link from a successfully reconstructed known publisher/proceedings source; a venue-looking hostname is not ownership proof
   - track wording must be bound to the target paper's structured entry or a recognized official source; nearby rows, the title, the abstract and a URL built from the title cannot supply any track status
-  - for ACL Anthology pages only the volume ID and the page's `Volume` field decide the track; oral, poster and spotlight count as main track only in an official OpenReview decision
+  - ACL Anthology pages are judged only by the volume ID and the page's `Volume` field, NeurIPS pages only by their track field; NeurIPS volumes 1-34 state no track and count as main conference
+  - oral, poster and spotlight count as main track only in an official OpenReview decision
   - live verification reconstructs identity, venue, track, decision, and review support from the inspected page; agent-supplied evidence claims are never retained on their own
   - OpenReview decision, track, and review availability come only from official OpenReview API notes (v2 with legacy v1 fallback) for the final inspected forum id; forum prose never supplies status, a bare acceptance without an official main-program marker stays track-unknown, and an official decision binds only to the API-reported venue surface
   - workshop, Findings, demo, industry, shared-task, tutorial/abstract, rejected/withdrawn, track-unknown, and preprint-only records cannot enter `verifiedMain`
