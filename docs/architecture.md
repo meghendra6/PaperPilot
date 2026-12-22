@@ -488,7 +488,11 @@ is persisted, `researchWorkspace/evidenceVerification.ts` resolves only its
 admitted library-scoped source and reuses the auto-highlight PDF matcher for an
 exact local quote match. Evidence matching uses Unicode NFC and ignores spacing
 and soft hyphens. It preserves punctuation, inequality signs, exponents and
-unit case, including symbols extracted as individual PDF spans. The verifier
+unit case, including symbols extracted as individual PDF spans. When the
+literal text has no match, a second pass lets the quote omit a hyphen or em dash
+that ends a printed line, follows a letter or digit and precedes a letter,
+because the text extractors delete it. The stored quote is joined the way the
+candidate reads. A sign before a digit is never optional. The verifier
 marker is `paperpilot-evidence-v3`. Earlier results remain in history, but
 older partial rows cannot supply a new checkpoint and contradiction dashboards
 require inputs verified by the current generation. Page geometry comes from

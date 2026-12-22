@@ -762,6 +762,123 @@ export function mergeRectsOnSameLine(
   return merged;
 }
 
+const HYPHENS = /[-\u2010\u2014]/g;
+const TRAILING_HYPHEN = /[-\u2010\u2014]\s*$/;
+
+/**
+ * Text extractors drop a hyphen that ends a printed line, so the engine reads
+ * "Repre-" + "sentations" as one word. A sign before a digit is content.
+ */
+function endsWithLineEndHyphen(spans: PDFTextSpan[], spanIndex: number) {
+  const span = spans[spanIndex];
+  const next = spans[spanIndex + 1];
+  if (!next || !TRAILING_HYPHEN.test(span.text)) return false;
+  const height = span.rect[3] - span.rect[1];
+  if (
+    !/^\s*\p{L}/u.test(next.text) ||
+    Math.abs(next.rect[1] - span.rect[1]) <= height / 2
+  )
+    return false;
+  let before = span.text.trimEnd().slice(0, -1);
+  const previous = spans[spanIndex - 1];
+  // A symbol in another font leaves the hyphen in a run of its own.
+  if (
+    !before &&
+    previous &&
+    Math.abs(previous.rect[1] - span.rect[1]) <= height / 2 &&
+    Math.abs(span.rect[0] - previous.rect[2]) <= height / 5
+  )
+    before = previous.text;
+  return /[\p{L}\p{N})]$/u.test(before);
+}
+
+interface QuoteOccurrence {
+  page: PDFPageText;
+  indexed: ReturnType<typeof buildPageIndex>;
+  start: number;
+  end: number;
+  /** By span index: the quote's hyphen at that printed line end, or "". */
+  lineEndHyphens?: Map<number, string>;
+}
+
+/** Compare a quote that may keep or omit each hyphen at a printed line end. */
+function alignAcrossLineEnds(
+  key: string,
+  { combined, charToSpanIndex }: QuoteOccurrence["indexed"],
+  optionalHyphens: Set<number>,
+  start: number,
+) {
+  const lineEndHyphens = new Map<number, string>();
+  let cursor = start;
+  for (const char of key.split("")) {
+    if (optionalHyphens.has(cursor)) {
+      const kept = TRAILING_HYPHEN.test(char);
+      lineEndHyphens.set(charToSpanIndex[cursor], kept ? char : "");
+      cursor += 1;
+      if (kept) continue;
+    }
+    if (combined[cursor] !== char) return undefined;
+    cursor += 1;
+  }
+  return { start, end: cursor, lineEndHyphens };
+}
+
+function findQuote(
+  key: string,
+  pages: PDFPageText[],
+  mode: QuoteMode,
+  limit = 2,
+): QuoteOccurrence[] {
+  const found: QuoteOccurrence[] = [];
+  const pageKeys: string[] = [];
+  for (const page of pages) {
+    const indexed = buildPageIndex(page, mode);
+    pageKeys.push(indexed.combined);
+    let start = indexed.combined.indexOf(key);
+    while (start >= 0) {
+      found.push({ page, indexed, start, end: start + key.length });
+      if (found.length >= limit) return found;
+      start = indexed.combined.indexOf(key, start + 1);
+    }
+  }
+  // Line ends are considered only without a literal match, so a quote that
+  // was unique before stays unique.
+  if (found.length || mode !== "evidence") return found;
+
+  const bareKey = key.replace(HYPHENS, "");
+  if (!bareKey) return found;
+  const leadingHyphens = key.search(/[^-\u2010\u2014]/);
+  for (const [index, page] of pages.entries()) {
+    const barePage = pageKeys[index].replace(HYPHENS, "");
+    let bareStart = barePage.indexOf(bareKey);
+    if (bareStart < 0) continue;
+    const indexed = buildPageIndex(page, mode);
+    const optionalHyphens = new Set(
+      page.spans.flatMap((_span, spanIndex) =>
+        endsWithLineEndHyphen(page.spans, spanIndex)
+          ? [indexed.spanStartOffsets[spanIndex + 1] - 1]
+          : [],
+      ),
+    );
+    const offsets = Array.from(
+      indexed.combined.matchAll(/[^-\u2010\u2014]/g),
+      (match) => match.index,
+    );
+    while (bareStart >= 0) {
+      const aligned = alignAcrossLineEnds(
+        key,
+        indexed,
+        optionalHyphens,
+        offsets[bareStart] - leadingHyphens,
+      );
+      if (aligned) found.push({ page, indexed, ...aligned });
+      if (found.length >= limit) return found;
+      bareStart = barePage.indexOf(bareKey, bareStart + 1);
+    }
+  }
+  return found;
+}
+
 /**
  * How many times the normalized quote occurs in the pages, counted up to
  * `limit`. matchQuoteInPages() accepts only a single occurrence.
@@ -775,17 +892,7 @@ export function countQuoteOccurrences(
   const normalizedQuote =
     mode === "evidence" ? evidenceQuoteKey(quote) : normalizeQuoteText(quote);
   if (!normalizedQuote) return 0;
-  let count = 0;
-  for (const page of pages) {
-    const combined = buildPageIndex(page, mode).combined;
-    let start = combined.indexOf(normalizedQuote);
-    while (start >= 0) {
-      count += 1;
-      if (count >= limit) return count;
-      start = combined.indexOf(normalizedQuote, start + 1);
-    }
-  }
-  return count;
+  return findQuote(normalizedQuote, pages, mode, limit).length;
 }
 
 export function matchQuoteInPages(
@@ -801,28 +908,12 @@ export function matchQuoteInPages(
     return undefined;
   }
 
-  const matches: Array<{
-    page: PDFPageText;
-    indexed: ReturnType<typeof buildPageIndex>;
-    start: number;
-  }> = [];
-  for (const page of pages) {
-    const indexed = buildPageIndex(page, mode);
-    let start = indexed.combined.indexOf(normalizedQuote);
-    while (start >= 0) {
-      matches.push({ page, indexed, start });
-      if (matches.length > 1) {
-        return undefined;
-      }
-      start = indexed.combined.indexOf(normalizedQuote, start + 1);
-    }
-  }
+  const matches = findQuote(normalizedQuote, pages, mode);
   if (matches.length !== 1) {
     return undefined;
   }
 
-  const { page, indexed, start } = matches[0];
-  const end = start + normalizedQuote.length;
+  const { page, indexed, start, end } = matches[0];
   // A substring of a signed number or the prefix of a longer value is
   // insufficient even if the letters and digits are otherwise identical.
   if (
@@ -857,8 +948,18 @@ export function matchQuoteInPages(
     }
   }
 
+  // Highlight matching ignores every hyphen, so ask the strict comparison how
+  // the quote reads the line ends before saving the text.
+  const { lineEndHyphens } = evidence
+    ? matches[0]
+    : (findQuote(evidenceQuoteKey(quote), [page], "evidence")[0] ?? {});
   const rawRects: number[][] = [];
-  const matchedTextParts: string[] = [];
+  let matchedText = "";
+  const addMatchedText = (text: string, spanIndex: number) => {
+    const hyphen = lineEndHyphens?.get(spanIndex);
+    matchedText +=
+      hyphen === undefined ? `${text} ` : text.replace(TRAILING_HYPHEN, hyphen);
+  };
   const firstSpanIndex = Math.min(...spanMatchRanges.keys());
   let startInFirstSpan = 0;
   for (const [spanIndex, range] of [...spanMatchRanges].sort(
@@ -885,7 +986,7 @@ export function matchQuoteInPages(
 
     if (range.startInSpan === 0 && range.endInSpan >= totalChars) {
       rawRects.push([x1, y1, x2, y2]);
-      matchedTextParts.push(span.text);
+      addMatchedText(span.text, spanIndex);
     } else {
       const original = span.text.normalize(evidence ? "NFC" : "NFKC");
       const n2oMap = evidence
@@ -909,7 +1010,7 @@ export function matchQuoteInPages(
       const newX1 = x1 + startFraction * spanWidth;
       const newX2 = x1 + endFraction * spanWidth;
       rawRects.push([newX1, y1, newX2, y2]);
-      matchedTextParts.push(original.slice(origStart, origEnd));
+      addMatchedText(original.slice(origStart, origEnd), spanIndex);
     }
   }
 
@@ -925,7 +1026,7 @@ export function matchQuoteInPages(
       .slice(0, firstSpanIndex)
       .reduce((total, span) => total + span.text.length, 0) + startInFirstSpan;
 
-  const localText = matchedTextParts.join(" ").replace(/\s+/g, " ").trim();
+  const localText = matchedText.replace(/\s+/g, " ").trim();
   if (evidence && evidenceQuoteKey(localText) !== normalizedQuote)
     return undefined;
   return {
