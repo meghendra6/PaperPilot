@@ -20,6 +20,7 @@ import {
 } from "../criticalRead/workflow";
 import { parseCriticalReadOutput } from "../criticalRead/parser";
 import type {
+  CriticalReadPriorWorkGap,
   CriticalReadState,
   CriticalReadStepID,
 } from "../criticalRead/types";
@@ -363,6 +364,12 @@ function migrateCriticalReadState(
       : "locked";
     const discovery =
       definition.id === 3 ? migrateDiscoveryResult(raw.discovery) : undefined;
+    const priorWorkGap: CriticalReadPriorWorkGap | undefined =
+      definition.id === 3 &&
+      (raw.priorWorkGap === "not_searched" ||
+        raw.priorWorkGap === "no_verified_result")
+        ? raw.priorWorkGap
+        : undefined;
     let output: CriticalReadState["steps"][number]["output"];
     if (definition.id !== 3 && status === "complete") {
       try {
@@ -375,10 +382,11 @@ function migrateCriticalReadState(
         invalidSteps.add(definition.id);
       }
     }
-    if (definition.id === 3 && status === "complete") {
+    if (definition.id === 3 && status === "complete" && !priorWorkGap) {
       // Only evidence reconstructed by this verifier generation can cross a
       // restart. Legacy/model-authored snapshots have no trusted marker and
-      // must be checked live again.
+      // must be checked live again. A reader's choice to continue without
+      // prior work claims no evidence, so it stays complete.
       if (discovery?.liveVerification?.verifierVersion !== 2) {
         status = "ready";
         invalidSteps.add(3);
@@ -390,7 +398,8 @@ function migrateCriticalReadState(
       readerInput:
         typeof raw.readerInput === "string" ? raw.readerInput : undefined,
       output,
-      discovery,
+      discovery: priorWorkGap ? undefined : discovery,
+      priorWorkGap,
       completedAt:
         status === "complete" && typeof raw.completedAt === "string"
           ? raw.completedAt
@@ -447,6 +456,7 @@ function migrateCriticalReadState(
             step.status === "ready" ? ("ready" as const) : ("locked" as const),
           output: undefined,
           discovery: undefined,
+          priorWorkGap: undefined,
           completedAt: undefined,
           staleReason: "Restored output requires fresh validation.",
         }

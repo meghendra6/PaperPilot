@@ -35,10 +35,14 @@ import {
 import {
   buildInitialCriticalReadState,
   completeCriticalReadStep,
+  continueWithoutPriorWork,
+  failCriticalReadPriorWorkSearch,
+  getCriticalReadPriorWorkGap,
   markCriticalReadStepRunning,
   startCriticalRead,
 } from "../src/modules/criticalRead/workflow";
 import { buildCriticalReadReportMarkdown } from "../src/modules/criticalRead/report";
+import type { CriticalReadState } from "../src/modules/criticalRead/types";
 
 class MemoryFileOps implements SessionHistoryFileOps {
   files = new Map<string, string>();
@@ -2691,6 +2695,103 @@ test("snapshot migration retains current live evidence and rebuilds a reviewer-a
   } finally {
     globals.restore();
     sessionStore.reset(506);
+  }
+});
+
+test("a Critical Read continued without prior work survives a save and reopen", async () => {
+  const { globals, service } = createService({
+    saveDocumentSessions: true,
+    privacyStoreLocalHistory: true,
+    privacySavePromptsOnly: false,
+    privacySaveResponses: true,
+  });
+  const itemID = 510;
+  const states = globals.data.criticalReadStates;
+  const save = async (criticalRead: CriticalReadState) => {
+    const { sessionId } = sessionStore.getOrCreate(
+      itemID,
+      "claude_code",
+      "Saved paper",
+    );
+    states.set(itemID, { ...criticalRead, itemID, sessionID: sessionId });
+    await service.persistActiveSession({ itemID, paperTitle: "Saved paper" });
+    states.clear();
+    await service.openSavedSession({ itemID, sessionId });
+    return states.get(itemID) as CriticalReadState;
+  };
+  try {
+    let stepThree = startCriticalRead(buildInitialCriticalReadState());
+    for (const typed of [
+      {
+        scanObservations: {
+          abstractSignal: "A scoped claim",
+          figureTableSignals: ["A visible trend"],
+          openQuestions: ["External validity"],
+        },
+      },
+      {
+        researchQuestion: {
+          question: "What works?",
+          problem: "A problem",
+          setting: "A setting",
+          claimedGap: "A gap",
+          readerComparison: "Aligned",
+        },
+      },
+    ]) {
+      stepThree = completeCriticalReadStep({
+        state: markCriticalReadStepRunning(stepThree, "Reader notes"),
+        output: {
+          summary: "Synthesis",
+          items: ["Observation"],
+          sourceLocators: ["Section 1"],
+          limitations: ["Fixture"],
+          ...typed,
+        },
+      });
+    }
+
+    const skipped = await save(continueWithoutPriorWork(stepThree));
+    assert.equal(skipped.currentStep, 4);
+    assert.equal(skipped.steps[2].status, "complete");
+    assert.equal(skipped.steps[2].staleReason, undefined);
+    assert.equal(getCriticalReadPriorWorkGap(skipped), "not_searched");
+
+    // A failed search keeps offering the way forward after a restart.
+    const failed = await save(
+      failCriticalReadPriorWorkSearch(
+        markCriticalReadStepRunning(stepThree),
+        "Discovery response did not include any usable papers.",
+      ),
+    );
+    assert.equal(failed.currentStep, 3);
+    assert.equal(failed.steps[2].status, "ready");
+    assert.equal(failed.steps[2].priorWorkGap, "no_verified_result");
+    const tried = await save(continueWithoutPriorWork(failed));
+    assert.equal(getCriticalReadPriorWorkGap(tried), "no_verified_result");
+
+    // Version 1.0.3 left readers at a ready Step 3 with no record.
+    const old = await save(stepThree);
+    assert.equal(old.currentStep, 3);
+    assert.equal(old.steps[1].readerInput, "Reader notes");
+    assert.equal(old.steps[2].status, "ready");
+    assert.equal(old.steps[2].priorWorkGap, undefined);
+
+    // Any other completed Step 3 without live evidence is still reopened.
+    for (const priorWorkGap of [undefined, "verified"]) {
+      const unproven = await save({
+        ...continueWithoutPriorWork(stepThree),
+        steps: continueWithoutPriorWork(stepThree).steps.map((step) =>
+          step.id === 3 ? { ...step, priorWorkGap } : step,
+        ),
+      } as CriticalReadState);
+      assert.equal(unproven.currentStep, 3);
+      assert.equal(unproven.steps[2].status, "ready");
+      assert.match(unproven.steps[2].staleReason ?? "", /fresh validation/);
+    }
+  } finally {
+    globals.restore();
+    sessionStore.reset(itemID);
   }
 });
 

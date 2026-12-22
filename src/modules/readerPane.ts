@@ -186,6 +186,8 @@ import {
   buildInitialCriticalReadState,
   canViewPublicReviewInsights,
   completeCriticalReadStep,
+  continueWithoutPriorWork,
+  failCriticalReadPriorWorkSearch,
   failCriticalReadStep,
   getCriticalReadRevisionInvalidations,
   getCriticalReadStep,
@@ -1516,6 +1518,16 @@ export function registerPaperPilotPaneSection() {
                 renderCriticalRead();
                 await cancelActiveEngineRun(item.id);
               },
+              onContinueWithoutPriorWork: async () => {
+                const current = getCriticalReadStateForItem();
+                if (current.running || getCriticalReadStep(current)?.id !== 3)
+                  return;
+                // A search that is still being prepared must not reopen Step 3.
+                criticalReadDiscoveryAbortControllers.get(item.id)?.abort();
+                setCriticalReadStateForItem(continueWithoutPriorWork(current));
+                renderCriticalRead();
+                await persistCriticalReadState();
+              },
               onStartMastery: () => {
                 void startPaperMastery();
               },
@@ -1708,8 +1720,9 @@ export function registerPaperPilotPaneSection() {
                       abortController.signal,
                     );
                     if (
+                      abortController.signal.aborted ||
                       getCriticalReadStateForItem().sessionID !==
-                      current.sessionID
+                        current.sessionID
                     )
                       return;
                     await generateRelatedPaperGroups({
@@ -1781,8 +1794,11 @@ export function registerPaperPilotPaneSection() {
                         await persistCriticalReadState();
                       },
                       onFailure: async (error) => {
+                        const fail = abortController.signal.aborted
+                          ? failCriticalReadStep
+                          : failCriticalReadPriorWorkSearch;
                         setCriticalReadStateForItem(
-                          failCriticalReadStep(
+                          fail(
                             getCriticalReadStateForItem(),
                             error instanceof Error
                               ? error.message
@@ -1794,7 +1810,7 @@ export function registerPaperPilotPaneSection() {
                       },
                     });
                   } catch (error) {
-                    if (!reserved) {
+                    if (!reserved && !abortController.signal.aborted) {
                       setCriticalReadStateForItem(
                         failCriticalReadStep(
                           current,
@@ -3329,6 +3345,7 @@ export function registerPaperPilotPaneSection() {
           });
           if (!isCurrentRender()) return;
           renderRelatedState();
+          renderCriticalRead();
         };
         // Zotero Settings can change these outside the pane. Discovery
         // availability and the engine popover follow them without a reload.

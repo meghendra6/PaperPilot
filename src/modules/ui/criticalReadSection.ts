@@ -1,6 +1,7 @@
 import { renderMarkdownFragment } from "../components/markdownRenderer";
 import {
   createCriticalReadLocalizer,
+  describePriorWorkGap,
   getCriticalReadStepCopy,
   localizeCriticalReadStaleReason,
   localizeCriticalReadStatus,
@@ -11,12 +12,17 @@ import type {
   CriticalReadStepID,
   CriticalReadStepState,
 } from "../criticalRead/types";
-import { getCriticalReadStep } from "../criticalRead/workflow";
+import {
+  getCriticalReadPriorWorkGap,
+  getCriticalReadStep,
+} from "../criticalRead/workflow";
 
 export interface CriticalReadSectionActions {
   onStart(): void | Promise<void>;
   onRun(readerInput: string): void | Promise<void>;
   onCancel(): void | Promise<void>;
+  /** Completes Step 3 with a record that no prior work was verified. */
+  onContinueWithoutPriorWork(): void | Promise<void>;
   onRevise(stepID: CriticalReadStepID): void | Promise<void>;
   onSave(): void | Promise<void>;
   onStartMastery(): void | Promise<void>;
@@ -187,6 +193,14 @@ const READER_CHECKLISTS: Partial<Record<CriticalReadStepID, string[]>> = {
   ],
 };
 
+function appendNote(doc: Document, parent: HTMLElement, text: string) {
+  const note = doc.createElement("div");
+  note.className = "pp-critical-read__orientation";
+  note.setAttribute("role", "note");
+  note.textContent = text;
+  parent.appendChild(note);
+}
+
 function withLocator(text: string, locator?: string) {
   return `${text}${locator ? ` (${locator})` : ""}`;
 }
@@ -301,6 +315,8 @@ function renderCompletedStep(params: {
   actions: CriticalReadSectionActions;
 }) {
   const { doc, step } = params;
+  const priorWorkGap = getCriticalReadPriorWorkGap(params.state);
+  const gap = priorWorkGap ? describePriorWorkGap(priorWorkGap) : undefined;
   const details = doc.createElement("details");
   details.className = "pp-critical-read__completed";
   details.open = params.expanded;
@@ -349,12 +365,10 @@ function renderCompletedStep(params: {
       t("Source locations"),
       step.output.sourceLocators ?? [],
     );
-    appendLabelledList(
-      doc,
-      agent,
-      t("Limits and uncertainty"),
-      step.output.limitations ?? [],
-    );
+    appendLabelledList(doc, agent, t("Limits and uncertainty"), [
+      ...(gap && step.id > 3 ? [gap.statement] : []),
+      ...(step.output.limitations ?? []),
+    ]);
   }
   if (step.discovery) {
     const external = appendBlock(doc, details, "external", t("Discovery map"));
@@ -368,6 +382,17 @@ function renderCompletedStep(params: {
       },
     );
     external.appendChild(discovery);
+  }
+  if (gap && step.id === 3) {
+    const external = appendBlock(doc, details, "external", t("Prior work"));
+    for (const text of [
+      `${gap.statement} ${gap.consequence}`,
+      "To search later, choose Revise from here when Codex CLI with web search is available.",
+    ]) {
+      const line = doc.createElement("p");
+      line.textContent = text;
+      external.appendChild(line);
+    }
   }
   const revise = markControl(doc.createElement("button"), `revise-${step.id}`);
   revise.className = "pp-btn pp-btn--ghost";
@@ -469,7 +494,15 @@ function renderCriticalReadBody(params: {
       : "Start Critical Read";
     start.disabled = Boolean(params.preparing);
     start.addEventListener("click", () => void params.actions.onStart());
-    body.append(intro, start);
+    body.appendChild(intro);
+    if (params.discoveryUnavailableReason) {
+      appendNote(
+        doc,
+        body,
+        `Step 3 searches for prior work. ${params.discoveryUnavailableReason} You can also continue without this search, and the report will say so.`,
+      );
+    }
+    body.appendChild(start);
     return;
   }
 
@@ -565,12 +598,11 @@ function renderCriticalReadBody(params: {
   // instead of failing after it.
   const unavailableReason =
     step.id === 3 ? params.discoveryUnavailableReason : undefined;
-  if (unavailableReason) {
-    const unavailable = doc.createElement("div");
-    unavailable.className = "pp-critical-read__orientation";
-    unavailable.setAttribute("role", "note");
-    unavailable.textContent = unavailableReason;
-    card.appendChild(unavailable);
+  if (unavailableReason) appendNote(doc, card, unavailableReason);
+  const priorWorkGap = getCriticalReadPriorWorkGap(state);
+  if (priorWorkGap && step.id > 3) {
+    const gap = describePriorWorkGap(priorWorkGap);
+    appendNote(doc, card, `${gap.statement} ${gap.consequence}`);
   }
 
   const readerChecklist = READER_CHECKLISTS[step.id];
@@ -657,6 +689,24 @@ function renderCriticalReadBody(params: {
   );
   card.appendChild(run);
   if (state.running) card.appendChild(makeCancel());
+  // Without this, an engine that cannot search, or a paper whose search finds
+  // nothing, would keep Steps 4 to 7 and the report out of reach.
+  if (
+    step.id === 3 &&
+    !state.running &&
+    (unavailableReason || step.priorWorkGap)
+  ) {
+    const skip = markControl(doc.createElement("button"), "skip-prior-work");
+    skip.className = "pp-btn pp-btn--secondary";
+    skip.textContent = "Continue without a prior-work search";
+    skip.title =
+      "Steps 4 to 7 and the report will say that prior work was not verified.";
+    skip.addEventListener(
+      "click",
+      () => void params.actions.onContinueWithoutPriorWork(),
+    );
+    card.appendChild(skip);
+  }
   body.appendChild(card);
 
   if (selection && answer && !answer.disabled) {

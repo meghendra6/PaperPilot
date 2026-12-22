@@ -111,12 +111,14 @@ language; existing Zotero notes and verbatim source material remain unchanged.
 
 - Files: `src/modules/criticalRead/prompt.ts`, `src/modules/criticalRead/parser.ts`, `src/modules/criticalRead/report.ts`
 - Purpose: guide a reader through the seven-step paper-reading method while preserving independent judgment before agent synthesis
-- Shape: one strict JSON object per analysis step. Beyond `summary`, `items`, `sourceLocators`, and `limitations`, Step 1 requires `scanObservations`; Step 2 requires `researchQuestion`; Step 4 requires every locale-independent `methodChecks.areaCode` plus a non-empty `methodComparison`; Step 5 requires `evidenceConclusion`; Step 6 requires `authorConclusionStatus`, every `authorComparison` category, and explicit agent-inference provenance (plus paper-claim provenance when the conclusion is observable, or an explicit unavailable reason and limitation otherwise); Step 7 requires `alternatives` plus `finalSynthesis`. Step 3 stores verified discovery, and completion produces a Markdown report.
+- Shape: one strict JSON object per analysis step. Beyond `summary`, `items`, `sourceLocators`, and `limitations`, Step 1 requires `scanObservations`; Step 2 requires `researchQuestion`; Step 4 requires every locale-independent `methodChecks.areaCode` plus a non-empty `methodComparison`; Step 5 requires `evidenceConclusion`; Step 6 requires `authorConclusionStatus`, every `authorComparison` category, and explicit agent-inference provenance (plus paper-claim provenance when the conclusion is observable, or an explicit unavailable reason and limitation otherwise); Step 7 requires `alternatives` plus `finalSynthesis`. Step 3 stores verified discovery, or a `priorWorkGap` record when the reader continues without it, and completion produces a Markdown report.
 - Guardrails:
   - exactly one step is active and later steps remain locked
   - caption and section hints and all seven steps share the PDF bound at workflow start, including on resume
   - Steps 1, 2, 4, 5, and 7 require reader input before agent analysis
   - Step 3 invokes the same verified three-lane discovery workflow
+  - when the search is unavailable on the current engine, or after a search failed or found nothing, the reader can complete Step 3 without it. `priorWorkGap` then records `not_searched` or `no_verified_result`. The prompts for Steps 4 to 7 state the gap and forbid implying that prior work, novelty, or a comparison with other papers was checked
+  - Paper Pilot itself, not the model, states a recorded gap: in the cards for Steps 3 to 7, and, in the selected response language, at the top and in Steps 3 to 7 of the report and saved note. A cancelled search records nothing; revising Step 3 allows a later search and invalidates Step 7
   - Step 5 uses results/figures/tables before the authors' discussion or conclusion; Step 6 then compares reader and author conclusions
   - Step 4 covers assumptions, data, controls, baselines, metrics, statistics, reproducibility, and validity threats using supported/concern/unclear/not-applicable judgments
   - Step 7 considers alternatives and discriminating evidence or experiments

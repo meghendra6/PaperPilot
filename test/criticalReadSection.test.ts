@@ -7,12 +7,18 @@ import {
   startCriticalRead,
   markCriticalReadStepRunning,
   completeCriticalReadStep,
+  continueWithoutPriorWork,
+  failCriticalReadPriorWorkSearch,
   reviseCriticalReadStep,
 } from "../src/modules/criticalRead/workflow";
 import type {
   CriticalReadAgentOutput,
+  CriticalReadState,
   CriticalReadStepID,
 } from "../src/modules/criticalRead/types";
+import { describeDiscoveryAvailability } from "../src/modules/discovery/capabilities";
+import { AgyCliProvider } from "../src/modules/ai/providers/agyCliProvider";
+import { ClaudeCodeProvider } from "../src/modules/ai/providers/claudeCodeProvider";
 
 interface FakeElement {
   tagName: string;
@@ -232,6 +238,7 @@ test("completed Critical Read cards render every typed output surface", () => {
       onStart() {},
       onRun() {},
       onCancel() {},
+      onContinueWithoutPriorWork() {},
       onRevise() {},
       onSave() {},
       onStartMastery() {},
@@ -301,6 +308,7 @@ const actions = {
   onStart() {},
   onRun(_input: string) {},
   onCancel() {},
+  onContinueWithoutPriorWork() {},
   onRevise() {},
   onSave() {},
   onStartMastery() {},
@@ -697,6 +705,7 @@ const noActions = {
   onStart() {},
   onRun() {},
   onCancel() {},
+  onContinueWithoutPriorWork() {},
   onRevise() {},
   onSave() {},
   onStartMastery() {},
@@ -737,4 +746,120 @@ test("a Critical Read rebuild returns keyboard focus to the same control", () =>
   const focused = doc.activeElement;
   assert.equal(focused?.getAttribute("data-cr-control"), "revise-3");
   assert.equal(focused, findByControl(root, "revise-3"));
+});
+
+const CONTINUE_LABEL = "Continue without a prior-work search";
+
+function renderedSection(
+  state: CriticalReadState,
+  discoveryUnavailableReason?: string,
+  onContinueWithoutPriorWork: () => void = () => {},
+) {
+  const root = createFakeDocument().createElement("div");
+  renderCriticalReadSection({
+    root: root as unknown as HTMLElement,
+    state,
+    actions: { ...noActions, onContinueWithoutPriorWork },
+    discoveryUnavailableReason,
+  });
+  return {
+    text: collectText(root),
+    button: (label: string) =>
+      descendants(root).find(
+        (node) => node.tagName === "BUTTON" && node.textContent === label,
+      ),
+    cards: byClass(root, "pp-critical-read__completed").map(collectText),
+    activeStep: byClass(root, "pp-critical-read__step").map(collectText)[0],
+  };
+}
+
+function stepThreeState() {
+  return completeCriticalReadStep({
+    state: markCriticalReadStepRunning(stepTwoState(), "My question"),
+    output: output({}),
+  });
+}
+
+const engineReasons = (
+  [
+    ["claude_code", new ClaudeCodeProvider()],
+    ["agy_cli", new AgyCliProvider()],
+  ] as const
+).map(([mode, provider]) => {
+  const availability = describeDiscoveryAvailability(
+    mode,
+    provider.getDescriptor().discoveryCapabilities,
+  );
+  assert.ok(!availability.available);
+  return [mode, availability.reason] as const;
+});
+
+for (const [mode, reason] of [
+  ...engineReasons,
+  [
+    "codex_cli",
+    "Needs web search: turn on “Allow web search when needed” in engine settings.",
+  ] as const,
+]) {
+  test(`${mode} without web search warns before Step 1 and can pass Step 3`, () => {
+    const start = renderedSection(buildInitialCriticalReadState(), reason);
+    assert.ok(start.text.includes(reason));
+    assert.match(start.text, /Step 3 searches for prior work\./);
+    assert.equal(start.button("Start Critical Read")?.disabled, false);
+
+    let continued = 0;
+    const step = renderedSection(stepThreeState(), reason, () => {
+      continued += 1;
+    });
+    assert.equal(step.button("Find and verify prior work")?.disabled, true);
+    const proceed = step.button(CONTINUE_LABEL);
+    assert.equal(proceed?.disabled, false);
+    proceed?.dispatch("click");
+    assert.equal(continued, 1);
+  });
+}
+
+test("Step 3 offers to continue only when the search is unavailable or failed", () => {
+  const start = renderedSection(buildInitialCriticalReadState());
+  assert.doesNotMatch(start.text, /Step 3 searches/);
+  const ready = stepThreeState();
+  assert.equal(renderedSection(ready).button(CONTINUE_LABEL), undefined);
+  const running = markCriticalReadStepRunning(ready);
+  assert.equal(renderedSection(running).button(CONTINUE_LABEL), undefined);
+  const failed = renderedSection(
+    failCriticalReadPriorWorkSearch(
+      running,
+      "Discovery response did not include any usable papers.",
+    ),
+  );
+  assert.match(failed.text, /did not include any usable papers/);
+  assert.equal(failed.button(CONTINUE_LABEL)?.disabled, false);
+  assert.equal(failed.button("Find and verify prior work")?.disabled, false);
+});
+
+test("Steps 3 to 7 keep the missing prior work visible after the reader continues", () => {
+  let state: CriticalReadState = continueWithoutPriorWork(stepThreeState());
+  for (const stepID of [4, 5, 6, 7]) {
+    assert.equal(state.currentStep, stepID);
+    const view = renderedSection(state);
+    assert.match(
+      view.activeStep,
+      /Prior work was not searched\. This Critical Read has not checked the paper's novelty/,
+    );
+    assert.match(view.cards[2], /Prior work was not searched\./);
+    assert.match(view.cards[2], /choose Revise from here/);
+    for (const card of view.cards.slice(3))
+      assert.match(
+        card,
+        /Limits and uncertainty\n(?:.*\n)*?Prior work was not searched\./,
+      );
+    state = completeCriticalReadStep({
+      state: markCriticalReadStepRunning(state, "My assessment"),
+      output: output({}),
+    });
+  }
+  assert.equal(state.phase, "complete");
+  const report = renderedSection(state);
+  assert.match(report.text, /Prior work was not searched\./);
+  assert.ok(report.button("Save report to note"));
 });

@@ -1098,7 +1098,9 @@ stored; only generated insight summaries and their public source links may be
 saved. Current live-verifier provenance permits reconstructed publication
 evidence to survive a restart; legacy or model-authored claims without that
 marker reopen for verification. The marker is generation-specific, so verifier
-hardening invalidates older reconstructed evidence. Critical Read step outputs are parsed again on
+hardening invalidates older reconstructed evidence. A Critical Read Step 3 that
+the reader completed without a search has no such evidence; its `priorWorkGap`
+record keeps it complete across a restart. Critical Read step outputs are parsed again on
 migration, and reports are rebuilt from that validated state rather than shown
 from serialized Markdown.
 

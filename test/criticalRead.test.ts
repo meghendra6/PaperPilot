@@ -14,11 +14,16 @@ import {
   canViewPublicReviewInsights,
   completeCriticalReadStep,
   attachPublicReviewInsightToCriticalRead,
+  continueWithoutPriorWork,
+  failCriticalReadPriorWorkSearch,
+  failCriticalReadStep,
+  getCriticalReadPriorWorkGap,
   getCriticalReadStep,
   markCriticalReadStepRunning,
   reviseCriticalReadStep,
   startCriticalRead,
 } from "../src/modules/criticalRead/workflow";
+import { buildCriticalReadNoteHtml } from "../src/modules/note/criticalReadNote";
 
 const output = {
   summary: "Evidence-grounded synthesis.",
@@ -688,4 +693,171 @@ test("report lists under a label stay nested under that label", () => {
     /- Figure\/table signals:\n {2}- Figure 1 signal\n {2}- Table 2 signal/,
   );
   assert.match(markdown, /- Open questions:\n {2}- Q1\n {2}- Q2/);
+});
+
+function atPriorWorkStep() {
+  let state = startCriticalRead(buildInitialCriticalReadState());
+  for (const input of ["Skim notes", "Research question"]) {
+    state = completeCriticalReadStep({
+      state: markCriticalReadStepRunning(state, input),
+      output,
+    });
+  }
+  assert.equal(state.currentStep, 3);
+  return state;
+}
+
+function finishAfterPriorWork(state: ReturnType<typeof atPriorWorkStep>) {
+  while (state.phase !== "complete") {
+    state = completeCriticalReadStep({
+      state: markCriticalReadStepRunning(state, "My assessment"),
+      output,
+    });
+  }
+  return state;
+}
+
+test("a reader can finish a Critical Read without a prior-work search, on the record", () => {
+  const skipped = continueWithoutPriorWork(atPriorWorkStep());
+  assert.equal(skipped.currentStep, 4);
+  assert.equal(skipped.steps[2].status, "complete");
+  assert.equal(skipped.steps[2].discovery, undefined);
+  assert.equal(getCriticalReadPriorWorkGap(skipped), "not_searched");
+
+  const complete = finishAfterPriorWork(skipped);
+  assert.equal(getCriticalReadPriorWorkGap(complete), "not_searched");
+
+  // Searching later reopens Step 3 and the synthesis that used the record.
+  const reopened = reviseCriticalReadStep(complete, 3);
+  assert.equal(reopened.currentStep, 3);
+  assert.equal(getCriticalReadPriorWorkGap(reopened), undefined);
+  assert.equal(reopened.steps[5].status, "complete");
+  assert.equal(reopened.steps[6].status, "locked");
+  const searched = completeCriticalReadStep({
+    state: markCriticalReadStepRunning(reopened),
+    discovery: { schemaVersion: 1 } as never,
+  });
+  assert.equal(searched.currentStep, 7);
+  assert.ok(searched.steps[2].discovery);
+  assert.equal(getCriticalReadPriorWorkGap(searched), undefined);
+  assert.equal("priorWorkGap" in searched.steps[2], false);
+});
+
+test("a failed prior-work search is recorded as tried, a cancelled one is not", () => {
+  const searching = markCriticalReadStepRunning(atPriorWorkStep());
+  assert.throws(() => continueWithoutPriorWork(searching));
+  const failed = failCriticalReadPriorWorkSearch(
+    searching,
+    "Discovery response did not include any usable papers.",
+  );
+  assert.equal(failed.steps[2].status, "ready");
+  assert.match(failed.status, /did not include any usable papers/);
+  assert.equal(getCriticalReadPriorWorkGap(failed), undefined);
+  assert.equal(
+    getCriticalReadPriorWorkGap(continueWithoutPriorWork(failed)),
+    "no_verified_result",
+  );
+  const cancelled = failCriticalReadStep(
+    searching,
+    "Research discovery cancelled.",
+  );
+  assert.equal(cancelled.steps[2].priorWorkGap, undefined);
+
+  // An error while showing a finished search leaves its result in place.
+  const found = failCriticalReadPriorWorkSearch(
+    completeCriticalReadStep({
+      state: searching,
+      discovery: { schemaVersion: 1 } as never,
+    }),
+    "The result could not be shown.",
+  );
+  assert.equal(found.currentStep, 4);
+  assert.ok(found.steps[2].discovery);
+  assert.equal(getCriticalReadPriorWorkGap(found), undefined);
+
+  // A new research question starts without the old search's outcome.
+  const revised = reviseCriticalReadStep(continueWithoutPriorWork(failed), 2);
+  assert.equal(revised.steps[2].priorWorkGap, undefined);
+});
+
+test("prompts for Steps 4 to 7 state missing prior work and forbid implying a check", () => {
+  const failed = failCriticalReadPriorWorkSearch(atPriorWorkStep(), "Failed.");
+  for (const [state, statement, record] of [
+    [
+      continueWithoutPriorWork(atPriorWorkStep()),
+      /^Prior work was not searched in this Critical Read\./m,
+      '"priorWork":"not_searched"',
+    ],
+    [
+      continueWithoutPriorWork(failed),
+      /^A prior-work search was tried in this Critical Read but gave no verified result\./m,
+      '"priorWork":"no_verified_result"',
+    ],
+  ] as const) {
+    for (const stepID of [4, 5, 6, 7] as const) {
+      const prompt = buildCriticalReadStepPrompt({ state, stepID });
+      assert.match(prompt, statement);
+      assert.match(prompt, /Never state or imply that prior work, novelty/);
+      assert.ok(prompt.includes(record));
+    }
+  }
+  assert.doesNotMatch(
+    buildCriticalReadStepPrompt({ state: atPriorWorkStep(), stepID: 4 }),
+    /priorWork|Never state or imply that prior work/,
+  );
+});
+
+test("the report and its saved note state missing prior work in every response language", () => {
+  const notSearched = finishAfterPriorWork(
+    continueWithoutPriorWork(atPriorWorkStep()),
+  );
+  const failed = finishAfterPriorWork(
+    continueWithoutPriorWork(
+      failCriticalReadPriorWorkSearch(atPriorWorkStep(), "Failed."),
+    ),
+  );
+  for (const [responseLanguage, skippedText, failedText, consequence] of [
+    [
+      "English",
+      "Prior work was not searched.",
+      "A prior-work search was tried but gave no verified result.",
+      "has not checked the paper's novelty",
+    ],
+    [
+      "Korean",
+      "선행 연구를 검색하지 않았습니다.",
+      "선행 연구 검색을 시도했지만 검증된 결과를 얻지 못했습니다.",
+      "신규성이나 기존 연구와의 비교를 확인하지 않았습니다.",
+    ],
+    [
+      "Chinese",
+      "未搜索先前研究。",
+      "已尝试搜索先前研究，但未得到已验证的结果。",
+      "未核查论文的新颖性",
+    ],
+  ]) {
+    for (const [state, statement] of [
+      [notSearched, skippedText],
+      [failed, failedText],
+    ] as const) {
+      const report = buildCriticalReadReportMarkdown({
+        paperTitle: "Paper",
+        state,
+        responseLanguage,
+      });
+      const [preface, ...sections] = report.split(/^## /m);
+      assert.ok(preface.includes(`**${statement}**`), responseLanguage);
+      assert.ok(preface.includes(consequence), responseLanguage);
+      assert.ok(sections[2].includes(statement), responseLanguage);
+      assert.ok(sections[2].includes(consequence), responseLanguage);
+      for (const index of [3, 4, 5, 6])
+        assert.ok(sections[index].includes(`- ${statement}`), sections[index]);
+      const note = buildCriticalReadNoteHtml({
+        paperTitle: "Paper",
+        state,
+        responseLanguage,
+      });
+      assert.ok(note.includes(statement));
+    }
+  }
 });

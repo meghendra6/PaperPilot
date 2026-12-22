@@ -1,5 +1,6 @@
 import type {
   CriticalReadAgentOutput,
+  CriticalReadPriorWorkGap,
   CriticalReadState,
   CriticalReadStepID,
   CriticalReadStepState,
@@ -109,6 +110,12 @@ export function getCriticalReadStep(
   return state.steps.find((step) => step.id === stepID);
 }
 
+/** Why a completed Step 3 has no verified prior work, if the reader chose so. */
+export function getCriticalReadPriorWorkGap(state: CriticalReadState) {
+  const step = getCriticalReadStep(state, 3);
+  return step?.status === "complete" ? step.priorWorkGap : undefined;
+}
+
 export function canRunCriticalReadStep(
   state: CriticalReadState,
   readerInput = "",
@@ -171,12 +178,12 @@ export function completeCriticalReadStep(params: {
     if (entry.id === completedStep) {
       const output = params.output || entry.output;
       const discovery = params.discovery || entry.discovery;
-      const { staleReason: _staleReason, ...rest } = entry;
+      const { staleReason: _staleReason, priorWorkGap, ...rest } = entry;
       return {
         ...rest,
         status: "complete" as const,
         ...(output ? { output } : {}),
-        ...(discovery ? { discovery } : {}),
+        ...(discovery ? { discovery } : priorWorkGap ? { priorWorkGap } : {}),
         completedAt: timestamp,
       };
     }
@@ -220,6 +227,52 @@ export function failCriticalReadStep(
     ),
     updatedAt: nowISO(now),
   };
+}
+
+function withPriorWorkGap(
+  state: CriticalReadState,
+  priorWorkGap: CriticalReadPriorWorkGap,
+): CriticalReadState {
+  return {
+    ...state,
+    steps: state.steps.map((step) =>
+      step.id === 3 ? { ...step, discovery: undefined, priorWorkGap } : step,
+    ),
+  };
+}
+
+/** Fails Step 3 and records it, so the reader can continue without a search. */
+export function failCriticalReadPriorWorkSearch(
+  state: CriticalReadState,
+  message: string,
+  now?: Date,
+): CriticalReadState {
+  return failCriticalReadStep(
+    // An error after Step 3 stored its result must not erase that result.
+    state.currentStep === 3
+      ? withPriorWorkGap(state, "no_verified_result")
+      : state,
+    message,
+    now,
+  );
+}
+
+/**
+ * Completes Step 3 on the reader's choice. The record tells every later step
+ * and the report that no prior work was verified.
+ */
+export function continueWithoutPriorWork(
+  state: CriticalReadState,
+  now?: Date,
+): CriticalReadState {
+  const step = getCriticalReadStep(state);
+  if (state.running || step?.id !== 3) {
+    throw new Error("Critical Read step is unavailable.");
+  }
+  return completeCriticalReadStep({
+    state: withPriorWorkGap(state, step.priorWorkGap ?? "not_searched"),
+    now,
+  });
 }
 
 /**
@@ -283,6 +336,9 @@ export function reviseCriticalReadStep(
           staleReason,
           output: undefined,
           discovery: undefined,
+          // A new research question needs its own search. Reopening Step 3
+          // itself leaves the reader's earlier way forward in place.
+          priorWorkGap: stepID === 3 ? step.priorWorkGap : undefined,
           completedAt: undefined,
         };
       }
