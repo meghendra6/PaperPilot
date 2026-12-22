@@ -943,9 +943,10 @@ export class ResearchWorkspaceProjectRepository {
     });
   }
 
+  /** Omit the revision when `mutate` only depends on the current project. */
   async updateProject(
     projectID: string,
-    expectedRevision: number,
+    expectedRevision: number | undefined,
     mutate: (project: ResearchProject) => ResearchProject,
   ) {
     const timestamp = this.timestamp();
@@ -1058,9 +1059,10 @@ export class ResearchWorkspaceProjectRepository {
     await this.files.remove(intentPath);
   }
 
+  /** Omit the revision when `mutate` only depends on the current members. */
   async updateMembers(
     projectID: string,
-    expectedRevision: number,
+    expectedRevision: number | undefined,
     mutate: (
       members: ResearchWorkspaceProjectMember[],
     ) => ResearchWorkspaceProjectMember[],
@@ -1077,12 +1079,8 @@ export class ResearchWorkspaceProjectRepository {
         return candidate;
       },
     });
-    const project = await this.getProject(projectID);
-    await this.updateProject(
-      projectID,
-      project.projectRevision,
-      (current) => current,
-    );
+    // The members are saved. A run that writes the project now is no conflict.
+    await this.updateProject(projectID, undefined, (current) => current);
     return next;
   }
 
@@ -1810,7 +1808,7 @@ export class ResearchWorkspaceProjectRepository {
   }
 
   async deleteArtifact(projectID: string, artifactID: string) {
-    const bundle = await this.getProject(projectID);
+    await this.getProject(projectID);
     const file = await this.getArtifact(projectID, artifactID);
     if (!file) throw new ResearchWorkspaceNotFoundError("Artifact", artifactID);
     await this.markArtifactsStaleForArtifact({
@@ -1821,7 +1819,6 @@ export class ResearchWorkspaceProjectRepository {
     await this.files.mutate({
       path: this.getProjectPath(projectID),
       parser: parseResearchWorkspaceProjectFile,
-      expectedRevision: bundle.projectRevision,
       mutate: (projectFile) => ({
         ...projectFile,
         project: {
@@ -1841,7 +1838,7 @@ export class ResearchWorkspaceProjectRepository {
   }
 
   async createRun(projectID: string, input: CreateResearchWorkspaceRunInput) {
-    const bundle = await this.getProject(projectID);
+    await this.getProject(projectID);
     const runID = assertResearchWorkspaceID(
       input.runID ?? this.idFactory("run"),
       "runID",
@@ -1867,10 +1864,10 @@ export class ResearchWorkspaceProjectRepository {
         run,
       },
     );
+    // The reader can save the project while the run file is written.
     await this.files.mutate({
       path: this.getProjectPath(projectID),
       parser: parseResearchWorkspaceProjectFile,
-      expectedRevision: bundle.projectRevision,
       mutate: (file) => ({
         ...file,
         project: {
@@ -1947,24 +1944,30 @@ export class ResearchWorkspaceProjectRepository {
     const warnings: string[] = [];
     const projects = await this.listProjects({ includeArchived: true });
     for (const project of projects) {
-      const listed = await this.listRuns(project.projectID);
-      warnings.push(...listed.warnings);
-      for (const run of listed.runs) {
-        if (!ACTIVE_RUN_STATUSES.has(run.status)) continue;
-        const file = await this.getRun(project.projectID, run.runID);
-        if (!file) continue;
-        await this.updateRun(
-          project.projectID,
-          run.runID,
-          file.revision,
-          (current) => ({
-            ...current,
-            status: "interrupted",
-            safeError: "Paper Pilot restarted before this run completed.",
-            completedAt: this.timestamp(),
-          }),
+      try {
+        const listed = await this.listRuns(project.projectID);
+        warnings.push(...listed.warnings);
+        for (const run of listed.runs) {
+          if (!ACTIVE_RUN_STATUSES.has(run.status)) continue;
+          const file = await this.getRun(project.projectID, run.runID);
+          if (!file) continue;
+          await this.updateRun(
+            project.projectID,
+            run.runID,
+            file.revision,
+            (current) => ({
+              ...current,
+              status: "interrupted",
+              safeError: "Paper Pilot restarted before this run completed.",
+              completedAt: this.timestamp(),
+            }),
+          );
+          recovered.push(run.runID);
+        }
+      } catch (error) {
+        warnings.push(
+          `Run recovery failed for ${project.projectID}: ${error instanceof Error ? error.message : String(error)}`,
         );
-        recovered.push(run.runID);
       }
     }
     return { recovered, warnings };

@@ -1,5 +1,4 @@
 import { ENGINE_PREFIX, ENGINE_MODES, type EngineMode } from "../../ai/types";
-import { shellEscape } from "../../codex/shell";
 import { stopDetachedRunProcess } from "../../ai/runCompletion";
 import {
   parseExitStatusMarker,
@@ -33,6 +32,8 @@ export interface ProjectWorkspaceCleanupPorts {
 export interface ProjectWorkspaceProcessPorts {
   read(path: string): Promise<string | undefined>;
   command(pid: string): Promise<string | undefined>;
+  /** Command lines of all processes, for a run without a usable PID record. */
+  commands(): Promise<string>;
   stop(pid: string): Promise<void>;
 }
 
@@ -42,31 +43,33 @@ export async function confirmProjectWorkspaceProcessStopped(
   mode: EngineMode,
   ports: ProjectWorkspaceProcessPorts,
 ) {
-  const path = allocatedPath(workspacePath).path;
+  const { path, name } = allocatedPath(workspacePath);
   const prefix = ENGINE_PREFIX[mode];
   const exit = (await ports.read(`${path}/${prefix}-exit.txt`))?.trim();
   if (exit && /^\d{1,3}$/.test(exit) && Number(exit) <= 255) return;
   const pid = (await ports.read(`${path}/${prefix}-pid.txt`))?.trim();
+  // The shell of every run names its workspace. The folder name holds the unique
+  // run ID in ASCII, so it matches even where ps escapes the rest of the path.
+  const workspace = new RegExp(`/${name}(?![a-z0-9-])`);
   if (
-    !pid ||
-    !/^[1-9]\d*$/.test(pid) ||
-    !Number.isSafeInteger(Number(pid)) ||
-    Number(pid) <= 1
-  )
+    pid &&
+    /^[1-9]\d*$/.test(pid) &&
+    Number.isSafeInteger(Number(pid)) &&
+    Number(pid) > 1
+  ) {
+    const command = await ports.command(pid);
+    if (command === undefined) return;
+    if (workspace.test(command)) {
+      await ports.stop(pid);
+      return;
+    }
+  }
+  // Quitting Zotero deletes the default workspace folder with its PID file, and
+  // the system can give a recorded PID to another program.
+  if (workspace.test(await ports.commands()))
     throw new Error(
-      `CLI stop is not confirmed for ${path}. Stop the run and retry project deletion; its files were preserved.`,
+      "An AI engine from this project is still running. Wait until it finishes, then use Delete project again.",
     );
-  const command = await ports.command(pid);
-  if (command === undefined) return;
-  const prefixPath = `${path}/`;
-  if (
-    !command.includes(prefixPath) &&
-    !command.includes(shellEscape(prefixPath).slice(1, -1))
-  )
-    throw new Error(
-      `The saved PID no longer identifies ${path}; no process was stopped.`,
-    );
-  await ports.stop(pid);
 }
 
 interface Allocation {
@@ -272,6 +275,19 @@ export class ResearchWorkspaceProjectWorkspaceCleanup {
     });
   }
 
+  private async recordedRoot(entry: Allocation) {
+    const { root } = allocatedPath(entry.workspacePath);
+    // Zotero deletes the default root when it quits.
+    if ((await this.ports.inspect(root)) === "missing")
+      return entry.canonicalRoot;
+    const canonical = absolutePath(await this.ports.canonicalDirectory(root));
+    if (canonical !== entry.canonicalRoot)
+      throw new Error(
+        "The project workspace root now points to a different directory.",
+      );
+    return canonical;
+  }
+
   async stopProcess(projectID: string, workspacePath: string) {
     const ledger = await this.read(projectID);
     const allocation = allocatedPath(workspacePath);
@@ -284,13 +300,7 @@ export class ResearchWorkspaceProjectWorkspaceCleanup {
       entry.canonicalRoot,
       `${entry.canonicalRoot}/${allocation.name}`,
     );
-    const canonical = absolutePath(
-      await this.ports.canonicalDirectory(allocation.root),
-    );
-    if (canonical !== entry.canonicalRoot)
-      throw new Error(
-        "The project workspace root now points to a different directory.",
-      );
+    await this.recordedRoot(entry);
     if (!entry.launchAttempted || entry.cleanupConfirmed) return;
     if (!this.ports.confirmProcessStopped)
       throw new Error("CLI process ownership verification is unavailable.");
@@ -365,15 +375,7 @@ export class ResearchWorkspaceProjectWorkspaceCleanup {
       const plans: Array<{ entry: Allocation; paths: string[] }> = [];
       for (const entry of ledger.allocations) {
         const allocation = allocatedPath(entry.workspacePath);
-        const rootMissing =
-          (await this.ports.inspect(allocation.root)) === "missing";
-        const canonicalRoot = rootMissing
-          ? entry.canonicalRoot
-          : absolutePath(await this.ports.canonicalDirectory(allocation.root));
-        if (canonicalRoot !== entry.canonicalRoot)
-          throw new Error(
-            "The project workspace root now points to a different directory.",
-          );
+        const canonicalRoot = await this.recordedRoot(entry);
         const path = `${canonicalRoot}/${allocation.name}`;
         await this.assertSafeChain(canonicalRoot, path);
         const kind = await this.ports.inspect(path);
@@ -403,7 +405,8 @@ export class ResearchWorkspaceProjectWorkspaceCleanup {
           await this.write(ledger);
           stopHandles.delete(this.handleKey(projectID, entry.workspacePath));
         }
-        if (kind === "missing") continue;
+        // A run that was stopped just now can have recreated the folder.
+        if ((await this.ports.inspect(path)) === "missing") continue;
         const paths: string[] = [];
         const visit = async (current: string): Promise<void> => {
           if (paths.length > 100_000)
@@ -491,6 +494,20 @@ function nativeCleanup() {
     },
     remove: (path) => io.remove(path, { recursive: false, ignoreAbsent: true }),
     async confirmProcessStopped(workspacePath, mode) {
+      const processes = async (selection: string) => {
+        const internal = zotero.Utilities
+          .Internal as typeof zotero.Utilities.Internal & {
+          subprocess(executable: string, args: string[]): Promise<string>;
+        };
+        return parseExitStatusMarker(
+          await internal.subprocess("/bin/zsh", [
+            "-lc",
+            withExitStatusMarker(`/bin/ps ${selection} -ww -o command=`),
+          ]),
+        );
+      };
+      const unverified = () =>
+        new Error("Could not verify the saved CLI process. Retry deletion.");
       await confirmProjectWorkspaceProcessStopped(workspacePath, mode, {
         async read(path) {
           const kind = await ports.inspect(path);
@@ -502,21 +519,16 @@ function nativeCleanup() {
           return ports.readText(path);
         },
         async command(pid) {
-          const internal = zotero.Utilities
-            .Internal as typeof zotero.Utilities.Internal & {
-            subprocess(executable: string, args: string[]): Promise<string>;
-          };
-          const result = parseExitStatusMarker(
-            await internal.subprocess("/bin/zsh", [
-              "-lc",
-              withExitStatusMarker(`/bin/ps -ww -o command= -p ${pid}`),
-            ]),
-          );
+          const result = await processes(`-p ${pid}`);
           if (result.exitCode === 1 && !result.output.trim()) return undefined;
           if (result.exitCode !== 0 || !result.output.trim())
-            throw new Error(
-              "Could not verify the saved CLI process. Retry deletion.",
-            );
+            throw unverified();
+          return result.output;
+        },
+        async commands() {
+          const result = await processes("-A");
+          if (result.exitCode !== 0 || !result.output.trim())
+            throw unverified();
           return result.output;
         },
         stop: (pid) => stopDetachedRunProcess(pid, { requireProcessId: true }),

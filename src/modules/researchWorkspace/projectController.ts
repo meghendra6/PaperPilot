@@ -439,11 +439,10 @@ export class ResearchWorkspaceProjectController {
     >,
   ) {
     const bundle = await this.repository.getProject(projectID);
-    await this.repository.updateProject(
-      projectID,
-      bundle.projectRevision,
-      (project) => ({ ...project, ...patch }),
-    );
+    await this.repository.updateProject(projectID, undefined, (project) => ({
+      ...project,
+      ...patch,
+    }));
     await this.repository.markArtifactsStaleForMembersRevision({
       projectID,
       membersRevision: bundle.membersRevision,
@@ -468,7 +467,7 @@ export class ResearchWorkspaceProjectController {
     }
     const membersFile = await this.repository.updateMembers(
       params.projectID,
-      bundle.membersRevision,
+      undefined,
       (members) =>
         members.map((member) =>
           member.sourceID === params.sourceID
@@ -516,7 +515,7 @@ export class ResearchWorkspaceProjectController {
       throw new Error("Project source not found.");
     await this.repository.updateMembers(
       params.projectID,
-      bundle.membersRevision,
+      undefined,
       (members) =>
         members.map((member) =>
           member.sourceID === params.sourceID

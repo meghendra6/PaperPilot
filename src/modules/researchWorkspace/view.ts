@@ -76,7 +76,7 @@ export interface ResearchWorkspaceViewOptions {
   recommendedCapabilityIDs?: readonly string[];
   /** Item pane: show a Prepare button instead of loading the paper. */
   deferPaperLoad?: boolean;
-  /** Called after an analysis finished, fully or partly. */
+  /** Called after an analysis ended: finished, cancelled or failed. */
   onRunSettled?: () => void;
   /** Multi-paper work kept when only the single-paper choice changes. */
   keep?: ResearchWorkspaceViewKeep;
@@ -331,7 +331,6 @@ async function guarded(
   setBusy(root, true, generation);
   setResume(root, undefined, generation);
   setStatus(root, `${label}…`, "info", generation);
-  let settled = false;
   try {
     const summary = await action({
       generation,
@@ -346,7 +345,6 @@ async function guarded(
       generation,
     );
     if (summary?.resumable && resume) setResume(root, resume, generation);
-    settled = true;
   } catch (error) {
     // A cancellation is the user's choice, not a failure. Window-realm
     // abort reasons are not instances of this sandbox's Error class.
@@ -365,7 +363,7 @@ async function guarded(
       const latest = runtime.get(root);
       if (latest) latest.abortController = undefined;
       setBusy(root, false, generation);
-      if (settled) latest?.onRunSettled?.();
+      latest?.onRunSettled?.();
     }
     activeAbortControllers.delete(abortController);
   }

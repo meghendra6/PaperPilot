@@ -52,6 +52,7 @@ import {
   setMessage,
   surfaceSelections,
   textInput,
+  warnRunningAnalysis,
   type ProjectNavigation,
   type ProjectOpenOptions,
 } from "./projectSurfaceShared";
@@ -253,12 +254,24 @@ function renderProjectSettings(
       async () => {
         try {
           setMessage(root, "Saving project…");
+          // Only edited fields are sent. A chat question can set the research
+          // question after this form was drawn.
           await updateResearchWorkspaceProject(projectID, {
-            name: name.value,
-            researchQuestion: question.value || undefined,
+            ...(name.value !== details.project.name
+              ? { name: name.value }
+              : {}),
+            ...(question.value !== (details.project.researchQuestion ?? "")
+              ? { researchQuestion: question.value || undefined }
+              : {}),
           });
           await renderProject(root, projectID, capturedPapers, generation);
           setMessage(root, "Project saved.", "success");
+          if (question.value !== (details.project.researchQuestion ?? ""))
+            warnRunningAnalysis(
+              root,
+              projectID,
+              "Project saved. The running analysis uses the earlier research question and will not complete. Run it again.",
+            );
         } catch (error) {
           setMessage(
             root,
@@ -536,7 +549,13 @@ async function renderProject(
     scopeLabel: string,
     question = details.project.researchQuestion,
   ) => {
-    if (!isCurrent(root, generation)) return false;
+    // The refresh after a run ends keeps this analysis area, so it must not
+    // drop an action that is still reading PDFs.
+    if (
+      !isCurrent(root, generation) &&
+      activeOperationRoots.get(root) !== operations
+    )
+      return false;
     if (!papers.length)
       throw new Error(
         "No readable non-excluded PDF is available in this scope.",
@@ -557,7 +576,8 @@ async function renderProject(
       scopeLabel,
       recommendedCapabilityIDs: details.project.capabilityPresetIDs,
       // New artifacts unlock prerequisite-gated panels.
-      onRunSettled: () => void refreshResearchWorkspaceProject(root),
+      onRunSettled: () =>
+        void refreshResearchWorkspaceProject(root).catch(logProjectError),
     });
     // The analysis panel sits below the scope. Bring it into view and move
     // focus there so keyboard and screen-reader users follow.

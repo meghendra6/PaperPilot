@@ -39,9 +39,11 @@ import {
   button,
   markTemplateRecommendation,
   metric,
+  reportSaveError,
   setMessage,
   textArea,
   textInput,
+  warnRunningAnalysis,
   type ProjectNavigation,
 } from "./projectSurfaceShared";
 import {
@@ -690,6 +692,13 @@ export function renderScreeningLog(
   generation: symbol,
   navigation: ProjectNavigation,
 ) {
+  const redraw = () =>
+    navigation.renderProject(
+      root,
+      details.project.projectID,
+      capturedPapers,
+      generation,
+    );
   const section = element(doc, "section", "pprw-project-panel pprw-screening");
   section.append(
     element(doc, "h3", "", "Screening & exclusion log"),
@@ -754,24 +763,23 @@ export function renderScreeningLog(
     button(doc, "Save screening protocol", async () => {
       try {
         setMessage(root, "Saving screening protocol…");
-        await updateResearchWorkspaceScreeningProtocol({
-          projectID: details.project.projectID,
-          expectedProjectRevision: details.projectRevision,
+        const { project } = await updateResearchWorkspaceScreeningProtocol({
+          shown: details,
           inclusionCriteria: inclusion.value.split(/\r?\n/),
           exclusionCriteria: exclusion.value.split(/\r?\n/),
         });
-        await navigation.renderProject(
-          root,
-          details.project.projectID,
-          capturedPapers,
-          generation,
-        );
+        await redraw();
+        if (
+          JSON.stringify(project.scope) !==
+          JSON.stringify(details.project.scope)
+        )
+          warnRunningAnalysis(
+            root,
+            project.projectID,
+            "Screening protocol saved. The running analysis uses the earlier protocol and will not complete. Run it again.",
+          );
       } catch (error) {
-        setMessage(
-          root,
-          error instanceof Error ? error.message : String(error),
-          "error",
-        );
+        await reportSaveError(root, error, redraw);
       }
     }),
   );
@@ -956,7 +964,7 @@ export function renderScreeningLog(
             .slice(2, 10)}`;
           setMessage(root, `Recording decision for ${rowView.title}…`);
           await recordResearchWorkspaceScreeningDecision({
-            projectID: details.project.projectID,
+            shown: details,
             sourceID: rowView.sourceID,
             stage: stage.value as "abstract" | "full-text",
             decision: decision.value as "include" | "exclude" | "maybe",
@@ -981,22 +989,20 @@ export function renderScreeningLog(
               : {}),
             ...(note.value.trim() ? { note: note.value } : {}),
             submissionID,
-            expectedProjectRevision: details.projectRevision,
-            expectedMembersRevision: details.membersRevision,
           });
           submissionID = undefined;
-          await navigation.renderProject(
-            root,
-            details.project.projectID,
-            capturedPapers,
-            generation,
-          );
+          await redraw();
+          if (
+            isResearchWorkspaceMemberExcluded(member) !==
+            (decision.value === "exclude")
+          )
+            warnRunningAnalysis(
+              root,
+              details.project.projectID,
+              "Decision saved. If the running analysis includes this paper, it will not complete. Run it again.",
+            );
         } catch (error) {
-          setMessage(
-            root,
-            error instanceof Error ? error.message : String(error),
-            "error",
-          );
+          await reportSaveError(root, error, redraw);
         }
       },
       true,
@@ -1168,8 +1174,6 @@ export function renderProjectPapers(
             | "needs-review"
             | "understood",
         });
-        // The save advances the project and member revisions. Re-render so
-        // screening, protocol, and template saves use the new revisions.
         await navigation.renderProject(
           root,
           details.project.projectID,

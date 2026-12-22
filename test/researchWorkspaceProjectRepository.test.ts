@@ -813,6 +813,41 @@ test("startup recovery marks only active persisted runs interrupted", async () =
   );
 });
 
+test("one project with an unfinished deletion does not stop recovery of the others", async () => {
+  const setup = repository();
+  for (const projectID of ["project-a-stuck", "project-b-other"]) {
+    await setup.repository.createProject({ projectID, name: projectID });
+    await setup.repository.createRun(projectID, {
+      runID: `run-${projectID}`,
+      owner: { kind: "project", projectID },
+      projectID,
+      operation: "claims",
+      operationVersion: "1",
+      sourceSnapshot: [],
+      status: "running",
+      progress: { phase: "running", completed: 0, total: 1 },
+    });
+  }
+  await assert.rejects(
+    setup.repository.deleteProject("project-a-stuck", async () => {
+      throw new Error("CLI stop is not confirmed");
+    }),
+    /not confirmed/,
+  );
+
+  const restarted = repository(setup.files).repository;
+  const recovery = await restarted.recoverStartup();
+  assert.deepEqual(recovery.interruptedRunIDs, ["run-project-b-other"]);
+  assert.ok(
+    recovery.warnings.some((warning) => warning.includes("project-a-stuck")),
+  );
+  await restarted.deleteProject("project-a-stuck", async () => undefined);
+  assert.deepEqual(
+    (await restarted.listProjects()).map((entry) => entry.projectID),
+    ["project-b-other"],
+  );
+});
+
 test("startup recovery repairs a missing catalog only when project data exists", async () => {
   const empty = repository();
   const emptyRecovery = await empty.repository.recoverStartup();

@@ -99,6 +99,12 @@ export function captureSurfaceState(
   };
 }
 
+/** A rebuilt <details> is closed and would hide what is restored in it. */
+function openEnclosingDetails(node: HTMLElement) {
+  const details = node.closest<HTMLDetailsElement>("details");
+  if (details && node.tagName !== "SUMMARY") details.open = true;
+}
+
 export function restoreSurfaceState(
   root: HTMLElement,
   operations: HTMLElement,
@@ -142,6 +148,7 @@ export function restoreSurfaceState(
       node.value = entry.value;
     }
     node.dataset.dirty = "true";
+    openEnclosingDetails(node);
   }
   if (!state.focusWasInPanels) return;
   const target = state.focused
@@ -150,6 +157,7 @@ export function restoreSurfaceState(
         | undefined)
     : undefined;
   if (target && !target.disabled) {
+    openEnclosingDetails(target);
     target.focus();
     return;
   }
