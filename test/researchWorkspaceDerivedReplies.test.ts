@@ -282,7 +282,7 @@ test("a graph reply with a broken structure is still rejected after one correcti
     const run = service(reply);
     await assert.rejects(
       run.value.createLiteratureGraph([A, B]),
-      /failed structured-output validation/,
+      /returned an answer in the wrong form twice/,
     );
     assert.equal(run.prompts.length, 2);
     assert.equal(run.state.graphs.length, 0);
