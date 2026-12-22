@@ -14,11 +14,13 @@ import { nativeAI, studioAIDefaults, quiesceNativeAI } from "./nativeAI";
 import { nativeCompiler, quiesceNativeCompiler } from "./nativeCompiler";
 import { StudioProjectLifecycle } from "./projectLifecycle";
 import { quiescePersistedStudioProcesses } from "./nativeProcess";
+import { fromBase64 } from "./base64";
 import { documentHash } from "./documentHash";
 import { wellFormedDocx } from "./docxPackage";
 import { omittedHistoryNotice, restoredHistoryNotice } from "./backup";
 import { referencePassages } from "./referenceEvidence";
 import { openVerifiedResearchWorkspaceEvidence } from "../researchWorkspace/evidenceNavigation";
+import { guardQuit } from "../ui/quitGuard";
 import {
   projectZoteroReferences,
   studioCitationStyles,
@@ -371,9 +373,7 @@ async function openStudioWindow(projectID: string) {
                 case "export": {
                   const saved = await files.read(projectID, payload.id);
                   documentByteLength(saved.base64);
-                  const bytes = Uint8Array.from(win.atob(saved.base64), (c) =>
-                    c.charCodeAt(0),
-                  );
+                  const bytes = fromBase64(saved.base64);
                   const directory = `${getResearchWorkspaceStorageRoot()}/exports/documents/${projectID}/${saved.document.id}`;
                   await IOUtils.makeDirectory(directory, {
                     ignoreExisting: true,
@@ -470,6 +470,14 @@ async function openStudioWindow(projectID: string) {
             );
         };
         win.addEventListener("close", close);
+        const releaseQuit = guardQuit({
+          win,
+          loss: () => ({
+            unsavedText: dirty
+              ? [`the open document in Studio for “${details.project.name}”`]
+              : [],
+          }),
+        });
         let stopping: Promise<void> | undefined;
         const stop = () => {
           if (stopping) return stopping;
@@ -479,6 +487,7 @@ async function openStudioWindow(projectID: string) {
           port?.close();
           win.clearTimeout(connectionTimer);
           win.removeEventListener("close", close);
+          releaseQuit();
           stopping = kernels.close();
           return stopping;
         };

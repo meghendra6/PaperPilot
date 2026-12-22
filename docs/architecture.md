@@ -106,7 +106,16 @@ before CSV extraction. CSV/TSV grids require a column before adding rows, and
 retain the last column until its rows are removed. Empty fields are quoted on
 serialization so a final empty row survives reopening. CSV/TSV row separators
 come from the parser rather than line breaks inside quoted cells. JSONL retains
-empty objects.
+empty objects. `sortDataRows` compares plain numbers by value and other text in
+language order. In ascending order, empty cells and text that starts with
+punctuation come first, then plain numbers, then all other text. Equal cells keep
+their file order. The grid keeps the row order of the current sort: changing the
+page and removing a row do not sort again. An edited row stays in its place until
+the grid is drawn again, for example on the next page. The grid shows at most 200
+columns at a time, because each cell is a text field. The filter reads all columns.
+A CSV or TSV file that the parser rejects opens in source view. The notice gives the
+first problem with its line in source view and the number of other problems. **Editor
+view** then tries the table again.
 The pinned editor build patch preserves both endnote export and the link button's
 accessible name across normal and headless selection updates.
 `docxPackage.ts` stands between stored DOCX bytes and SuperDoc. Before opening, it
@@ -480,6 +489,25 @@ This keeps the workflow reachable when Zotero replaces the ordinary item pane
 for a multi-selection. `projectSurfaceState.ts` keeps unsaved panel choices,
 focus, and the open tab across a project rebuild, and the analysis panel stays
 in its tab panel while a tool runs.
+
+`unsavedText.ts` decides which text is unsaved. The `defaultValue` of a text
+field holds its saved text, and a field counts as unsaved while its text
+differs. Create fields with `textInput` or `textArea`, or fill them with
+`setSavedText`; name them with `nameText`; and call the result of
+`trackSentText` after a save succeeded and before the page is drawn again.
+`markHeld` says that a saved result or an imported file holds the text, so
+nothing is asked for it. When a redraw finds no field for unsaved text, the
+page shows the text in a notice (`data-lost-text`), which counts as unsaved
+until the reader dismisses it. `withTypingPaused` makes the fields read-only
+between the answer and the new page.
+Leaving a project, replacing the home, using a new selection, and closing the
+window then ask one question that names the text and a running analysis
+(`confirmLeaving`, `runGuard.ts`). The question belongs to the reader's action,
+not to `renderProject`, because a save also draws the page again. Quitting
+Zotero sends no `close` event to a window, so `ui/quitGuard.ts` observes
+`quit-application-requested` for all Research Workspace and Studio windows. A
+restart that Zotero starts from its settings, a plugin update, and a forced
+quit do not send that notification, so they ask nothing.
 
 The window loads `researchWorkspaceWindow.css` after `zoteroPane.css`. Every
 rule in it is scoped to `.pprw-window`. The item pane renders the same analysis

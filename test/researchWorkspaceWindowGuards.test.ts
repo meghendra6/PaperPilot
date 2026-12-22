@@ -175,13 +175,10 @@ test("template settings save the values the controls show", () => {
 
 test("changing the single-paper choice keeps multi-paper work", () => {
   const view = source("view.ts");
-  const chooser = view.slice(view.indexOf("paperChooser?.addEventListener("));
-  assert.match(
-    chooser,
-    /if \(!chosen \|\| !current \|\| current\.busy\) return;/,
-  );
+  const chooser = view.slice(view.indexOf("const choosePaper = "));
+  assert.match(chooser, /if \(!chosen \|\| !current \|\| current\.busy\) \{/);
   for (const kept of [
-    "synthesisQuestion: synthesisQuestion.value",
+    "text: synthesisQuestion.value",
     "crossAnswer: crossAnswer.value",
     "crossSessionID: current.crossSessionID",
     "crossSessionRevision: current.crossSessionRevision",
@@ -191,7 +188,7 @@ test("changing the single-paper choice keeps multi-paper work", () => {
   assert.match(view, /\.\.\.\(options\.keep\?\.session \?\? \{\}\),/);
   assert.match(
     view,
-    /options\.keep\?\.synthesisQuestion \?\?\s*options\.typedQuestion \?\?\s*options\.projectQuestion/,
+    /options\.keep\?\.synthesisQuestion \?\?\s*options\.typedQuestion/,
   );
 });
 

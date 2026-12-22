@@ -12,6 +12,7 @@ import type { ResearchWorkspaceFileOps } from "../src/modules/researchWorkspace/
 import { ResearchWorkspaceProjectRepository } from "../src/modules/researchWorkspace/persistence/projectRepository";
 import type * as ProjectWindow from "../src/modules/researchWorkspace/projectWindowView";
 import * as storage from "../src/modules/researchWorkspace/storage";
+import { isUnsavedText } from "../src/modules/researchWorkspace/unsavedText";
 import { createGlobalStateRestorer } from "./helpers/globalState";
 
 /** The toolkit is published for the Zotero bundle only, not for Node. */
@@ -520,9 +521,11 @@ test("typed answers and reasons are not dropped without a question", async (t) =
     ["All projects", "Opening all projects"],
   ]) {
     await press(label);
-    assert.equal(
-      window.prompts.pop(),
-      `${action} discards what you typed but did not submit: your cross-paper answer and your reason for a stance correction. Continue?`,
+    assert.match(
+      window.prompts.pop()!,
+      new RegExp(
+        `${action} discards text that you did not save: your cross-paper answer and your reason for a stance correction\\.`,
+      ),
     );
     assert.equal(
       window.message(),
@@ -541,9 +544,10 @@ test("typed answers and reasons are not dropped without a question", async (t) =
     chooser().dispatchEvent(new (window.Event as any)("change"));
   };
   choose();
-  assert.equal(
-    window.prompts.pop(),
-    "Choosing another paper discards what you typed but did not submit: your reason for a stance correction. Continue?",
+  await window.until("question", () => window.prompts.length > 0);
+  assert.match(
+    window.prompts.pop()!,
+    /Choosing another paper discards text that you did not save: your reason for a stance correction\./,
   );
   assert.equal(chooser().value, window.papers[0].sourceID);
   assert.equal(reason().value, "The sentence is about another method.");
@@ -698,7 +702,7 @@ test("a draft imported from a file stays in its field when the page is drawn aga
   await window.build();
   // The checklist holds the draft now, so it does not count as unsaved.
   assert.equal(window.draftField().value, DRAFT);
-  assert.equal(window.draftField().dataset.dirty, "saved");
+  assert.equal(isUnsavedText(window.draftField()), false);
   assert.deepEqual((await window.checklists()).at(-1), [
     "complete",
     "chapter.md",

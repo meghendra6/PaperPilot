@@ -10,11 +10,21 @@ import { candidateBindingState } from "./persistence/candidates";
 import type { ResearchWorkspaceProjectDetails } from "./projectController";
 import {
   button,
+  logProjectError,
   reportSaveError,
   setMessage,
   textInput,
   warnRunningAnalysis,
 } from "./projectSurfaceShared";
+import {
+  currentField,
+  isUnsavedText,
+  nameText,
+  trackSentText,
+  type TextField,
+} from "./unsavedText";
+
+const noteKey = (candidateID: string) => `candidate-note:${candidateID}`;
 
 export function renderProjectCandidateInbox(
   doc: Document,
@@ -56,13 +66,16 @@ export function renderProjectCandidateInbox(
   const doi = textInput(doc, "DOI (optional)");
   const url = textInput(doc, "Discovery URL (optional)");
   const note = textInput(doc, "Why is this paper useful? (optional)");
+  nameText("the new candidate", title, doi, url, note);
   panel.append(
     title,
     doi,
     url,
     note,
     button(doc, "Save candidate", async () => {
-      await addResearchWorkspaceCandidate({
+      const typedNote = note.value.trim();
+      const saved = trackSentText(title, doi, url, note);
+      const candidate = await addResearchWorkspaceCandidate({
         projectID: details.project.projectID,
         metadata: {
           title: title.value.trim(),
@@ -73,8 +86,42 @@ export function renderProjectCandidateInbox(
           kind: "manual",
           ...(url.value.trim() ? { url: url.value.trim() } : {}),
         },
-        userNote: note.value,
+        userNote: typedNote,
       });
+      if (typedNote && typedNote !== candidate.userNote) {
+        // Saving a candidate that is already in the inbox changes nothing,
+        // so its new note goes to the row that can save it.
+        await refresh();
+        const row = (
+          Array.from(root.querySelectorAll("[data-restore-key]")) as TextField[]
+        ).find(
+          (field) =>
+            field.dataset.restoreKey === noteKey(candidate.candidateID),
+        );
+        const { title: name } = candidate.metadata;
+        if (!row || isUnsavedText(row)) {
+          setMessage(
+            root,
+            `“${name}” is already in the inbox, so this note was not saved. Save the note in its row below first.`,
+            "warning",
+          );
+          return;
+        }
+        row.value = typedNote;
+        row.dataset.dirty = "true";
+        for (const field of [title, doi, url, note].map(currentField)) {
+          field.value = field.defaultValue = "";
+          delete field.dataset.dirty;
+        }
+        row.focus();
+        setMessage(
+          root,
+          `“${name}” is already in the inbox. Your note is in its row below. Choose Save note to replace the earlier note.`,
+          "warning",
+        );
+        return;
+      }
+      saved();
       await refresh();
     }),
   );
@@ -124,6 +171,8 @@ export function renderProjectCandidateInbox(
       `Review note for ${candidate.metadata.title}`,
       candidate.userNote ?? "",
     );
+    nameText("a candidate note", userNote);
+    userNote.dataset.restoreKey = noteKey(candidate.candidateID);
     let shown = {
       revision: candidatesRevision,
       note: candidate.userNote ?? "",
@@ -133,13 +182,17 @@ export function renderProjectCandidateInbox(
       button(doc, "Save note", async () => {
         try {
           const note = userNote.value.trim();
+          const sent = trackSentText(userNote);
           const saved = await updateResearchWorkspaceCandidateNote({
             projectID: details.project.projectID,
             candidateID: candidate.candidateID,
             shown,
             userNote: note,
           });
+          sent();
           shown = { revision: saved.revision, note };
+          // An older redraw that is under way would show the earlier note.
+          await refresh().catch(logProjectError);
           setMessage(root, "Candidate note saved.");
         } catch (error) {
           await reportSaveError(root, error, refresh);

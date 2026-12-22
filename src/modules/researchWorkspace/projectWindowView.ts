@@ -1,4 +1,5 @@
 import { renderProjectCandidateInbox } from "./projectCandidatePanel";
+import { copyTextToClipboard } from "../components/ChatMessage";
 import { openStudio } from "../studio/window";
 import { isResearchWorkspaceMemberExcluded } from "./memberState";
 import { isResearchWorkspaceOwnerActive } from "./projectRunAdmission";
@@ -17,6 +18,7 @@ import {
   loadResearchWorkspaceHome,
   loadResearchWorkspaceProject,
   loadResearchWorkspaceProjectPapers,
+  loadResearchWorkspaceState,
   restoreResearchWorkspaceProject,
   updateResearchWorkspaceProject,
 } from "./facade";
@@ -41,6 +43,8 @@ import {
   activeOperationRoots,
   addedPapersMessage,
   button,
+  confirmLeaving,
+  describePageLoss,
   disposeOperations,
   generations,
   isCurrent,
@@ -49,7 +53,6 @@ import {
   loadSelectionPapers,
   logProjectError,
   releaseOperations,
-  releaseTypedText,
   selectionWithPapers,
   setMessage,
   setRunMessage,
@@ -63,6 +66,7 @@ import {
   captureSurfaceState,
   restoreSurfaceState,
   trackDirtyInputs,
+  type LostText,
 } from "./projectSurfaceState";
 import { renderSafeZoteroSyncPanel } from "./projectSyncPanel";
 import {
@@ -76,6 +80,13 @@ import {
 import { renderProjectTemplateSettings } from "./projectTemplatePanels";
 import { papersLabel } from "./surfaceSelection";
 import type { ResearchWorkspaceSurfaceSelection } from "./surfaceSelection";
+import {
+  isUnsavedText,
+  markHeld,
+  withTypingPaused,
+  nameText,
+  trackSentText,
+} from "./unsavedText";
 import {
   renderResearchWorkspaceView,
   triggerResearchWorkspaceViewAction,
@@ -107,6 +118,8 @@ function tabSuffix(root: HTMLElement) {
 }
 
 const navigation: ProjectNavigation = {
+  showsProject: (root, projectID) =>
+    projectContexts.get(root)?.projectID === projectID,
   renderProject,
   renderHome: renderResearchWorkspaceProjectSurface,
 };
@@ -126,6 +139,30 @@ function revealProjectPanel(root: HTMLElement, node: Element | null) {
   if (tab) selectProjectTab(root, tab);
 }
 
+/** Shows typed text whose field is gone, such as a removed comparison. */
+function renderLostText(doc: Document, { name, text }: LostText) {
+  const notice = element(doc, "div", "pprw-project-warning pprw-row");
+  notice.dataset.lostText = "true";
+  notice.dataset.typedText = name;
+  notice.setAttribute("role", "status");
+  notice.append(
+    element(
+      doc,
+      "span",
+      "",
+      `This page no longer has the field for ${name}. Your text was not saved: “${text}”`,
+    ),
+    plainButton(doc, "Copy text", () => copyTextToClipboard(text, doc)),
+    plainButton(
+      doc,
+      "Dismiss",
+      () => notice.remove(),
+      "pprw-button pp-btn pp-btn--ghost",
+    ),
+  );
+  return notice;
+}
+
 /**
  * Puts the draft of a saved checklist into its panel for a rebuild. Returns
  * what the reader has to decide when the panel would check another text.
@@ -140,13 +177,18 @@ function restoreSavedDraft(
   const text = panel.querySelector("textarea");
   const name = panel.querySelector<HTMLInputElement>('input[type="text"]');
   if (!text || !name) return undefined;
+  const title = draft.name ? `the draft “${draft.name}”` : "a draft";
   if (!text.value.trim()) {
+    if (isUnsavedText(name))
+      return `This checklist was built with ${title}, but the draft name field holds other text. Clear the field and choose Rerun to check the saved draft.`;
     text.value = draft.text;
     name.value = draft.name ?? "";
-    // The next redraw keeps these fields only when they count as unsaved.
+    // The next redraw keeps only marked fields. The checklist holds this
+    // text, so leaving asks nothing.
     text.dataset.dirty = name.dataset.dirty = "true";
+    markHeld(text);
+    markHeld(name);
   }
-  const title = draft.name ? `the draft “${draft.name}”` : "a draft";
   if (text.value !== draft.text)
     return `This checklist was built with ${title}, but the draft field holds other text. Clear the field and choose Rerun to check the saved draft, or choose ${buttonLabel} to check your text.`;
   if (draft.truncated)
@@ -264,8 +306,9 @@ function renderProjectHeader(
   const header = element(doc, "div", "pprw-project-header");
   const toolbar = element(doc, "div", "pprw-project-toolbar");
   const back = button(doc, "← All projects", async () => {
-    if (releaseTypedText(root, "Opening all projects"))
-      await renderResearchWorkspaceProjectSurface(root, { capturedPapers });
+    if (!confirmLeaving(root, "Opening all projects")) return;
+    disposeOperations(root);
+    await renderResearchWorkspaceProjectSurface(root, { capturedPapers });
   });
   back.setAttribute("aria-label", "All projects");
   const title = element(doc, "h2", "", details.project.name);
@@ -316,6 +359,8 @@ function renderProjectSettings(
     "Research question",
     details.project.researchQuestion ?? "",
   );
+  nameText("the project name", name);
+  nameText("the research question", question);
   const settingsActions = element(doc, "div", "pprw-row");
   settingsActions.append(
     button(
@@ -325,18 +370,20 @@ function renderProjectSettings(
         try {
           setMessage(root, "Saving project…");
           // Only edited fields are sent. A chat question can set the research
-          // question after this form was drawn.
+          // question after this form was drawn. A field is compared with its
+          // own first text, because a one-line field drops line breaks.
+          const questionEdited = question.value !== question.defaultValue;
+          const sent = trackSentText(name, question);
           await updateResearchWorkspaceProject(projectID, {
-            ...(name.value !== details.project.name
-              ? { name: name.value }
-              : {}),
-            ...(question.value !== (details.project.researchQuestion ?? "")
+            ...(name.value !== name.defaultValue ? { name: name.value } : {}),
+            ...(questionEdited
               ? { researchQuestion: question.value || undefined }
               : {}),
           });
+          sent();
           await renderProject(root, projectID, capturedPapers, generation);
           setMessage(root, "Project saved.", "success");
-          if (question.value !== (details.project.researchQuestion ?? ""))
+          if (questionEdited)
             warnRunningAnalysis(
               root,
               projectID,
@@ -380,11 +427,14 @@ function renderProjectSettings(
       button(doc, "Archive", async () => {
         const confirmed =
           doc.defaultView?.confirm(
-            `Archive “${details.project.name}”? It moves to Archived projects and Living Review stops checking it. You can open or restore it later.`,
+            `Archive “${details.project.name}”? It moves to Archived projects and Living Review stops checking it. You can open or restore it later.${describePageLoss(root)}`,
           ) ?? false;
         if (!confirmed) return;
-        if (!releaseOperations(root, "Archiving this project")) return;
-        await archiveResearchWorkspaceProject(projectID);
+        await withTypingPaused(root, () =>
+          archiveResearchWorkspaceProject(projectID),
+        );
+        // Only now, so a failed archive keeps the analysis and the text.
+        disposeOperations(root);
         await renderResearchWorkspaceProjectSurface(root, { capturedPapers });
         setMessage(
           root,
@@ -395,8 +445,11 @@ function renderProjectSettings(
     );
   }
   settingsActions.append(
-    projectDeleteButton(root, details.project, () =>
-      renderResearchWorkspaceProjectSurface(root, { capturedPapers }),
+    projectDeleteButton(
+      root,
+      details.project,
+      () => renderResearchWorkspaceProjectSurface(root, { capturedPapers }),
+      () => renderProject(root, projectID, capturedPapers, generation),
     ),
   );
   settings.append(
@@ -507,35 +560,50 @@ async function renderProject(
   const keepOperations = previousOperations?.dataset.projectId === projectID;
   if (!keepOperations && !releaseOperations(root, "Opening another project"))
     return;
+  const shownGeneration = generations.get(root);
   generations.set(root, generation);
-  const [details, changeInboxResult, syncReceiptResult] = await Promise.all([
-    loadResearchWorkspaceProject(projectID),
-    // Only the Living Review panel needs the inbox. An unreadable file (for
-    // example after a downgrade) must not keep the whole project closed.
-    loadResearchWorkspaceChangeInbox(projectID)
-      .then((inbox) => ({ inbox, warning: undefined as string | undefined }))
-      .catch(() => ({
-        inbox: {
-          schemaVersion: RESEARCH_WORKSPACE_CHANGE_INBOX_SCHEMA_VERSION,
-          revision: 0,
-          projectID,
-          snapshots: [],
-          changes: [],
-        } satisfies ResearchWorkspaceChangeInboxFile,
-        warning:
-          "The Living Review change inbox could not be read. The file was preserved; Living Review stays unavailable until it is repaired.",
-      })),
-    listResearchWorkspaceZoteroSyncReceipts(projectID)
-      .then((receipts) => ({
-        receipts,
-        warning: undefined as string | undefined,
-      }))
-      .catch(() => ({
-        receipts: [] as ResearchWorkspaceZoteroSyncReceiptFile[],
-        warning:
-          "Sync receipt history could not be read. Existing receipt files were preserved; apply and undo remain unavailable until the history is repaired.",
-      })),
-  ]);
+  const load = () =>
+    Promise.all([
+      loadResearchWorkspaceProject(projectID),
+      // Only the Living Review panel needs the inbox. An unreadable file (for
+      // example after a downgrade) must not keep the whole project closed.
+      loadResearchWorkspaceChangeInbox(projectID)
+        .then((inbox) => ({ inbox, warning: undefined as string | undefined }))
+        .catch(() => ({
+          inbox: {
+            schemaVersion: RESEARCH_WORKSPACE_CHANGE_INBOX_SCHEMA_VERSION,
+            revision: 0,
+            projectID,
+            snapshots: [],
+            changes: [],
+          } satisfies ResearchWorkspaceChangeInboxFile,
+          warning:
+            "The Living Review change inbox could not be read. The file was preserved; Living Review stays unavailable until it is repaired.",
+        })),
+      listResearchWorkspaceZoteroSyncReceipts(projectID)
+        .then((receipts) => ({
+          receipts,
+          warning: undefined as string | undefined,
+        }))
+        .catch(() => ({
+          receipts: [] as ResearchWorkspaceZoteroSyncReceiptFile[],
+          warning:
+            "Sync receipt history could not be read. Existing receipt files were preserved; apply and undo remain unavailable until the history is repaired.",
+        })),
+    ]);
+  let loaded: Awaited<ReturnType<typeof load>>;
+  try {
+    loaded =
+      projectContexts.get(root)?.projectID === projectID
+        ? await load()
+        : await withTypingPaused(root, load, { settled: true });
+  } catch (error) {
+    // The page on screen stays, so its buttons must keep working.
+    if (shownGeneration && isCurrent(root, generation))
+      generations.set(root, shownGeneration);
+    throw error;
+  }
+  const [details, changeInboxResult, syncReceiptResult] = loaded;
   if (!isCurrent(root, generation)) return;
   const doc = root.ownerDocument;
   // A rebuild of the same project keeps unsaved panel choices and the open
@@ -619,26 +687,29 @@ async function renderProject(
     scopeLabel: string,
     question = details.project.researchQuestion,
   ) => {
+    const toolsOpen = () => activeOperationRoots.get(root) === operations;
+    // Drawing open tools again replaces their text. If the state cannot be
+    // read, they stay.
+    const state = toolsOpen() ? await loadResearchWorkspaceState() : undefined;
     // The refresh after a run ends keeps this analysis area, so it must not
     // drop an action that is still reading PDFs.
-    if (
-      !isCurrent(root, generation) &&
-      activeOperationRoots.get(root) !== operations
-    )
-      return false;
+    if (state ? !toolsOpen() : !isCurrent(root, generation)) return false;
     if (!papers.length)
       throw new Error(
         "No readable non-excluded PDF is available in this scope.",
       );
+    // The render below keeps a typed question for Project synthesis.
+    const typedQuestion = typedSynthesisQuestion(operations);
     if (
-      !releaseTypedText(root, "Opening the analysis tools again") ||
-      !releaseOperations(root, "Preparing a new analysis scope")
+      !confirmLeaving(root, "Opening the analysis tools again", {
+        within: operations,
+        except: [typedQuestion?.field],
+      })
     )
       return false;
+    disposeOperations(root);
     selectProjectTab(root, "analyze");
     activeOperationRoots.set(root, operations);
-    // The render below replaces the question box with its text.
-    const typedQuestion = typedSynthesisQuestion(operations);
     await renderResearchWorkspaceView(operations, undefined, {
       preloadedPaper: papers[0],
       capturedPapers: papers,
@@ -646,6 +717,7 @@ async function renderProject(
       projectID,
       projectQuestion: question,
       typedQuestion,
+      state,
       scopeLabel,
       recommendedCapabilityIDs: details.project.capabilityPresetIDs,
       // New artifacts unlock prerequisite-gated panels.
@@ -754,13 +826,27 @@ async function renderProject(
           !isResearchWorkspaceMemberExcluded(member),
       ),
     );
-    const opened = await activate(papers, SELECTION_SCOPE_LABEL);
+    const added = addedPapersMessage(
+      "Added",
+      loaded.papers.length,
+      loaded.unread,
+    );
+    let opened: boolean;
+    try {
+      opened = await activate(papers, SELECTION_SCOPE_LABEL);
+    } catch (error) {
+      // The papers are in the project, so the page must list them.
+      await refreshResearchWorkspaceProject(root).catch(logProjectError);
+      throw new Error(
+        `${added} The analysis tools could not be opened with them: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     // New members change the revisions and the member lists. The
     // re-render keeps the analysis area for the same project.
     await refreshResearchWorkspaceProject(root);
     setMessage(
       root,
-      `${addedPapersMessage("Added", loaded.papers.length, loaded.unread)} The analysis tools ${opened ? "below use them" : "still use the earlier papers"}.`,
+      `${added} The analysis tools ${opened ? "below use them" : "still use the earlier papers"}.`,
       loaded.unread ? "warning" : "success",
     );
   };
@@ -874,6 +960,12 @@ async function renderProject(
   if (operations.parentElement !== analyze) analyze.append(operations);
   const lasting = options.keepMessage ? lastingMessage(root) : undefined;
   if (lasting) message.replaceWith(lasting.cloneNode(true));
+  // The reader closes these. A redraw keeps them until then.
+  const notices = sameProject
+    ? (Array.from(
+        root.querySelectorAll(":scope > [data-lost-text]"),
+      ) as Element[])
+    : [];
   for (const child of Array.from(root.children)) {
     if (child !== analyze) child.remove();
   }
@@ -881,7 +973,12 @@ async function renderProject(
   if (analyze.parentElement !== root) root.append(analyze);
   root.append(panels.papers, panels.results, panels.checks, panels.settings);
   showProjectTab(root, tab);
-  if (surfaceState) restoreSurfaceState(root, operations, surfaceState);
+  const lost = surfaceState
+    ? restoreSurfaceState(root, operations, surfaceState)
+    : [];
+  root
+    .querySelector("[data-project-message]")
+    ?.after(...notices, ...lost.map((entry) => renderLostText(doc, entry)));
   scope.sync();
   if (options.message)
     setMessage(root, options.message.text, options.message.kind);
@@ -1092,6 +1189,12 @@ export async function renderResearchWorkspaceProjectSurface(
   } = {},
 ) {
   if (!releaseOperations(root, "Opening all projects")) return;
+  // The home is drawn again after a project was restored or deleted there.
+  // It stays visible until then and keeps the text in its forms.
+  const redrawsHome =
+    root.dataset.researchWorkspaceProjectSurface === "true" &&
+    !projectContexts.has(root) &&
+    Boolean(root.querySelector(".pprw-project-panel"));
   projectContexts.delete(root);
   root.dataset.researchWorkspaceProjectSurface = "true";
   // The home forms hold typed text too, so a relaunch must see it.
@@ -1106,9 +1209,10 @@ export async function renderResearchWorkspaceProjectSurface(
     ? (selection.loaded()?.papers ?? [])
     : (options.capturedPapers ?? []);
   const doc = root.ownerDocument;
-  root.replaceChildren(
-    element(doc, "div", "pprw-window-loading", "Loading projects…"),
-  );
+  if (!redrawsHome)
+    root.replaceChildren(
+      element(doc, "div", "pprw-window-loading", "Loading projects…"),
+    );
   try {
     const [home, projectsWithSelection] = await Promise.all([
       loadResearchWorkspaceHome(),
@@ -1119,6 +1223,7 @@ export async function renderResearchWorkspaceProjectSurface(
         : Promise.resolve([]),
     ]);
     if (!isCurrent(root, generation)) return;
+    const forms = redrawsHome ? captureSurfaceState(root) : undefined;
     root.replaceChildren(
       ...renderProjectHome({
         root,
@@ -1131,8 +1236,11 @@ export async function renderResearchWorkspaceProjectSurface(
         preferredProjectID: options.preferredProjectID,
       }),
     );
+    if (forms) restoreSurfaceState(root, undefined, forms);
   } catch (error) {
     if (!isCurrent(root, generation)) return;
+    // The old home stays, so its text is not lost.
+    if (redrawsHome) throw error;
     logProjectError(error);
     root.replaceChildren(
       element(

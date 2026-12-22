@@ -11,6 +11,7 @@ import { projectDeleteButton } from "./projectDeleteAction";
 import {
   addedPapersMessage,
   button,
+  confirmLeaving,
   formStatus,
   labeledField,
   loadSelectionPapers,
@@ -27,6 +28,7 @@ import {
   summarizeResearchWorkspaceSelection,
   type ResearchWorkspaceSurfaceSelection,
 } from "./surfaceSelection";
+import { markSuggestion, nameText, withTypingPaused } from "./unsavedText";
 
 export interface ProjectHomeContext {
   root: HTMLElement;
@@ -44,6 +46,36 @@ export interface ProjectHomeContext {
 }
 
 const SELECTION_SCOPE_LABEL = "Zotero selection";
+
+/**
+ * Asks before creating a project drops the text of the other forms. Its own
+ * form is saved. Without its required text the project cannot be created, so
+ * nothing is asked then.
+ */
+function mayCreate(
+  context: ProjectHomeContext,
+  form: HTMLElement,
+  ...required: string[]
+) {
+  return (
+    required.some((text) => !text.trim()) ||
+    confirmLeaving(context.root, "Creating this project", { except: [form] })
+  );
+}
+
+/** Opens a project unless the reader keeps the text in the home forms. */
+async function openFromHome(
+  context: ProjectHomeContext,
+  project: { projectID: string; name: string },
+) {
+  if (!confirmLeaving(context.root, `Opening “${project.name}”`)) return;
+  await context.navigation.renderProject(
+    context.root,
+    project.projectID,
+    context.capturedPapers,
+    context.generation,
+  );
+}
 
 /** Reads the selection, or returns no papers when there is none. */
 async function selectedPapers(
@@ -183,6 +215,8 @@ function renderCreateFromSelection(
   );
   const question = textInput(doc, "Research question (optional)", "");
   question.placeholder = "For example: How reliable are LLM judges?";
+  nameText("the new project", name, question);
+  markSuggestion(name, question);
   const status = formStatus(doc);
   const create = button(
     doc,
@@ -191,12 +225,19 @@ function renderCreateFromSelection(
       status.clear();
       try {
         const loaded = await selectedPapers(context, status.info);
+        // Asked after the PDFs were read, so text typed meanwhile counts.
+        if (!mayCreate(context, option, name.value)) {
+          status.clear();
+          return;
+        }
         status.info("Creating the project…");
-        const created = await createResearchWorkspaceProject({
-          name: name.value,
-          researchQuestion: question.value || undefined,
-          papers: loaded.papers,
-        });
+        const created = await withTypingPaused(context.root, () =>
+          createResearchWorkspaceProject({
+            name: name.value,
+            researchQuestion: question.value || undefined,
+            papers: loaded.papers,
+          }),
+        );
         await openWithPapers(
           context,
           created.project.projectID,
@@ -261,7 +302,8 @@ function renderAddSelectionToProject(
       );
       if (!project) return;
       try {
-        await addSelectionAndOpen(context, project, status.info);
+        if (!(await addSelectionAndOpen(context, project, status.info)))
+          status.clear();
       } catch (error) {
         status.error(error);
       }
@@ -277,8 +319,12 @@ async function addSelectionAndOpen(
   report: (message: string) => void,
 ) {
   const loaded = await selectedPapers(context, report);
+  // Asked after the PDFs were read, so text typed meanwhile counts.
+  if (!confirmLeaving(context.root, `Opening “${project.name}”`)) return false;
   report(`Adding the papers to “${project.name}”…`);
-  await addPapersToResearchWorkspaceProject(project.projectID, loaded.papers);
+  await withTypingPaused(context.root, () =>
+    addPapersToResearchWorkspaceProject(project.projectID, loaded.papers),
+  );
   await openWithPapers(context, project.projectID, loaded.papers, {
     text: `${addedPapersMessage(
       `Added to “${project.name}”:`,
@@ -287,6 +333,7 @@ async function addSelectionAndOpen(
     )} The analysis tools below use these papers.`,
     kind: loaded.unread ? "warning" : "success",
   });
+  return true;
 }
 
 /** Projects that do not hold the whole selection yet. */
@@ -330,6 +377,10 @@ function renderExistingProjects(
         status.clear();
         try {
           const loaded = await selectedPapers(context, status.info);
+          if (!confirmLeaving(context.root, `Opening “${project.name}”`)) {
+            status.clear();
+            return;
+          }
           await openWithPapers(context, project.projectID, loaded.papers, {
             text: `Opened “${project.name}”. The analysis tools below use the ${papersLabel(loaded.papers.length)} you selected.`,
             kind: "success",
@@ -445,7 +496,7 @@ function homeSummary(home: ResearchWorkspaceProjectHome) {
 
 function renderProjectCards(context: ProjectHomeContext) {
   const doc = context.root.ownerDocument;
-  const { home, root, generation, capturedPapers } = context;
+  const { home, root, capturedPapers } = context;
   const section = element(doc, "section", "pprw-project-panel");
   const heading = element(doc, "div", "pprw-panel-heading");
   heading.append(
@@ -466,13 +517,7 @@ function renderProjectCards(context: ProjectHomeContext) {
     const open = button(
       doc,
       "Open",
-      () =>
-        context.navigation.renderProject(
-          root,
-          project.projectID,
-          capturedPapers,
-          generation,
-        ),
+      () => openFromHome(context, project),
       true,
     );
     open.setAttribute("aria-label", `Open ${project.name}`);
@@ -502,6 +547,8 @@ function renderNewProject(context: ProjectHomeContext) {
   const name = textInput(doc, "Project name");
   const question = textInput(doc, "Research question (optional)");
   question.placeholder = "For example: How reliable are LLM judges?";
+  nameText("the new project", name, question);
+  markSuggestion(name, question);
   const status = formStatus(doc);
   section.append(
     element(doc, "h2", "", "New project"),
@@ -522,12 +569,15 @@ function renderNewProject(context: ProjectHomeContext) {
       doc,
       "Create empty project",
       async () => {
+        if (!mayCreate(context, section, name.value)) return;
         status.clear();
         try {
-          const created = await createResearchWorkspaceProject({
-            name: name.value,
-            researchQuestion: question.value || undefined,
-          });
+          const created = await withTypingPaused(context.root, () =>
+            createResearchWorkspaceProject({
+              name: name.value,
+              researchQuestion: question.value || undefined,
+            }),
+          );
           await openWithPapers(context, created.project.projectID, [], {
             text: `Created “${created.project.name}”. Add papers from the Papers tab.`,
             kind: "success",
@@ -547,6 +597,8 @@ function renderTemplates(context: ProjectHomeContext) {
   return renderProjectTemplateCreator(context.root.ownerDocument, {
     includedPapers: context.selection?.titles.length ?? 0,
     papers: (report) => selectedPapers(context, report),
+    page: context.root,
+    leave: (form, ...required) => mayCreate(context, form, ...required),
     open: (projectID, papers, message) =>
       openWithPapers(context, projectID, papers, message),
   });
@@ -554,16 +606,17 @@ function renderTemplates(context: ProjectHomeContext) {
 
 function renderArchivedProjects(context: ProjectHomeContext) {
   const doc = context.root.ownerDocument;
-  const { home, root, generation, capturedPapers } = context;
+  const { home, root, capturedPapers } = context;
   const archived = element(doc, "details", "pprw-project-panel");
-  archived.append(
-    element(
-      doc,
-      "summary",
-      "pprw-section-title",
-      `Archived projects (${home.archivedProjects.length})`,
-    ),
+  const summary = element(
+    doc,
+    "summary",
+    "pprw-section-title",
+    `Archived projects (${home.archivedProjects.length})`,
   );
+  // The count changes when a project is restored or deleted here.
+  summary.dataset.restoreKey = "archived-projects";
+  archived.append(summary);
   const list = element(doc, "ul", "pprw-capture-list pprw-archived-list");
   for (const project of home.archivedProjects) {
     const item = element(doc, "li", "pprw-archived-project");
@@ -574,14 +627,7 @@ function renderArchivedProjects(context: ProjectHomeContext) {
         "",
         `${project.name}${project.archivedAt ? `, archived ${formatResearchWorkspaceDay(project.archivedAt)}` : ""}`,
       ),
-      button(doc, "Open", () =>
-        context.navigation.renderProject(
-          root,
-          project.projectID,
-          capturedPapers,
-          generation,
-        ),
-      ),
+      button(doc, "Open", () => openFromHome(context, project)),
       button(doc, "Restore", async () => {
         await restoreResearchWorkspaceProject(project.projectID);
         await context.navigation.renderHome(root, { capturedPapers });

@@ -920,6 +920,11 @@ input:checked + .option-card .format-badge {
   padding: 6px;
   background: transparent;
 }
+/* Firefox marks an invalid field like this only while the user edits it. The
+   mark must stay when paging draws the cell again. */
+.data-surface td textarea:invalid {
+  box-shadow: 0 0 1.5px 1px red;
+}
 .surface-notice {
   padding: 10px 16px;
   background: #eef2f1;

@@ -12,7 +12,7 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 - [ ] The candidate `.xpi` installs successfully in Zotero
 - [ ] Java 11+ is installed if OpenDataLoader-backed structured extraction is expected
 
-### 1.0.4 CLI compatibility
+### 1.0.5 CLI compatibility
 
 - [ ] In a clean profile verify that Codex offers `gpt-6.3-astra` with `medium` selected. Switch from `persistent` to a model without that level and check the saved and executed effort.
 - [ ] Upgrade with an explicit model pin and a restricted allowlist. Check the reader and Studio both retain the choices.
@@ -1132,7 +1132,24 @@ narrow width.
   before it replaces that result.
 - Type a cross-paper answer and a stance correction reason, then choose
   **Rerun**, **Open analysis tools**, and **← All projects**. Each asks before
-  it discards the text, and **Cancel** keeps the text.
+  it discards the text, and **Keep my text** keeps it.
+- Type a research question, a screening reason, and a draft without saving
+  them. Choose **← All projects**, **Archive**, **Delete project…**, the close
+  button of the window, and **Quit Zotero** (also from the Dock on macOS). Each
+  asks once and names the three texts. Keep them each time: the text is still in
+  its fields. After **← All projects** and the close button, the status line
+  names the tabs. Repeat while an analysis runs: one question covers the run and
+  the text.
+- Save every form of a project once, with a space at the end of the text. Then
+  choose **← All projects** and close the window. Nothing is asked.
+- Type into **New project** and the template preview on the home. Restore and
+  delete another project: the text stays. Open a project, or choose another
+  template: a question names the text.
+- Edit a Studio document and choose **Quit Zotero** before "Saved locally"
+  appears, with unsaved text in the Research Workspace too. One question names
+  both. Quit again with everything saved: nothing is asked.
+- Start an analysis, close the window with its close button, and accept. The
+  engine process ends.
 - Build a Citation & Reference Health checklist with an imported draft, make it
   stale, reopen the project, and choose **Rerun**. The new checklist names the
   same draft. With a draft longer than 16,000 characters, the status line asks
@@ -1300,6 +1317,20 @@ Word, model providers and kernel languages remain separate evidence layers.
   kernel. Test errors, infinite-loop interrupt, restart and project isolation.
 - Test CSV quoted newlines/leading zeros, TSV, typed JSONL, malformed input and
   invalid edits across pages. Unsupported formats must remain exportable.
+- Open a CSV file of about 20 MB. Sort a text column, then choose Next rows and
+  Previous rows. The first sort may take a moment; the pages must then follow
+  without a delay. Sort a column with `0.9`, `0.85`, `-2`, `-10`, `n/a` and an empty
+  cell. The order must be empty, -10, -2, 0.85, 0.9, n/a.
+- Open a CSV file with 1,500 columns. The grid must show columns 1-200 and the
+  buttons Previous columns and Next columns. On a later column page, edit a cell,
+  sort, filter by a value of another column page, and remove a column. Add a column;
+  the last column page must open. A file with 200 columns must not show the buttons.
+  Press Next columns with the keyboard up to the last page; the focus must move to
+  Previous columns. In a wide JSONL file, enter invalid JSON, go to another column
+  page and come back; the same cell must still have the red mark.
+- Open a CSV file with the line `"5" pipe",1` many times. The notice must be short and
+  name the first bad line; the line number must match source view. The button must say
+  Editor view. Correct the lines and press it; the table must open.
 
 Recorded local evidence on 2026-10-22: packaged browser DOCX editing and export;
 actual Codex proposal/review/apply with bold runs and an existing tracked insertion

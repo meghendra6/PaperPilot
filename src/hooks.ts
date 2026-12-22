@@ -43,6 +43,7 @@ import {
 import { closeResearchWorkspaceWindow } from "./modules/researchWorkspace/window";
 import { closeStudioWindows } from "./modules/studio/window";
 import { clearCriticalReadViewState } from "./modules/ui/criticalReadDraft";
+import { stopQuitGuard } from "./modules/ui/quitGuard";
 import { PAPER_PILOT_PREF_PANE_ID } from "./modules/ui/runProgressCard";
 import { getString, initLocale } from "./utils/locale";
 import { pluginStylesheetURL } from "./utils/stylesheet";
@@ -171,6 +172,7 @@ async function onShutdown(): Promise<void> {
   unregisterResearchWorkspaceLivingReviewNotifier();
   unregisterResearchWorkspacePaneSection();
   unregisterResearchWorkspaceLaunchers();
+  stopQuitGuard();
   closeResearchWorkspaceWindow();
   closeStudioWindows();
   clearResearchWorkspaceHybridIndexCache();

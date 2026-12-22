@@ -3,11 +3,16 @@ import type { ResearchWorkspacePaper } from "./paperSource";
 import type { ResearchWorkspaceProjectDetails } from "./projectController";
 import { isResearchWorkspaceOwnerActive } from "./projectRunAdmission";
 import { ResearchWorkspaceEditConflictError } from "./reviewedSave";
-import { confirmCancelRunningAnalysis } from "./runGuard";
+import { projectTabOf, RESEARCH_WORKSPACE_PROJECT_TABS } from "./projectTabs";
+import { confirmLoss, joinNames, type LossRequest } from "./runGuard";
 import { runResearchWorkspaceSurfaceAction } from "./surfaceAction";
 import type { ResearchWorkspaceSurfaceSelection } from "./surfaceSelection";
 import {
-  confirmTypedTextLoss,
+  setSavedText,
+  unsavedTextFields,
+  unsavedTextNames,
+} from "./unsavedText";
+import {
   disposeResearchWorkspaceView,
   isResearchWorkspaceViewRunning,
 } from "./view";
@@ -72,19 +77,71 @@ export function addedPapersMessage(
   }`;
 }
 
+/** Tells the reader where the text is that an action did not drop. */
+function keptTextMessage(fields: readonly HTMLElement[]) {
+  const tabs = new Set(fields.map(projectTabOf));
+  const names = RESEARCH_WORKSPACE_PROJECT_TABS.filter((tab) =>
+    tabs.has(tab.id),
+  ).map((tab) => tab.label);
+  const place = names.length
+    ? `in the ${joinNames(names)} tab${names.length === 1 ? "" : "s"}`
+    : "on this page";
+  return `Nothing was changed. Your text is still ${place}.`;
+}
+
 /**
- * Asks before an action drops an answer or a reason typed in the analysis
- * area. Returns false when the reader keeps it; the caller must then stop.
+ * Asks once before an action drops unsaved text or cancels a running
+ * analysis (spec §12.3). Returns false when the reader keeps them; the
+ * caller must then stop.
  */
-export function releaseTypedText(root: HTMLElement, action: string): boolean {
-  const operations = activeOperationRoots.get(root);
-  if (!operations || confirmTypedTextLoss(operations, action)) return true;
-  setMessage(
-    root,
-    "Nothing was changed. Your text is still in the Analyze tab.",
-  );
+export function confirmLeaving(
+  root: HTMLElement,
+  action: string,
+  options: {
+    closing?: LossRequest["closing"];
+    /** The part of the page that the action replaces. All of it by default. */
+    within?: HTMLElement;
+    /** Fields, or their containers, that the action saves or keeps. */
+    except?: readonly (HTMLElement | null | undefined)[];
+  } = {},
+): boolean {
+  // The page is gone. Its question was asked when its window closed.
+  if (!generations.has(root)) return true;
+  const fields = unsavedTextFields(options.within ?? root, options.except);
+  const running = hasRunningOperation(root);
+  if (!fields.length && !running) return true;
+  if (
+    confirmLoss(
+      {
+        action,
+        closing: options.closing,
+        running,
+        unsavedText: unsavedTextNames(fields),
+      },
+      { win: root.ownerDocument.defaultView },
+    )
+  )
+    return true;
+  setMessage(root, running ? RUN_KEPT_MESSAGE : keptTextMessage(fields));
   return false;
 }
+
+/** What a question about an archive or a deletion adds about this page. */
+export function describePageLoss(root: HTMLElement): string {
+  const names = unsavedTextNames(unsavedTextFields(root));
+  return `${
+    hasRunningOperation(root)
+      ? "\n\nThis also cancels the analysis that is running in this window."
+      : ""
+  }${
+    names.length
+      ? `\n\nThis also discards text that you did not save: ${joinNames(names)}.`
+      : ""
+  }`;
+}
+
+const RUN_KEPT_MESSAGE =
+  "The analysis is still running. Wait for it to finish, or use Cancel in the analysis panel first.";
 
 export function disposeOperations(root: HTMLElement) {
   const operations = activeOperationRoots.get(root);
@@ -106,15 +163,12 @@ export function hasRunningOperation(root: HTMLElement): boolean {
 export function releaseOperations(root: HTMLElement, action: string): boolean {
   if (
     hasRunningOperation(root) &&
-    !confirmCancelRunningAnalysis(
-      { action },
+    !confirmLoss(
+      { action, running: true },
       { win: root.ownerDocument.defaultView },
     )
   ) {
-    setMessage(
-      root,
-      "The analysis is still running. Wait for it to finish, or use Cancel in the analysis panel first.",
-    );
+    setMessage(root, RUN_KEPT_MESSAGE);
     return false;
   }
   disposeOperations(root);
@@ -198,7 +252,7 @@ export function textInput(doc: Document, placeholder: string, value = "") {
   node.type = "text";
   node.placeholder = placeholder;
   node.setAttribute("aria-label", placeholder);
-  node.value = value;
+  setSavedText(node, value);
   return node;
 }
 
@@ -206,7 +260,7 @@ export function textArea(doc: Document, placeholder: string, value = "") {
   const node = element(doc, "textarea", "pprw-input pprw-textarea");
   node.placeholder = placeholder;
   node.setAttribute("aria-label", placeholder);
-  node.value = value;
+  setSavedText(node, value);
   node.rows = 7;
   return node;
 }
@@ -339,6 +393,8 @@ export interface ProjectOpenOptions {
 }
 
 export interface ProjectNavigation {
+  /** True while this project is open on the surface. */
+  showsProject(root: HTMLElement, projectID: string): boolean;
   renderProject(
     root: HTMLElement,
     projectID: string,

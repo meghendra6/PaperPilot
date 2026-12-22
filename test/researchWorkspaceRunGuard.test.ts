@@ -1,8 +1,8 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  confirmCancelRunningAnalysis,
-  describeRunGuard,
+  confirmLoss,
+  describeLoss,
   type RunGuardPromptService,
 } from "../src/modules/researchWorkspace/runGuard";
 
@@ -24,10 +24,7 @@ function promptReturning(choice: number) {
 test("the run guard names both explicit choices", () => {
   const { prompt, calls } = promptReturning(0);
   assert.equal(
-    confirmCancelRunningAnalysis(
-      { action: "Opening all projects" },
-      { prompt },
-    ),
+    confirmLoss({ action: "Opening all projects", running: true }, { prompt }),
     true,
   );
   const [, title, message, flags, cancel, keep] = calls[0];
@@ -40,26 +37,34 @@ test("the run guard names both explicit choices", () => {
 
 test("keeping the run or dismissing the dialog never cancels", () => {
   assert.equal(
-    confirmCancelRunningAnalysis(
-      { action: "Saving the project" },
+    confirmLoss(
+      { action: "Saving the project", running: true },
       { prompt: promptReturning(1).prompt },
     ),
     false,
   );
   assert.equal(
-    confirmCancelRunningAnalysis({ action: "x" }, { prompt: {} }),
+    confirmLoss({ action: "x", running: true }, { prompt: {} }),
     false,
     "no dialog API means the run is kept",
   );
 });
 
 test("window close uses close-specific wording and the confirm fallback", () => {
-  const copy = describeRunGuard({ action: "Closing", closing: true });
-  assert.equal(copy.cancelLabel, "Cancel run and close");
+  const copy = describeLoss({
+    action: "Closing the Research Workspace",
+    closing: "window",
+    running: true,
+  });
+  assert.equal(copy.continueLabel, "Cancel run and close");
   assert.equal(copy.keepLabel, "Keep window open");
   let shown = "";
-  const result = confirmCancelRunningAnalysis(
-    { action: "Closing", closing: true },
+  const result = confirmLoss(
+    {
+      action: "Closing the Research Workspace",
+      closing: "window",
+      running: true,
+    },
     {
       prompt: {},
       win: {
@@ -73,4 +78,33 @@ test("window close uses close-specific wording and the confirm fallback", () => 
   assert.equal(result, true);
   assert.match(shown, /Closing the Research Workspace cancels/);
   assert.match(shown, /OK: Cancel run and close/);
+});
+
+test("one question covers a running analysis and unsaved text", () => {
+  const text = ["the research question", "the draft text", "a screening note"];
+  assert.deepEqual(
+    describeLoss({ action: "Opening all projects", unsavedText: text }),
+    {
+      title: "Discard unsaved text?",
+      message:
+        "Opening all projects discards text that you did not save: the research question, the draft text, and a screening note.",
+      continueLabel: "Discard and continue",
+      keepLabel: "Keep my text",
+    },
+  );
+  assert.deepEqual(
+    describeLoss({
+      action: "Quitting Zotero",
+      closing: "zotero",
+      running: true,
+      unsavedText: text.slice(0, 2),
+    }),
+    {
+      title: "Cancel the running analysis and discard unsaved text?",
+      message:
+        "Quitting Zotero cancels the analysis that is running and discards text that you did not save: the research question and the draft text. Results that were already saved stay in the project.",
+      continueLabel: "Cancel run, discard, and quit",
+      keepLabel: "Keep Zotero open",
+    },
+  );
 });

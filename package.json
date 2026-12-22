@@ -1,6 +1,6 @@
 {
   "name": "zotero-paper-pilot",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Paper Pilot: Zotero plugin",
   "config": {
     "addonName": "Paper Pilot",
@@ -48,7 +48,7 @@
     "fflate": "0.8.3",
     "katex": "0.18.2",
     "marked": "18.1.1",
-    "papaparse": "5.7.0",
+    "papaparse": "5.7.2",
     "pdfjs-dist": "^4.6.82",
     "saxes": "6.0.0",
     "zotero-plugin-toolkit": "^5.1.0-beta.13"
