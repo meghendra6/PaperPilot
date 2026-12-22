@@ -24,6 +24,20 @@ function parseGridJSON(text: string): unknown {
   });
 }
 
+/** Names the first problem by its line in source view, and only counts the others. */
+function malformedTable(text: string, errors: Papa.ParseError[]) {
+  const line = text.slice(0, errors[0].index).split(/\r\n?|\n/).length;
+  const others = errors.length - 1;
+  return [
+    `Line ${line.toLocaleString("en-US")}: ${errors[0].message}.`,
+    others === 1 && "1 more problem was found.",
+    others > 1 && `${others.toLocaleString("en-US")} more problems were found.`,
+    "Use source view to correct the file.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** Keep cell strings (including leading zeros and formulas) as data. */
 export function parseDataTable(name: string, source: string): DataTable {
   const bom = source.startsWith("\uFEFF");
@@ -65,7 +79,7 @@ export function parseDataTable(name: string, source: string): DataTable {
     dynamicTyping: false,
   });
   if (parsed.errors.length)
-    throw new Error(parsed.errors.map((error) => error.message).join("; "));
+    throw new Error(malformedTable(text, parsed.errors));
   // The CSV parser detects separators outside quoted cells. A cell's CRLF
   // must not turn an LF-delimited table's final terminator into an extra row.
   const newline = parsed.meta.linebreak;

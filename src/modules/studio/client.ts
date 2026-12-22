@@ -1406,10 +1406,11 @@ async function openDocument(id: string, asSource = false) {
             changed,
           );
         } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
           editorHost.append(
             node(
               "p",
-              `Table view unavailable: ${String(error)}. Original data is editable below.`,
+              `Table view unavailable: ${reason.replace(/\.$/, "")}. Original data is editable below.`,
               "surface-notice",
             ),
           );
@@ -1420,6 +1421,7 @@ async function openDocument(id: string, asSource = false) {
             active.archived,
             changed,
           );
+          sourceMode = true;
         }
       } else
         textEditor = sourceEditor(

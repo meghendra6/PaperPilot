@@ -1304,13 +1304,16 @@ Word, model providers and kernel languages remain separate evidence layers.
   Previous rows. The first sort may take a moment; the pages must then follow
   without a delay. Sort a column with `0.9`, `0.85`, `-2`, `-10`, `n/a` and an empty
   cell. The order must be empty, -10, -2, 0.85, 0.9, n/a.
-- Open a CSV file with 2,000 columns. The grid must show columns 1-200 and the
+- Open a CSV file with 1,500 columns. The grid must show columns 1-200 and the
   buttons Previous columns and Next columns. On a later column page, edit a cell,
   sort, filter by a value of another column page, and remove a column. Add a column;
   the last column page must open. A file with 200 columns must not show the buttons.
   Press Next columns with the keyboard up to the last page; the focus must move to
   Previous columns. In a wide JSONL file, enter invalid JSON, go to another column
   page and come back; the same cell must still have the red mark.
+- Open a CSV file with the line `"5" pipe",1` many times. The notice must be short and
+  name the first bad line; the line number must match source view. The button must say
+  Editor view. Correct the lines and press it; the table must open.
 
 Recorded local evidence on 2026-10-22: packaged browser DOCX editing and export;
 actual Codex proposal/review/apply with bold runs and an existing tracked insertion

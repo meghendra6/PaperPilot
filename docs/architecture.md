@@ -113,6 +113,9 @@ their file order. The grid keeps the row order of the current sort: changing the
 page and removing a row do not sort again. An edited row stays in its place until
 the grid is drawn again, for example on the next page. The grid shows at most 200
 columns at a time, because each cell is a text field. The filter reads all columns.
+A CSV or TSV file that the parser rejects opens in source view. The notice gives the
+first problem with its line in source view and the number of other problems. **Editor
+view** then tries the table again.
 The pinned editor build patch preserves both endnote export and the link button's
 accessible name across normal and headless selection updates.
 `docxPackage.ts` stands between stored DOCX bytes and SuperDoc. Before opening, it

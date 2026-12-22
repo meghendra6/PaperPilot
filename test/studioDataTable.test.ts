@@ -255,3 +255,52 @@ test("the sort order of mixed cells is consistent", () => {
   const expected = sortDataRows(table, [...all], 0, true);
   assert.deepEqual(sortDataRows(table, [...all].reverse(), 0, true), expected);
 });
+
+test("a malformed file names the first problem and only counts the others", () => {
+  const message = (name: string, source: string) => {
+    try {
+      parseDataTable(name, source);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    throw new Error("The file was accepted.");
+  };
+  const text = (line: string, others: string) =>
+    `Line ${line}: Trailing quote on quoted field is malformed.${others} Use source view to correct the file.`;
+  const bad = '"5" pipe",1\n';
+  assert.equal(message("a.csv", `x,y\n1,2\n${bad}`), text("3", ""));
+  assert.equal(
+    message("a.csv", `x,y\n${bad}3,4\n${bad}`),
+    text("2", " 1 more problem was found."),
+  );
+  assert.equal(
+    message("a.csv", `x,y\n${bad.repeat(100_000)}`),
+    text("2", " 99,999 more problems were found."),
+  );
+  // The number is the line in source view, also after line breaks in cells.
+  for (const newline of ["\n", "\r\n", "\r"])
+    for (const [name, delimiter] of [
+      ["a.csv", ","],
+      ["a.tsv", "\t"],
+    ]) {
+      const lines = [
+        `x${delimiter}y`,
+        `"two`,
+        `lines"${delimiter}1`,
+        "",
+        `1${delimiter}"5" pipe"`,
+      ];
+      assert.equal(
+        message(name, `\uFEFF${lines.join(newline)}${newline}`),
+        text("5", ""),
+      );
+    }
+  assert.equal(
+    message("a.csv", 'x\n1\n"open\n2\n'),
+    "Line 3: Quoted field unterminated. Use source view to correct the file.",
+  );
+  assert.match(
+    message("a.csv", `x\n${"1\n".repeat(1_500)}"open`),
+    /^Line 1,502: /,
+  );
+});
