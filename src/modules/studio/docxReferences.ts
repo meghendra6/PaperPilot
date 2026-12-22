@@ -11,6 +11,10 @@ type SourceInput = Parameters<
 type Source = ReturnType<
   Editor["doc"]["citations"]["sources"]["list"]
 >["items"][number];
+type Person = NonNullable<StudioReference["author"]>[number];
+type WordPerson = NonNullable<
+  NonNullable<SourceInput["fields"]>["authors"]
+>[number];
 
 const sourceTypes: Record<string, SourceInput["type"]> = {
   book: "book",
@@ -35,7 +39,45 @@ const fieldNames = {
   ISBN: "standardNumber",
 } as const;
 
-export function wordSource(record: StudioReference): SourceInput {
+/** "van der" + "Maaten", but "d'" + "Alembert" without a space. */
+const withParticle = (particle: string | undefined, name: string) =>
+  particle ? particle + (/['’-]$/.test(particle) ? "" : " ") + name : name;
+
+/**
+ * Word has only a last and a first name. The citation formatter finds the
+ * particles in both, and the suffix after the first name, again.
+ */
+function wordPerson(person: Person): WordPerson {
+  const { literal, family, given, suffix } = person;
+  const dropping = person["dropping-particle"];
+  if (literal) return { last: literal };
+  const last = withParticle(
+    person["non-dropping-particle"],
+    family || given || "",
+  );
+  if (!family || !given)
+    return {
+      last: withParticle(dropping, last) + (suffix ? ` ${suffix}` : ""),
+    };
+  return {
+    last,
+    first:
+      given + (dropping ? ` ${dropping}` : "") + (suffix ? `, ${suffix}` : ""),
+  };
+}
+
+/** Paper Pilot 1.0.3 and earlier dropped particles and suffixes. */
+function oldWordPerson(person: Person): WordPerson {
+  return {
+    last: person.literal || person.family || person.given || "",
+    ...(person.family && person.given ? { first: person.given } : {}),
+  };
+}
+
+export function wordSource(
+  record: StudioReference,
+  person = wordPerson,
+): SourceInput {
   validateReferences([record]);
   const fields: SourceInput["fields"] = {};
   for (const [csl, word] of Object.entries(fieldNames)) {
@@ -44,10 +86,7 @@ export function wordSource(record: StudioReference): SourceInput {
       fields[word] = String(value);
   }
   if (record.author?.length)
-    fields.authors = record.author.map((person) => ({
-      last: person.literal || person.family || person.given || "",
-      ...(person.family && person.given ? { first: person.given } : {}),
-    }));
+    fields.authors = record.author.map((entry) => person(entry));
   const year = record.issued?.["date-parts"]?.[0]?.[0];
   if (year !== undefined) fields.year = String(year);
   return { type: sourceTypes[record.type] ?? "misc", fields };
@@ -68,10 +107,10 @@ export function cslSource(
   for (const [csl, word] of Object.entries(fieldNames))
     if (source.fields[word]) record[csl] = source.fields[word];
   if (source.fields.authors?.length)
-    record.author = source.fields.authors.map((person) => ({
-      family: person.last,
-      ...(person.first ? { given: person.first } : {}),
-    }));
+    record.author = source.fields.authors.map((person) => {
+      const given = [person.first, person.middle].filter(Boolean).join(" ");
+      return { family: person.last, ...(given ? { given } : {}) };
+    });
   if (source.fields.year && /^\d{4}$/.test(source.fields.year))
     record.issued = { "date-parts": [[Number(source.fields.year)]] };
   return validateReferences([record])[0];
@@ -88,13 +127,32 @@ function requireSuccess(result: {
     );
 }
 
+const sameSource = (source: Source, input: SourceInput) =>
+  JSON.stringify(wordSource(cslSource(source))) === JSON.stringify(input);
+
+/** Restores the names that `oldWordPerson` shortened in a saved document. */
+export function repairWordNames(editor: Editor, records: StudioReference[]) {
+  const api = editor.doc.citations.sources;
+  for (const record of records) {
+    const authors = wordSource(record).fields?.authors;
+    const old = wordSource(record, oldWordPerson);
+    if (JSON.stringify(authors) === JSON.stringify(old.fields?.authors))
+      continue;
+    for (const source of api.list().items)
+      if (sameSource(source, old))
+        requireSuccess(
+          api.update({ target: source.address, patch: { authors } }),
+        );
+  }
+}
+
 export async function insertWordCitation(
   editor: Editor,
   records: StudioReference[],
 ) {
   if (!records.length || records.length > 30)
     throw new Error("Select between 1 and 30 references for a citation field.");
-  const inputs = records.map(wordSource);
+  const inputs = records.map((record) => wordSource(record));
   const selection = editor.state.selection;
   const position = selection.$from;
   let depth = position.depth;
@@ -123,15 +181,12 @@ export async function insertWordCitation(
   const api = editor.doc.citations;
   if (api.list().total >= 500)
     throw new Error("A draft supports up to 500 citation fields.");
+  repairWordNames(editor, records);
   const sourceIds: string[] = [];
   for (const input of inputs) {
     const prior = api.sources
       .list()
-      .items.find(
-        (source) =>
-          JSON.stringify(wordSource(cslSource(source))) ===
-          JSON.stringify(input),
-      );
+      .items.find((source) => sameSource(source, input));
     if (prior) {
       sourceIds.push(prior.sourceId);
       continue;

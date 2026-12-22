@@ -9,6 +9,8 @@ import {
 } from "./referenceContracts";
 export { validateReferences, type StudioReference } from "./referenceContracts";
 
+type Person = NonNullable<StudioReference["author"]>[number];
+
 /** Explicit input types prevent a pasted DOI/URL from becoming a network lookup. */
 export function parseReferences(
   name: string,
@@ -34,6 +36,23 @@ export function parseReferences(
   return validateReferences(records);
 }
 
+/**
+ * BibTeX has no field for the "van" of "Ludwig van", and Citation.js reads
+ * "al-Hassan" without its hyphen unless braces protect it.
+ */
+function bibtexPerson(person: Person): Person {
+  const { family, given } = person;
+  const particle = person["non-dropping-particle"];
+  const dropping = person["dropping-particle"];
+  return {
+    ...person,
+    ...(dropping && given ? { given: `${given} ${dropping}` } : {}),
+    ...(family && particle?.endsWith("-")
+      ? { family: `{${particle}${family}}`, "non-dropping-particle": undefined }
+      : {}),
+  };
+}
+
 export function referencesBibTeX(records: StudioReference[]) {
   validateReferences(records);
   const config = plugins.config.get("@bibtex");
@@ -42,7 +61,13 @@ export function referencesBibTeX(records: StudioReference[]) {
   try {
     config.format.useIdAsLabel = true;
     config.format.asciiOnly = false;
-    return new Cite(records).format("bibtex");
+    return new Cite(
+      records.map((record) => ({
+        ...record,
+        ...(record.author ? { author: record.author.map(bibtexPerson) } : {}),
+        ...(record.editor ? { editor: record.editor.map(bibtexPerson) } : {}),
+      })),
+    ).format("bibtex");
   } finally {
     config.format.useIdAsLabel = previous;
     config.format.asciiOnly = previousASCII;

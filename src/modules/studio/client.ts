@@ -38,7 +38,11 @@ import { TEXT_DOCUMENT } from "./aiContracts";
 import { newBoard } from "./board";
 import { boardEditor } from "./boardEditor";
 import { referencePanel } from "./referencePanel";
-import { insertWordCitation, refreshWordReferences } from "./docxReferences";
+import {
+  insertWordCitation,
+  refreshWordReferences,
+  repairWordNames,
+} from "./docxReferences";
 import type { CompileResult } from "./compiler";
 import { pdfPreview } from "./pdfPreview";
 import { MAX_BACKUP_TEXT } from "./backup";
@@ -794,7 +798,8 @@ const references = referencePanel(shell, {
       );
     await documentOperation(async () => {
       const engine = editor!.activeEditor!;
-      if (!bibliography) await insertWordCitation(engine, records);
+      if (bibliography) repairWordNames(engine, records);
+      else await insertWordCitation(engine, records);
       refreshWordReferences(engine, style, xml, bibliography);
       changed();
       await save();

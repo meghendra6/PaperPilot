@@ -165,8 +165,11 @@ BibTeX files. DOCX citation insertion uses SuperDoc's Word `CITATION` fields and
 bibliography sources. Explicit refresh applies CSL to all citation clusters in
 document order and updates a `BIBLIOGRAPHY` field, including numeric numbering.
 Supported source metadata and rendered field results round-trip through DOCX;
-refreshing in Word uses Word's style engine. Full metadata remains in the source
-reference file. Independent formatted-text insertion remains available, with
+refreshing in Word uses Word's style engine. Word stores a last and a first name
+only, so surname particles and suffixes are joined to them. Citing or refreshing
+restores the names of sources that version 1.0.3 and earlier stored without them,
+when the selected reference file has the same record. Full metadata remains in the
+source reference file. Independent formatted-text insertion remains available, with
 selection-only numbering. These are Word fields, not Zotero integration fields. The Kanban
 surface stores explicit card-to-document links and preserves unknown metadata;
 its graph visualizes those links, independently of research screening state.
