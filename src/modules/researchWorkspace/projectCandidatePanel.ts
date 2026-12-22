@@ -10,6 +10,7 @@ import { candidateBindingState } from "./persistence/candidates";
 import type { ResearchWorkspaceProjectDetails } from "./projectController";
 import {
   button,
+  logProjectError,
   reportSaveError,
   setMessage,
   textInput,
@@ -191,7 +192,7 @@ export function renderProjectCandidateInbox(
           sent();
           shown = { revision: saved.revision, note };
           // An older redraw that is under way would show the earlier note.
-          await refresh();
+          await refresh().catch(logProjectError);
           setMessage(root, "Candidate note saved.");
         } catch (error) {
           await reportSaveError(root, error, refresh);

@@ -669,6 +669,9 @@ test("nothing can be typed while the page is being replaced", async (t) => {
   view.type("Project name", "Beta");
   const pressed = view.press("Create empty project");
   assert.equal(view.find("Project name").readOnly, true);
+  view.win.answer = false;
+  assert.equal(view.closeButton(), true, "the project is not saved yet");
+  assert.match(view.takePrompts()[0], /the new project/);
   written.reject(new Error("Disk is full."));
   await pressed;
   assert.match(view.root().textContent, /Disk is full/);
@@ -709,4 +712,41 @@ test("a template form without its required text asks nothing", async (t) => {
   await view.press("Create project from template");
   assert.deepEqual(view.takePrompts(), []);
   assert.match(view.root().textContent, /Project description is required/);
+});
+
+test("a new project says why its analysis tools cannot open", async (t) => {
+  const view = await openWindow(t);
+  view.select(["C"]);
+  await view.press("Use Zotero selection");
+  const load = facade.loadResearchWorkspaceState;
+  let reads = 0;
+  t.mock.method(facade, "loadResearchWorkspaceState", async () => {
+    // The first read belongs to the PDFs of the selection.
+    if (reads++) throw new Error("State file is broken.");
+    return load();
+  });
+  await view.press("Create project with 1 paper");
+  assert.ok(view.onProject());
+  assert.match(view.root().textContent, /State file is broken/);
+});
+
+test("the tools are not drawn again in a window that closed meanwhile", async (t) => {
+  const view = await openWindow(t);
+  await view.openProject();
+  await view.openTools();
+  const read = Promise.withResolvers();
+  const load = facade.loadResearchWorkspaceState;
+  let asked = false;
+  t.mock.method(facade, "loadResearchWorkspaceState", async () => {
+    asked = true;
+    await read.promise;
+    return load();
+  });
+  void view.press("Open analysis tools").catch(() => undefined);
+  await view.until("state read", () => asked);
+  view.win.dispatchEvent(new view.win.Event("unload"));
+  const before = view.root().querySelector(".pprw-result");
+  read.resolve();
+  await delay(20);
+  assert.equal(view.root().querySelector(".pprw-result"), before);
 });

@@ -80,6 +80,8 @@ export interface ResearchWorkspaceViewOptions {
   projectQuestion?: string;
   /** Text the reader typed there before this render. It wins. */
   typedQuestion?: TypedQuestion;
+  /** The workspace state, when the caller has read it already. */
+  state?: Awaited<ReturnType<typeof loadResearchWorkspaceState>>;
   scopeLabel?: string;
   preloadedPaper?: ResearchWorkspacePaper;
   capturedPapers?: readonly ResearchWorkspacePaper[];
@@ -652,7 +654,7 @@ export async function renderResearchWorkspaceView(
   let paper: ResearchWorkspacePaper;
   let state: any;
   try {
-    state = await loadResearchWorkspaceState();
+    state = options.state ?? (await loadResearchWorkspaceState());
     paper =
       options.preloadedPaper ??
       (await loadResearchWorkspacePaper(
@@ -1384,8 +1386,9 @@ export async function renderResearchWorkspaceView(
     result.replaceChildren(...options.keep.result);
   const choosePaper = async (menu: HTMLSelectElement) => {
     // The tools are drawn again below. If that cannot work, they stay.
+    let state: ResearchWorkspaceViewOptions["state"];
     try {
-      await loadResearchWorkspaceState();
+      state = await loadResearchWorkspaceState();
     } catch (error) {
       if (!isCurrent(root, generation)) return;
       menu.value = paper.sourceID;
@@ -1422,6 +1425,7 @@ export async function renderResearchWorkspaceView(
     // drafts, the quiz session, and the last result stay as they are.
     void renderResearchWorkspaceView(root, item, {
       ...options,
+      state,
       preloadedPaper: chosen,
       keep: {
         synthesisQuestion: {

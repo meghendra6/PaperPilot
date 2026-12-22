@@ -48,8 +48,12 @@ export function heldText(field: TextField): string | undefined {
   return heldTexts.get(field);
 }
 
+/** Read-only fields whose text is not saved yet, see withTypingPaused. */
+const paused = new WeakSet<TextField>();
+
 export function isUnsavedText(field: TextField): boolean {
-  if (field.readOnly || field.dataset.discardable) return false;
+  if (field.dataset.discardable) return false;
+  if (field.readOnly && !paused.has(field)) return false;
   const text = field.value.trim();
   if (!text && field.dataset.suggestion) return false;
   return text !== field.defaultValue.trim() && text !== heldText(field)?.trim();
@@ -97,11 +101,17 @@ export async function withTypingPaused<T>(
   action: () => Promise<T>,
 ): Promise<T> {
   const fields = textFields(root).filter((field) => !field.readOnly);
-  for (const field of fields) field.readOnly = true;
+  for (const field of fields) {
+    field.readOnly = true;
+    paused.add(field);
+  }
   try {
     return await action();
   } finally {
-    for (const field of fields) field.readOnly = false;
+    for (const field of fields) {
+      field.readOnly = false;
+      paused.delete(field);
+    }
   }
 }
 

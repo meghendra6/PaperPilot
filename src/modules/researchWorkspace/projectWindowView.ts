@@ -677,19 +677,17 @@ async function renderProject(
     scopeLabel: string,
     question = details.project.researchQuestion,
   ) => {
+    const toolsOpen = () => activeOperationRoots.get(root) === operations;
+    // Drawing open tools again replaces their text. If the state cannot be
+    // read, they stay.
+    const state = toolsOpen() ? await loadResearchWorkspaceState() : undefined;
     // The refresh after a run ends keeps this analysis area, so it must not
     // drop an action that is still reading PDFs.
-    if (
-      !isCurrent(root, generation) &&
-      activeOperationRoots.get(root) !== operations
-    )
-      return false;
+    if (state ? !toolsOpen() : !isCurrent(root, generation)) return false;
     if (!papers.length)
       throw new Error(
         "No readable non-excluded PDF is available in this scope.",
       );
-    // The tools are drawn again below. If that cannot work, they stay.
-    await loadResearchWorkspaceState();
     // The render below keeps a typed question for Project synthesis.
     const typedQuestion = typedSynthesisQuestion(operations);
     if (
@@ -709,6 +707,7 @@ async function renderProject(
       projectID,
       projectQuestion: question,
       typedQuestion,
+      state,
       scopeLabel,
       recommendedCapabilityIDs: details.project.capabilityPresetIDs,
       // New artifacts unlock prerequisite-gated panels.
