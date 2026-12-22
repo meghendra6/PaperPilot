@@ -1,7 +1,9 @@
 import {
   createCriticalReadLocalizer,
+  describePriorWorkGap,
   getCriticalReadStepCopy,
 } from "./localization";
+import { getCriticalReadPriorWorkGap } from "./workflow";
 import type { CriticalReadState } from "./types";
 import type { DiscoveredPaper } from "../discovery/types";
 
@@ -26,7 +28,15 @@ export function buildCriticalReadReportMarkdown(params: {
       .split("\n")
       .map((line) => `  ${line}`)
       .join("\n")}`;
+  const priorWorkGap = getCriticalReadPriorWorkGap(params.state);
+  const gap = priorWorkGap
+    ? describePriorWorkGap(priorWorkGap, params.responseLanguage)
+    : undefined;
   const sections = params.state.steps.map((step) => {
+    const limitations = [
+      ...(gap && step.id > 3 ? [gap.statement] : []),
+      ...(step.output?.limitations ?? []),
+    ];
     const discovery = step.discovery;
     const discoveryPaper = (lane: string, paper: DiscoveredPaper) =>
       [
@@ -91,8 +101,8 @@ export function buildCriticalReadReportMarkdown(params: {
       step.output?.sourceLocators.length
         ? `### ${t("Source locations")}\n\n${bullets(step.output.sourceLocators)}`
         : undefined,
-      step.output?.limitations.length
-        ? `### ${t("Limits and uncertainty")}\n\n${bullets(step.output.limitations)}`
+      limitations.length
+        ? `### ${t("Limits and uncertainty")}\n\n${bullets(limitations)}`
         : undefined,
       step.output?.methodChecks?.length
         ? `### ${t("Method checks")}\n\n${step.output.methodChecks
@@ -133,6 +143,9 @@ export function buildCriticalReadReportMarkdown(params: {
             .join("\n")}`
         : undefined,
       discovered ? `### ${t("Discovery map")}\n\n${discovered}` : undefined,
+      gap && step.id === 3
+        ? `### ${t("Prior work")}\n\n${gap.statement} ${gap.consequence}`
+        : undefined,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -182,6 +195,7 @@ export function buildCriticalReadReportMarkdown(params: {
     t(
       "This report preserves the reader's independent judgments separately from Paper Pilot synthesis. Public-review insights are not used inside the seven-step analysis; a permitted reviewer perspective may appear afterward as a distinct section.",
     ),
+    gap ? `**${gap.statement}** ${gap.consequence}` : undefined,
     ...sections,
     reviewerPerspective,
   ]

@@ -278,6 +278,27 @@ test("a finished Critical Read step opens its result", () => {
   );
 });
 
+test("the pane records a failed prior-work search and follows engine changes at Step 3", () => {
+  assert.match(
+    readerPaneSource,
+    /const fail = abortController\.signal\.aborted\s*\? failCriticalReadStep\s*: failCriticalReadPriorWorkSearch;/,
+  );
+  // Step 3 must follow an engine or web-search change while it is on screen.
+  assert.match(
+    readerPaneSource,
+    /const refreshAfterEngineChange = async \(\) => \{[\s\S]{0,300}?renderRelatedState\(\);\s*renderCriticalRead\(\);/,
+  );
+  // Continuing while a search is being prepared must win over that search.
+  assert.match(
+    readerPaneSource,
+    /criticalReadDiscoveryAbortControllers\.get\(item\.id\)\?\.abort\(\);\s*setCriticalReadStateForItem\(continueWithoutPriorWork\(current\)\)/,
+  );
+  assert.match(
+    readerPaneSource,
+    /if \(!reserved && !abortController\.signal\.aborted\)/,
+  );
+});
+
 test("Clear cards confirms and persists, and tools expose their expanded state", () => {
   assert.match(
     readerPaneSource,

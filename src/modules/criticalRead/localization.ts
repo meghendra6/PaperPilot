@@ -1,6 +1,6 @@
 import { normalizeResponseLanguage } from "../translation/responseLanguage";
 import { CRITICAL_READ_STEP_DEFINITIONS } from "./workflow";
-import type { CriticalReadStepID } from "./types";
+import type { CriticalReadPriorWorkGap, CriticalReadStepID } from "./types";
 
 // Presentation-only copy. Never apply this dictionary to paper text, reader
 // input, or generated prose; stored workflow IDs and output enums stay stable.
@@ -227,6 +227,20 @@ const translations: Record<string, readonly [string, string]> = {
   "Discriminating test": ["설명들을 구별할 검증 실험", "区分不同解释的实验"],
   "Addressed by paper": ["논문에서 다룬 정도", "论文涉及程度"],
   "Discovery map": ["선행 연구 지도", "先前研究图谱"],
+  "Prior work": ["선행 연구", "先前研究"],
+  "Prior work was not searched.": [
+    "선행 연구를 검색하지 않았습니다.",
+    "未搜索先前研究。",
+  ],
+  "A prior-work search was tried but gave no verified result.": [
+    "선행 연구 검색을 시도했지만 검증된 결과를 얻지 못했습니다.",
+    "已尝试搜索先前研究，但未得到已验证的结果。",
+  ],
+  "This Critical Read has not checked the paper's novelty or its comparisons with earlier work.":
+    [
+      "이 비판적 읽기에서는 논문의 신규성이나 기존 연구와의 비교를 확인하지 않았습니다.",
+      "本次批判性阅读未核查论文的新颖性，也未核查其与已有研究的比较。",
+    ],
   "Publication class": ["출판 유형", "出版类型"],
   confidence: ["확신 수준", "置信程度"],
   Evidence: ["근거", "证据"],
@@ -486,6 +500,24 @@ export function createCriticalReadLocalizer(responseLanguage?: unknown) {
         ? String(values[key])
         : match,
     );
+  };
+}
+
+/** States the missing prior-work evidence, and what was therefore unchecked. */
+export function describePriorWorkGap(
+  gap: CriticalReadPriorWorkGap,
+  responseLanguage?: unknown,
+) {
+  const t = createCriticalReadLocalizer(responseLanguage);
+  return {
+    statement: t(
+      gap === "not_searched"
+        ? "Prior work was not searched."
+        : "A prior-work search was tried but gave no verified result.",
+    ),
+    consequence: t(
+      "This Critical Read has not checked the paper's novelty or its comparisons with earlier work.",
+    ),
   };
 }
 

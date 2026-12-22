@@ -1279,6 +1279,11 @@
   background: var(--pp-bg-primary);
 }
 
+/* Two buttons share the card and wrap onto two lines in a narrow pane. */
+.pp-critical-read__step > .pp-btn {
+  margin: 6px 6px 0 0;
+}
+
 .pp-critical-read__completed summary {
   cursor: pointer;
   font-weight: 600;
