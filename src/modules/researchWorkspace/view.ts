@@ -39,6 +39,15 @@ import {
   loadResearchWorkspacePaper,
   type ResearchWorkspacePaper,
 } from "./paperSource";
+import { confirmLoss } from "./runGuard";
+import {
+  markHeldByResult,
+  nameText,
+  neverAskAbout,
+  setSavedText,
+  unsavedTextFields,
+  unsavedTextNames,
+} from "./unsavedText";
 
 declare const Zotero: any;
 
@@ -67,7 +76,7 @@ export interface ResearchWorkspaceViewOptions {
   /** Prefills the synthesis question. */
   projectQuestion?: string;
   /** Text the reader typed there before this render. It wins. */
-  typedQuestion?: string;
+  typedQuestion?: TypedQuestion;
   scopeLabel?: string;
   preloadedPaper?: ResearchWorkspacePaper;
   capturedPapers?: readonly ResearchWorkspacePaper[];
@@ -82,8 +91,15 @@ export interface ResearchWorkspaceViewOptions {
   keep?: ResearchWorkspaceViewKeep;
 }
 
+/** A question for Project synthesis that is not the project's own question. */
+export interface TypedQuestion {
+  text: string;
+  /** True once a saved synthesis holds this question. */
+  saved: boolean;
+}
+
 interface ResearchWorkspaceViewKeep {
-  synthesisQuestion: string;
+  synthesisQuestion?: TypedQuestion;
   crossQuestion: string;
   crossAnswer: string;
   crossConfidence: string;
@@ -205,7 +221,7 @@ function input(doc: Document, placeholder: string, value = "") {
   const node = element(doc, "input", "pprw-input");
   node.type = "text";
   node.placeholder = placeholder;
-  node.value = value;
+  setSavedText(node, value);
   return node;
 }
 
@@ -675,6 +691,7 @@ export async function renderResearchWorkspaceView(
     doc,
     "Search concepts, symbols, sections, or exact identifiers",
   );
+  neverAskAbout(searchInput);
   const searchRow = row(doc);
   searchRow.append(
     searchInput,
@@ -848,7 +865,7 @@ export async function renderResearchWorkspaceView(
     "No cross-paper question yet.",
   );
   const crossAnswer = textarea(doc, "Cross-paper answer", 5);
-  crossAnswer.dataset.typedText = "your cross-paper answer";
+  nameText("your cross-paper answer", crossAnswer);
   const crossConfidence = element(doc, "input", "pprw-range");
   crossConfidence.type = "range";
   crossConfidence.min = "0";
@@ -870,15 +887,18 @@ export async function renderResearchWorkspaceView(
     "Ask a question to answer across the papers",
     3,
   );
-  synthesisQuestion.value =
-    options.keep?.synthesisQuestion ??
-    options.typedQuestion ??
-    options.projectQuestion ??
-    "";
-  synthesisQuestion.dataset.prefilled = options.projectQuestion ?? "";
-  // Text kept from the earlier render is still unsaved.
-  if (synthesisQuestion.value !== synthesisQuestion.dataset.prefilled)
-    synthesisQuestion.dataset.dirty = "true";
+  setSavedText(synthesisQuestion, options.projectQuestion ?? "");
+  synthesisQuestion.dataset.synthesisQuestion = "true";
+  nameText("your question for Project synthesis", synthesisQuestion);
+  // Text kept from the earlier render is still unsaved, unless a saved
+  // synthesis holds it.
+  const typedQuestion =
+    options.keep?.synthesisQuestion ?? options.typedQuestion;
+  if (typedQuestion && typedQuestion.text !== synthesisQuestion.value) {
+    synthesisQuestion.value = typedQuestion.text;
+    if (typedQuestion.saved) markHeldByResult(synthesisQuestion);
+    else synthesisQuestion.dataset.dirty = "true";
+  }
   const runMulti = (
     operation: ResearchWorkspaceMultiOperation,
     label: string,
@@ -980,6 +1000,8 @@ export async function renderResearchWorkspaceView(
           signal,
           onStatus,
         });
+        if (synthesisQuestion.value.trim() === question.trim())
+          markHeldByResult(synthesisQuestion);
         renderOutput(
           root,
           "Project synthesis",
@@ -1141,7 +1163,7 @@ export async function renderResearchWorkspaceView(
   ]);
   correctionStance.setAttribute("aria-label", "Corrected stance");
   const correctionReason = input(doc, "Why should this stance change?");
-  correctionReason.dataset.typedText = "your reason for a stance correction";
+  nameText("your reason for a stance correction", correctionReason);
   const analyzeCitationsButton = button(doc, "Analyze approved snippets", () =>
     guarded(
       root,
@@ -1363,7 +1385,16 @@ export async function renderResearchWorkspaceView(
     );
     const current = runtime.get(root);
     if (!chosen || !current || current.busy) return;
-    if (!confirmTypedTextLoss(root, "Choosing another paper", crossAnswer)) {
+    const unsavedText = unsavedTextNames(
+      unsavedTextFields(root, [crossAnswer, synthesisQuestion]),
+    );
+    if (
+      unsavedText.length &&
+      !confirmLoss(
+        { action: "Choosing another paper", unsavedText },
+        { win: doc.defaultView },
+      )
+    ) {
       paperChooser.value = paper.sourceID;
       return;
     }
@@ -1373,7 +1404,10 @@ export async function renderResearchWorkspaceView(
       ...options,
       preloadedPaper: chosen,
       keep: {
-        synthesisQuestion: synthesisQuestion.value,
+        synthesisQuestion: {
+          text: synthesisQuestion.value,
+          saved: synthesisQuestion.dataset.dirty === "saved",
+        },
         crossQuestion: crossQuestion.textContent ?? "",
         crossAnswer: crossAnswer.value,
         crossConfidence: crossConfidence.value,
@@ -1489,38 +1523,15 @@ export function isResearchWorkspaceViewRunning(root: HTMLElement): boolean {
 }
 
 /** The synthesis question the reader typed, if it is not the prefilled one. */
-export function typedSynthesisQuestion(root: HTMLElement): string | undefined {
-  const field = root.querySelector<HTMLTextAreaElement>(
-    "textarea[data-prefilled]",
-  );
-  return field?.value.trim() && field.value !== field.dataset.prefilled
-    ? field.value
-    : undefined;
-}
-
-/**
- * Asks before a new render drops an answer or a reason that the reader typed.
- * The synthesis question is not listed. A new analysis of the same project
- * keeps it, and a saved synthesis records it.
- */
-export function confirmTypedTextLoss(
+export function typedSynthesisQuestion(
   root: HTMLElement,
-  action: string,
-  kept?: HTMLElement,
-): boolean {
-  const lost = (
-    Array.from(root.querySelectorAll("[data-typed-text]")) as Array<
-      HTMLInputElement | HTMLTextAreaElement
-    >
-  )
-    .filter((field) => field !== kept && field.value.trim())
-    .map((field) => field.dataset.typedText);
-  if (!lost.length) return true;
-  return (
-    root.ownerDocument.defaultView?.confirm(
-      `${action} discards what you typed but did not submit: ${lost.join(" and ")}. Continue?`,
-    ) ?? false
+): (TypedQuestion & { field: HTMLTextAreaElement }) | undefined {
+  const field = root.querySelector<HTMLTextAreaElement>(
+    "textarea[data-synthesis-question]",
   );
+  return field?.value.trim() && field.value !== field.defaultValue
+    ? { text: field.value, saved: field.dataset.dirty === "saved", field }
+    : undefined;
 }
 
 /**

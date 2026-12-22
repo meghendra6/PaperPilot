@@ -19,6 +19,7 @@ import { wellFormedDocx } from "./docxPackage";
 import { omittedHistoryNotice, restoredHistoryNotice } from "./backup";
 import { referencePassages } from "./referenceEvidence";
 import { openVerifiedResearchWorkspaceEvidence } from "../researchWorkspace/evidenceNavigation";
+import { guardQuit } from "../ui/quitGuard";
 import {
   projectZoteroReferences,
   studioCitationStyles,
@@ -470,6 +471,14 @@ async function openStudioWindow(projectID: string) {
             );
         };
         win.addEventListener("close", close);
+        const releaseQuit = guardQuit({
+          win,
+          loss: () => ({
+            unsavedText: dirty
+              ? [`the open document in Studio for “${details.project.name}”`]
+              : [],
+          }),
+        });
         let stopping: Promise<void> | undefined;
         const stop = () => {
           if (stopping) return stopping;
@@ -479,6 +488,7 @@ async function openStudioWindow(projectID: string) {
           port?.close();
           win.clearTimeout(connectionTimer);
           win.removeEventListener("close", close);
+          releaseQuit();
           stopping = kernels.close();
           return stopping;
         };

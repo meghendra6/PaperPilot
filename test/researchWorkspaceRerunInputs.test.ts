@@ -520,9 +520,11 @@ test("typed answers and reasons are not dropped without a question", async (t) =
     ["All projects", "Opening all projects"],
   ]) {
     await press(label);
-    assert.equal(
-      window.prompts.pop(),
-      `${action} discards what you typed but did not submit: your cross-paper answer and your reason for a stance correction. Continue?`,
+    assert.match(
+      window.prompts.pop()!,
+      new RegExp(
+        `${action} discards text that you did not save: your cross-paper answer and your reason for a stance correction\\.`,
+      ),
     );
     assert.equal(
       window.message(),
@@ -541,9 +543,9 @@ test("typed answers and reasons are not dropped without a question", async (t) =
     chooser().dispatchEvent(new (window.Event as any)("change"));
   };
   choose();
-  assert.equal(
-    window.prompts.pop(),
-    "Choosing another paper discards what you typed but did not submit: your reason for a stance correction. Continue?",
+  assert.match(
+    window.prompts.pop()!,
+    /Choosing another paper discards text that you did not save: your reason for a stance correction\./,
   );
   assert.equal(chooser().value, window.papers[0].sourceID);
   assert.equal(reason().value, "The sentence is about another method.");

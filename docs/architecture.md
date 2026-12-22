@@ -481,6 +481,20 @@ for a multi-selection. `projectSurfaceState.ts` keeps unsaved panel choices,
 focus, and the open tab across a project rebuild, and the analysis panel stays
 in its tab panel while a tool runs.
 
+`unsavedText.ts` decides which text is unsaved. The `defaultValue` of a text
+field holds its saved text, and a field counts as unsaved while its text
+differs. Create fields with `textInput` or `textArea`, or fill them with
+`setSavedText`; name them with `nameText`; and call the result of
+`trackSentText` after a save succeeded and before the page is drawn again.
+Leaving a project, replacing the home, using a new selection, and closing the
+window then ask one question that names the text and a running analysis
+(`confirmLeaving`, `runGuard.ts`). The question belongs to the reader's action,
+not to `renderProject`, because a save also draws the page again. Quitting
+Zotero sends no `close` event to a window, so `ui/quitGuard.ts` observes
+`quit-application-requested` for all Research Workspace and Studio windows. A
+restart that Zotero starts from its settings, a plugin update, and a forced
+quit do not send that notification, so they ask nothing.
+
 The window loads `researchWorkspaceWindow.css` after `zoteroPane.css`. Every
 rule in it is scoped to `.pprw-window`. The item pane renders the same analysis
 view with the shared `zoteroPane.css` rules only, including the tool

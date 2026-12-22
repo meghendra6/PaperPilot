@@ -7,7 +7,7 @@ import * as surface from "../src/modules/researchWorkspace/projectSurfaceShared"
 
 const project = { projectID: "project-delete-test", name: "Review project" };
 
-function setup(t: TestContext, confirmed = true, released = true) {
+function setup(t: TestContext, confirmed = true, running = false) {
   const events: string[] = [];
   const root = {
     ownerDocument: {
@@ -31,9 +31,9 @@ function setup(t: TestContext, confirmed = true, released = true) {
       },
     },
   } as unknown as HTMLElement;
-  t.mock.method(surface, "releaseOperations", () => {
-    events.push("release");
-    return released;
+  t.mock.method(surface, "hasRunningOperation", () => running);
+  t.mock.method(surface, "disposeOperations", () => {
+    events.push("dispose");
   });
   t.mock.method(
     surface,
@@ -57,13 +57,33 @@ test("project deletion cancellation leaves operations and project intact", async
   assert.deepEqual(events, ["confirm"]);
 });
 
-test("keeping a running analysis cancels project deletion", async (t) => {
-  const { root, events, renderHome } = setup(t, true, false);
-  t.mock.method(facade, "deleteResearchWorkspaceProject", () =>
-    assert.fail("a retained analysis must prevent deletion"),
-  );
+test("a running analysis stops before the deletion, which waits for it", async (t) => {
+  const { root, events, renderHome } = setup(t, true, true);
+  t.mock.method(facade, "deleteResearchWorkspaceProject", async () => {
+    events.push("delete");
+  });
   await deleteProjectFromSurface(root, project, renderHome);
-  assert.deepEqual(events, ["confirm", "release"]);
+  assert.deepEqual(events.slice(0, 4), [
+    "confirm",
+    "info: Deleting “Review project”…",
+    "dispose",
+    "delete",
+  ]);
+});
+
+test("a failed deletion draws the project again when its analysis was stopped", async (t) => {
+  const { root, events, renderHome } = setup(t, true, true);
+  t.mock.method(surface, "describePageLoss", () => "");
+  t.mock.method(facade, "deleteResearchWorkspaceProject", async () => {
+    throw new Error("A Studio process could not be stopped.");
+  });
+  await assert.rejects(
+    deleteProjectFromSurface(root, project, renderHome, async () => {
+      events.push("redraw");
+    }),
+    /could not be stopped/,
+  );
+  assert.deepEqual(events.slice(-2), ["dispose", "redraw"]);
 });
 
 test("project deletion waits for cleanup before navigation and success", async (t) => {
@@ -84,13 +104,13 @@ test("project deletion waits for cleanup before navigation and success", async (
   const deleting = deleteProjectFromSurface(root, project, renderHome);
   assert.deepEqual(events, [
     "confirm",
-    "release",
     "info: Deleting “Review project”…",
     "delete",
   ]);
   finishCleanup();
   await deleting;
-  assert.deepEqual(events.slice(-2), [
+  assert.deepEqual(events.slice(-3), [
+    "dispose",
     "home",
     "success: Deleted “Review project”.",
   ]);
@@ -106,9 +126,5 @@ test("failed project cleanup propagates to the surface error handler without suc
     deleteProjectFromSurface(root, project, renderHome),
     failure,
   );
-  assert.deepEqual(events, [
-    "confirm",
-    "release",
-    "info: Deleting “Review project”…",
-  ]);
+  assert.deepEqual(events, ["confirm", "info: Deleting “Review project”…"]);
 });

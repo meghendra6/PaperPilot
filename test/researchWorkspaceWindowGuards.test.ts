@@ -181,7 +181,7 @@ test("changing the single-paper choice keeps multi-paper work", () => {
     /if \(!chosen \|\| !current \|\| current\.busy\) return;/,
   );
   for (const kept of [
-    "synthesisQuestion: synthesisQuestion.value",
+    "text: synthesisQuestion.value",
     "crossAnswer: crossAnswer.value",
     "crossSessionID: current.crossSessionID",
     "crossSessionRevision: current.crossSessionRevision",
@@ -191,7 +191,7 @@ test("changing the single-paper choice keeps multi-paper work", () => {
   assert.match(view, /\.\.\.\(options\.keep\?\.session \?\? \{\}\),/);
   assert.match(
     view,
-    /options\.keep\?\.synthesisQuestion \?\?\s*options\.typedQuestion \?\?\s*options\.projectQuestion/,
+    /options\.keep\?\.synthesisQuestion \?\?\s*options\.typedQuestion/,
   );
 });
 

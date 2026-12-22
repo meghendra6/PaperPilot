@@ -14,6 +14,7 @@ import {
   textInput,
   type ProjectNavigation,
 } from "./projectSurfaceShared";
+import { neverAskAbout } from "./unsavedText";
 import type {
   ResearchWorkspaceZoteroSyncPreview,
   ResearchWorkspaceZoteroSyncReceiptFile,
@@ -125,6 +126,8 @@ export function renderZoteroSyncPreview(
   tokenDisplay.readOnly = true;
   tokenDisplay.setAttribute("aria-label", "Preview-bound approval token");
   const tokenInput = textInput(doc, "Enter the exact approval token");
+  // A copy of the text above it.
+  neverAskAbout(tokenInput);
   tokenInput.setAttribute(
     "aria-label",
     "Enter the preview-bound approval token",

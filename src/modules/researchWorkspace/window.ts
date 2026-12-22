@@ -20,19 +20,20 @@ import {
   renderResearchWorkspaceProjectSurface,
 } from "./projectWindowView";
 import {
+  confirmLeaving,
   hasRunningOperation,
   loadSelectionPapers,
-  releaseOperations,
   setMessage,
   surfaceSelections,
 } from "./projectSurfaceShared";
-import { confirmCancelRunningAnalysis } from "./runGuard";
 import { planResearchWorkspaceSelectionOffer } from "./selectionOffer";
 import {
   researchWorkspaceSurfaceActivity,
   runResearchWorkspaceSurfaceAction,
 } from "./surfaceAction";
 import { element } from "./dom";
+import { unsavedTextFields, unsavedTextNames } from "./unsavedText";
+import { guardQuit } from "../ui/quitGuard";
 import { pluginStylesheetURL } from "../../utils/stylesheet";
 import { throwIfPDFReadAborted } from "../tools/pdfReadDeadline";
 
@@ -104,13 +105,13 @@ function windowBody(doc: Document) {
 }
 
 /**
- * Releases the analysis area of the current window body before the body is
- * replaced. Returns false when the reader keeps a running analysis.
+ * Releases the current window body before it is replaced. Returns false when
+ * the reader keeps a running analysis or unsaved text.
  */
 function releaseWindowBody(doc: Document, action: string) {
   const body = windowBody(doc);
   if (!body) return true;
-  if (!releaseOperations(body, action)) return false;
+  if (!confirmLeaving(body, action)) return false;
   disposeResearchWorkspaceProjectSurface(body);
   return true;
 }
@@ -279,21 +280,37 @@ async function initializeResearchWorkspaceDialog(
 
 /**
  * Asks before a window-manager close cancels a running analysis (spec
- * §12.3). Programmatic closes during shutdown do not fire this event.
+ * §12.3) or drops unsaved text. Programmatic closes during shutdown do not
+ * fire this event, and quitting Zotero does not either (ui/quitGuard.ts).
  */
 function installCloseGuard(dialog: DialogHelper) {
   const win = dialog.window;
   win.addEventListener("close", (event: Event) => {
     const body = windowBody(win.document);
-    if (!body || !hasRunningOperation(body)) return;
     if (
-      !confirmCancelRunningAnalysis(
-        { action: "Closing the window", closing: true },
-        { win },
-      )
-    ) {
+      body &&
+      !confirmLeaving(body, "Closing the Research Workspace", {
+        closing: "window",
+      })
+    )
       event.preventDefault();
-    }
+  });
+  const release = guardQuit({
+    win,
+    loss: () => {
+      const body = windowBody(win.document);
+      return {
+        unsavedText: body ? unsavedTextNames(unsavedTextFields(body)) : [],
+        running: Boolean(body && hasRunningOperation(body)),
+      };
+    },
+  });
+  // The close button sends no "beforeunload" event, and another window can
+  // still stop a quit after that event. Only "unload" means the window goes.
+  win.addEventListener("unload", () => {
+    release();
+    const body = windowBody(win.document);
+    if (body) disposeResearchWorkspaceProjectSurface(body);
   });
 }
 
@@ -348,11 +365,7 @@ function adoptSelection(
  * checkboxes and menus are quick to redo and do not hold the view.
  */
 function hasUnsavedEdits(body: HTMLElement) {
-  return Boolean(
-    body.querySelector(
-      "textarea[data-dirty='true'], input[type='text'][data-dirty='true']",
-    ),
-  );
+  return unsavedTextFields(body).length > 0;
 }
 
 /**
@@ -427,7 +440,7 @@ async function bringSelectionIntoWindow(
         ? "An analysis is running here, so this view stays until you choose."
         : activity
           ? `“${activity.label ?? "An action"}” is still running here, so this view stays until you choose.`
-          : "This view has unsaved changes, so it stays until you choose.",
+          : "This view has unsaved text, so it stays until you choose.",
     });
     return;
   }
@@ -602,10 +615,6 @@ async function createResearchWorkspaceDialog(
         void initializeResearchWorkspaceDialog(dialog, latest).catch((error) =>
           Zotero.logError?.(error),
         );
-      },
-      beforeUnloadCallback: () => {
-        const body = dialog.window.document.getElementById(WINDOW_BODY_ID);
-        if (body) disposeResearchWorkspaceProjectSurface(body as HTMLElement);
       },
       unloadCallback: () => {
         if (addon.data.dialog === dialog) {

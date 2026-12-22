@@ -29,6 +29,25 @@ function isToggle(node: HTMLElement) {
   return node.tagName === "INPUT" && (type === "checkbox" || type === "radio");
 }
 
+/** The heading without its "Recommended" badge, which a save can add. */
+function headingText(heading: Element | null | undefined) {
+  return (Array.from(heading?.childNodes ?? []) as Node[])
+    .filter((node) => node.nodeType === 3)
+    .map((node) => node.textContent ?? "")
+    .join("")
+    .trim();
+}
+
+/** True for a text field that was edited back to its saved text. */
+function holdsSavedText(node: HTMLElement) {
+  const field = node as HTMLInputElement;
+  return (
+    (node.tagName === "TEXTAREA" || field.type === "text") &&
+    node.dataset.dirty === "true" &&
+    field.value === field.defaultValue
+  );
+}
+
 interface KeyedControl {
   node: HTMLElement;
   key: string;
@@ -39,14 +58,14 @@ interface KeyedControl {
  * Panel controls with a stable key: panel heading, tag, and label, plus
  * the position among equal keys (one "Record decision" per paper row).
  */
-function keyedControls(root: HTMLElement, operations: HTMLElement) {
+function keyedControls(root: HTMLElement, operations?: HTMLElement) {
   const counts = new Map<string, number>();
   const controls: KeyedControl[] = [];
   const nodes = Array.from(
     root.querySelectorAll("button, input, textarea, select, summary"),
   ) as HTMLElement[];
   for (const node of nodes) {
-    if (operations.contains(node)) continue;
+    if (operations?.contains(node)) continue;
     // A source control carries a stable key of source ID and purpose.
     if (node.dataset.restoreKey) {
       controls.push({ node, key: `key:${node.dataset.restoreKey}`, index: 0 });
@@ -64,8 +83,7 @@ function keyedControls(root: HTMLElement, operations: HTMLElement) {
     // Saved results repeat the same labels, so each one is its own scope.
     const heading =
       node.closest<HTMLElement>("[data-restore-scope]")?.dataset.restoreScope ??
-      node.closest("section")?.querySelector("h3, h2")?.textContent?.trim() ??
-      "";
+      headingText(node.closest("section")?.querySelector("h3, h2"));
     const key = `${heading}|${node.tagName}|${label}`;
     const index = counts.get(key) ?? 0;
     counts.set(key, index + 1);
@@ -76,7 +94,7 @@ function keyedControls(root: HTMLElement, operations: HTMLElement) {
 
 export function captureSurfaceState(
   root: HTMLElement,
-  operations: HTMLElement,
+  operations?: HTMLElement,
 ) {
   const active = root.ownerDocument.activeElement;
   const controls = keyedControls(root, operations);
@@ -91,7 +109,7 @@ export function captureSurfaceState(
       selectionEnd: field?.selectionEnd ?? null,
     },
     focusWasInPanels: Boolean(
-      active && root.contains(active) && !operations.contains(active),
+      active && root.contains(active) && !operations?.contains(active),
     ),
     sections: controls
       .filter((entry) => entry.node.tagName === "SUMMARY")
@@ -104,7 +122,8 @@ export function captureSurfaceState(
       .filter(
         (entry) =>
           Boolean(entry.node.dataset.dirty) &&
-          (entry.node as HTMLInputElement).type !== "file",
+          (entry.node as HTMLInputElement).type !== "file" &&
+          !holdsSavedText(entry.node),
       )
       .map((entry) => ({
         key: entry.key,
@@ -125,10 +144,10 @@ function openEnclosingDetails(node: HTMLElement) {
 
 export function restoreSurfaceState(
   root: HTMLElement,
-  operations: HTMLElement,
+  operations: HTMLElement | undefined,
   state: ReturnType<typeof captureSurfaceState>,
 ) {
-  const controls = keyedControls(root, operations);
+  let controls = keyedControls(root, operations);
   const find = (key: string, index: number) =>
     controls.find((entry) => entry.key === key && entry.index === index)?.node;
   for (const section of state.sections) {
@@ -161,11 +180,14 @@ export function restoreSurfaceState(
       )
         continue;
       select.value = entry.value;
-      // Filters render their result in the change handler, which has no
-      // side effects, so it runs again for the restored value.
+      // Filters and the template menu draw their result in the change
+      // handler, which has no side effects, so it runs again for the restored
+      // value. It can replace controls that are restored next.
       const EventClass = root.ownerDocument.defaultView?.Event;
-      if (select.dataset.restoreRefresh === "true" && EventClass)
+      if (select.dataset.restoreRefresh === "true" && EventClass) {
         select.dispatchEvent(new EventClass("change"));
+        controls = keyedControls(root, operations);
+      }
     } else {
       if (node.value === entry.value) continue;
       node.value = entry.value;

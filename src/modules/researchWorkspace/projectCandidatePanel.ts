@@ -15,6 +15,7 @@ import {
   textInput,
   warnRunningAnalysis,
 } from "./projectSurfaceShared";
+import { nameText, trackSentText } from "./unsavedText";
 
 export function renderProjectCandidateInbox(
   doc: Document,
@@ -56,13 +57,16 @@ export function renderProjectCandidateInbox(
   const doi = textInput(doc, "DOI (optional)");
   const url = textInput(doc, "Discovery URL (optional)");
   const note = textInput(doc, "Why is this paper useful? (optional)");
+  nameText("the new candidate", title, doi, url, note);
   panel.append(
     title,
     doi,
     url,
     note,
     button(doc, "Save candidate", async () => {
-      await addResearchWorkspaceCandidate({
+      const typedNote = note.value.trim();
+      const saved = trackSentText(title, doi, url, note);
+      const candidate = await addResearchWorkspaceCandidate({
         projectID: details.project.projectID,
         metadata: {
           title: title.value.trim(),
@@ -73,8 +77,18 @@ export function renderProjectCandidateInbox(
           kind: "manual",
           ...(url.value.trim() ? { url: url.value.trim() } : {}),
         },
-        userNote: note.value,
+        userNote: typedNote,
       });
+      // Saving a candidate that is already in the inbox changes nothing.
+      if (typedNote && typedNote !== candidate.userNote) {
+        setMessage(
+          root,
+          `“${candidate.metadata.title}” is already in the inbox, so this note was not saved. Put the note in its row below and choose Save note.`,
+          "warning",
+        );
+        return;
+      }
+      saved();
       await refresh();
     }),
   );
@@ -124,6 +138,7 @@ export function renderProjectCandidateInbox(
       `Review note for ${candidate.metadata.title}`,
       candidate.userNote ?? "",
     );
+    nameText("a candidate note", userNote);
     let shown = {
       revision: candidatesRevision,
       note: candidate.userNote ?? "",
@@ -133,12 +148,14 @@ export function renderProjectCandidateInbox(
       button(doc, "Save note", async () => {
         try {
           const note = userNote.value.trim();
+          const sent = trackSentText(userNote);
           const saved = await updateResearchWorkspaceCandidateNote({
             projectID: details.project.projectID,
             candidateID: candidate.candidateID,
             shown,
             userNote: note,
           });
+          sent();
           shown = { revision: saved.revision, note };
           setMessage(root, "Candidate note saved.");
         } catch (error) {

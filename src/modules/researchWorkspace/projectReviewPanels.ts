@@ -50,6 +50,17 @@ import {
   buildResearchWorkspaceScreeningLog,
   currentScreeningEvent,
 } from "./screeningLog";
+import {
+  isUnsavedText,
+  markHeldByResult,
+  nameText,
+  setSavedText,
+  trackSentText,
+} from "./unsavedText";
+
+/** How much of a draft a citation health checklist stores. */
+const SAVED_DRAFT_CHARACTERS = 16_000;
+
 export function renderCitationHealthPanel(
   doc: Document,
   root: HTMLElement,
@@ -99,6 +110,9 @@ export function renderCitationHealthPanel(
     doc,
     "Optional imported or pasted draft text. Only a bounded fingerprint and bounded excerpt are saved.",
   );
+  nameText("the draft name", draftName);
+  nameText("the draft text", draftText);
+  let importedText: string | undefined;
   const draftFile = element(doc, "input", "pprw-input");
   draftFile.type = "file";
   draftFile.accept = ".txt,.md,.markdown,text/plain,text/markdown";
@@ -107,11 +121,23 @@ export function renderCitationHealthPanel(
     void (async () => {
       const file = draftFile.files?.[0];
       if (!file) return;
+      if (
+        isUnsavedText(draftText) &&
+        draftText.value !== importedText &&
+        !doc.defaultView?.confirm(
+          `Importing “${file.name}” replaces the text in the draft field, which is not saved. Continue?`,
+        )
+      ) {
+        // The same file can then be chosen again.
+        draftFile.value = "";
+        return;
+      }
       try {
         // Bound the UI read as defense in depth. The report builder applies a
         // second, smaller source and persisted-excerpt bound.
         draftText.value = await file.slice(0, 500_000).text();
         draftName.value = file.name;
+        importedText = draftText.value;
         // No input event marks a text that was not typed.
         draftText.dataset.dirty = draftName.dataset.dirty = "true";
         setMessage(
@@ -143,6 +169,7 @@ export function renderCitationHealthPanel(
     async () => {
       try {
         setMessage(root, "Building the local citation health checklist…");
+        const sent = { name: draftName.value, text: draftText.value };
         await runResearchWorkspaceCitationHealth({
           projectID: details.project.projectID,
           ...(draftText.value.trim()
@@ -157,20 +184,21 @@ export function renderCitationHealthPanel(
             : {}),
           onStatus: (status) => setMessage(root, status),
         });
+        // The checklist holds this draft now, so no question is asked for it.
+        // Text typed while the checklist was built stays unsaved.
+        if (
+          sent.text.trim() &&
+          sent.text.length <= SAVED_DRAFT_CHARACTERS &&
+          draftText.value === sent.text &&
+          draftName.value === sent.name
+        )
+          markHeldByResult(draftText, draftName);
         await navigation.renderProject(
           root,
           details.project.projectID,
           capturedPapers,
           generation,
         );
-        // The checklist holds this draft now, so the window is not held for it.
-        if (draftText.value.trim() && draftText.value.length <= 16_000)
-          for (const field of Array.from(
-            root.querySelectorAll<HTMLElement>(
-              ".pprw-citation-health-panel textarea, .pprw-citation-health-panel input[type='text']",
-            ),
-          ) as HTMLElement[])
-            if (field.dataset.dirty) field.dataset.dirty = "saved";
       } catch (error) {
         setMessage(
           root,
@@ -635,7 +663,11 @@ export function renderContradictionGapPanel(
       option.selected = value === effective;
       classification.append(option);
     }
+    // The list order can change, so each choice belongs to its comparison.
+    classification.dataset.restoreKey = `comparison:${relationship.relationshipID}:classification`;
     const reason = textInput(doc, "Reason required for reclassify or dismiss");
+    reason.dataset.restoreKey = `comparison:${relationship.relationshipID}:reason`;
+    nameText("the reason for a comparison", reason);
     let submissionID: string | undefined;
     const resetSubmission = () => {
       submissionID = undefined;
@@ -648,6 +680,7 @@ export function renderContradictionGapPanel(
         .slice(2, 10)}`;
       try {
         setMessage(root, `Saving ${action} review…`);
+        const sent = trackSentText(reason);
         await reviewResearchWorkspaceContradictionGap({
           projectID: details.project.projectID,
           artifactID: latest.artifactID,
@@ -663,6 +696,7 @@ export function renderContradictionGapPanel(
           submissionID,
           expectedDashboardRevision: dashboard.revision,
         });
+        sent();
         await navigation.renderProject(
           root,
           details.project.projectID,
@@ -755,9 +789,13 @@ export function renderScreeningLog(
     "textarea",
     "pprw-input pprw-screening-textarea",
   );
-  inclusion.value = (details.project.scope?.inclusionCriteria ?? [])
-    .map((criterion) => criterion.text)
-    .join("\n");
+  setSavedText(
+    inclusion,
+    (details.project.scope?.inclusionCriteria ?? [])
+      .map((criterion) => criterion.text)
+      .join("\n"),
+  );
+  nameText("the inclusion criteria", inclusion);
   inclusion.setAttribute("aria-label", "Inclusion criteria, one per line");
   inclusionLabel.append(inclusion);
   const exclusionLabel = element(doc, "label", "pprw-field");
@@ -767,9 +805,13 @@ export function renderScreeningLog(
     "textarea",
     "pprw-input pprw-screening-textarea",
   );
-  exclusion.value = (details.project.scope?.exclusionCriteria ?? [])
-    .map((criterion) => criterion.text)
-    .join("\n");
+  setSavedText(
+    exclusion,
+    (details.project.scope?.exclusionCriteria ?? [])
+      .map((criterion) => criterion.text)
+      .join("\n"),
+  );
+  nameText("the exclusion criteria", exclusion);
   exclusion.setAttribute("aria-label", "Exclusion criteria, one per line");
   exclusionLabel.append(exclusion);
   protocolForm.append(inclusionLabel, exclusionLabel);
@@ -778,11 +820,13 @@ export function renderScreeningLog(
     button(doc, "Save screening protocol", async () => {
       try {
         setMessage(root, "Saving screening protocol…");
+        const sent = trackSentText(inclusion, exclusion);
         const { project } = await updateResearchWorkspaceScreeningProtocol({
           shown: details,
           inclusionCriteria: inclusion.value.split(/\r?\n/),
           exclusionCriteria: exclusion.value.split(/\r?\n/),
         });
+        sent();
         await redraw();
         if (
           JSON.stringify(project.scope) !==
@@ -968,6 +1012,8 @@ export function renderScreeningLog(
     const note = textInput(doc, "Optional reviewer note", current?.note ?? "");
     note.setAttribute("aria-label", `Reviewer note for ${rowView.title}`);
     note.dataset.restoreKey = restoreKey("note");
+    nameText("a screening reason", reason);
+    nameText("a screening note", note);
     let submissionID: string | undefined;
     const recordButton = button(
       doc,
@@ -978,6 +1024,7 @@ export function renderScreeningLog(
             .toString(36)
             .slice(2, 10)}`;
           setMessage(root, `Recording decision for ${rowView.title}…`);
+          const sent = trackSentText(reason, note);
           await recordResearchWorkspaceScreeningDecision({
             shown: details,
             sourceID: rowView.sourceID,
@@ -1006,6 +1053,7 @@ export function renderScreeningLog(
             submissionID,
           });
           submissionID = undefined;
+          sent();
           await redraw();
           if (
             isResearchWorkspaceMemberExcluded(member) !==

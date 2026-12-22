@@ -1,6 +1,7 @@
 /**
- * Explicit choice before an action disposes a running Research Workspace
- * analysis. Spec §12.3 forbids silent cancellation and silent orphaning.
+ * Explicit choice before an action cancels a running Research Workspace
+ * analysis or drops typed text. Spec §12.3 forbids silent cancellation and
+ * silent orphaning. One question covers both losses.
  */
 
 export interface RunGuardPromptService {
@@ -21,35 +22,64 @@ export interface RunGuardPromptService {
   BUTTON_POS_1_DEFAULT?: number;
 }
 
-export interface RunGuardRequest {
+export interface LossRequest {
   /** What the reader asked for, e.g. "Opening all projects". */
   action: string;
-  /** True when the window itself is closing. */
-  closing?: boolean;
+  /** Set when the window itself, or all of Zotero, is closing. */
+  closing?: "window" | "zotero";
+  /** True when an analysis would be cancelled. */
+  running?: boolean;
+  /** What the unsaved text is, e.g. "the research question". */
+  unsavedText?: readonly string[];
 }
 
-export interface RunGuardCopy {
+export interface LossCopy {
   title: string;
   message: string;
-  cancelLabel: string;
+  continueLabel: string;
   keepLabel: string;
 }
 
-export function describeRunGuard(request: RunGuardRequest): RunGuardCopy {
-  return request.closing
-    ? {
-        title: "Cancel the running analysis?",
-        message:
-          "Closing the Research Workspace cancels the analysis that is running. Results that were already saved stay in the project.",
-        cancelLabel: "Cancel run and close",
-        keepLabel: "Keep window open",
-      }
-    : {
-        title: "Cancel the running analysis?",
-        message: `${request.action} cancels the analysis that is running in this window. Results that were already saved stay in the project.`,
-        cancelLabel: "Cancel run and continue",
-        keepLabel: "Keep running",
-      };
+/** "A", "A and B", or "A, B, and C". */
+export function joinNames(names: readonly string[]): string {
+  if (names.length < 3) return names.join(" and ");
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+}
+
+const SAVED_RESULTS_STAY =
+  "Results that were already saved stay in the project.";
+
+export function describeLoss(request: LossRequest): LossCopy {
+  const { action, closing, running, unsavedText = [] } = request;
+  const next =
+    closing === "window" ? "close" : closing === "zotero" ? "quit" : "continue";
+  const stay =
+    closing === "window"
+      ? "Keep window open"
+      : closing === "zotero"
+        ? "Keep Zotero open"
+        : undefined;
+  const text = `discards text that you did not save: ${joinNames(unsavedText)}.`;
+  const run = `cancels the analysis that is running${closing ? "" : " in this window"}`;
+  if (!unsavedText.length)
+    return {
+      title: "Cancel the running analysis?",
+      message: `${action} ${run}. ${SAVED_RESULTS_STAY}`,
+      continueLabel: `Cancel run and ${next}`,
+      keepLabel: stay ?? "Keep running",
+    };
+  return {
+    title: running
+      ? "Cancel the running analysis and discard unsaved text?"
+      : "Discard unsaved text?",
+    message: running
+      ? `${action} ${run} and ${text} ${SAVED_RESULTS_STAY}`
+      : `${action} ${text}`,
+    continueLabel: running
+      ? `Cancel run, discard, and ${next}`
+      : `Discard and ${next}`,
+    keepLabel: stay ?? (running ? "Stay here" : "Keep my text"),
+  };
 }
 
 function defaultPromptService(): RunGuardPromptService | undefined {
@@ -58,18 +88,18 @@ function defaultPromptService(): RunGuardPromptService | undefined {
 }
 
 /**
- * Returns true only when the reader explicitly chose to cancel the run.
- * Dismissing the dialog keeps the run, because confirmEx reports a window
- * close as the second button.
+ * Returns true only when the reader explicitly accepted the loss. Dismissing
+ * the dialog keeps everything, because confirmEx reports a window close as
+ * the second button.
  */
-export function confirmCancelRunningAnalysis(
-  request: RunGuardRequest,
+export function confirmLoss(
+  request: LossRequest,
   options: {
     win?: { confirm?: (message: string) => boolean } | null;
     prompt?: RunGuardPromptService;
   } = {},
 ): boolean {
-  const copy = describeRunGuard(request);
+  const copy = describeLoss(request);
   const prompt = options.prompt ?? defaultPromptService();
   if (typeof prompt?.confirmEx === "function") {
     try {
@@ -83,7 +113,7 @@ export function confirmCancelRunningAnalysis(
         copy.title,
         copy.message,
         flags,
-        copy.cancelLabel,
+        copy.continueLabel,
         copy.keepLabel,
         null,
         null,
@@ -96,7 +126,7 @@ export function confirmCancelRunningAnalysis(
   }
   if (typeof options.win?.confirm === "function") {
     return options.win.confirm(
-      `${copy.title}\n\n${copy.message}\n\nOK: ${copy.cancelLabel}\nCancel: ${copy.keepLabel}`,
+      `${copy.title}\n\n${copy.message}\n\nOK: ${copy.continueLabel}\nCancel: ${copy.keepLabel}`,
     );
   }
   return false;

@@ -22,7 +22,14 @@ import {
   type ProjectNavigation,
 } from "./projectSurfaceShared";
 import type { ResearchWorkspaceProjectTemplatePreview } from "./projectTemplates";
+import { confirmLoss } from "./runGuard";
 import { papersLabel } from "./surfaceSelection";
+import {
+  nameText,
+  trackSentText,
+  unsavedTextFields,
+  unsavedTextNames,
+} from "./unsavedText";
 
 export interface ProjectTemplateCreatorOptions {
   /** How many selected papers a new project would include. */
@@ -31,6 +38,8 @@ export interface ProjectTemplateCreatorOptions {
   papers(
     report: (message: string) => void,
   ): Promise<{ papers: readonly ResearchWorkspacePaper[]; unread: number }>;
+  /** Asks before a new project page drops text outside this form. */
+  leave(form: HTMLElement): boolean;
   open(
     projectID: string,
     papers: readonly ResearchWorkspacePaper[],
@@ -96,6 +105,8 @@ export function renderProjectTemplateCreator(
   const templates = listResearchWorkspaceProjectTemplateOptions();
   const selector = element(doc, "select", "pprw-input");
   selector.setAttribute("aria-label", "Research project template");
+  // A restored choice draws its preview again.
+  selector.dataset.restoreRefresh = "true";
   for (const template of templates) {
     const option = element(doc, "option", "", template.name);
     option.value = template.templateID;
@@ -103,10 +114,10 @@ export function renderProjectTemplateCreator(
   }
   const previewHost = element(doc, "div", "pprw-template-preview");
   const status = formStatus(doc);
-  let preview: ResearchWorkspaceProjectTemplatePreview | undefined;
 
   const renderPreview = () => {
-    preview = previewResearchWorkspaceProjectTemplate(selector.value);
+    const preview: ResearchWorkspaceProjectTemplatePreview =
+      previewResearchWorkspaceProjectTemplate(selector.value);
     previewHost.replaceChildren();
     const projectName = textInput(doc, "Project name", preview.projectName);
     const description = textArea(
@@ -121,15 +132,6 @@ export function renderProjectTemplateCreator(
       preview.researchQuestion,
     );
     researchQuestion.rows = 2;
-    projectName.addEventListener("input", () => {
-      if (preview) preview.projectName = projectName.value;
-    });
-    description.addEventListener("input", () => {
-      if (preview) preview.description = description.value;
-    });
-    researchQuestion.addEventListener("input", () => {
-      if (preview) preview.researchQuestion = researchQuestion.value;
-    });
     previewHost.append(
       element(doc, "h3", "", "Editable preview"),
       labeledField(doc, "Project name", projectName),
@@ -137,15 +139,19 @@ export function renderProjectTemplateCreator(
       labeledField(doc, "Research question", researchQuestion),
       element(doc, "h4", "", "Editable assumptions"),
     );
-    for (const assumption of preview.assumptions) {
+    const assumptions = preview.assumptions.map((assumption) => {
       const input = textArea(doc, assumption.label, assumption.value);
       input.rows = 2;
-      input.setAttribute("aria-label", assumption.label);
-      input.addEventListener("input", () => {
-        assumption.value = input.value;
-      });
       previewHost.append(labeledField(doc, assumption.label, input));
-    }
+      return { assumption, input };
+    });
+    nameText(
+      "the project from a template",
+      projectName,
+      description,
+      researchQuestion,
+      ...assumptions.map((entry) => entry.input),
+    );
     const presets = renderPresetChoices(doc, preview.capabilityPresetIDs);
     previewHost.append(
       presets.element,
@@ -161,14 +167,26 @@ export function renderProjectTemplateCreator(
           ? `Create project from template with ${papersLabel(options.includedPapers)}`
           : "Create project from template",
         async () => {
-          if (!preview) return;
-          preview.capabilityPresetIDs = presets.selected();
+          if (!options.leave(section)) return;
+          // The fields are read here. A redraw restores typed text without
+          // input events, so a copy kept by listeners would be stale.
+          const edited: ResearchWorkspaceProjectTemplatePreview = {
+            ...preview,
+            projectName: projectName.value,
+            description: description.value,
+            researchQuestion: researchQuestion.value,
+            assumptions: assumptions.map(({ assumption, input }) => ({
+              ...assumption,
+              value: input.value,
+            })),
+            capabilityPresetIDs: presets.selected(),
+          };
           status.clear();
           try {
             const loaded = await options.papers(status.info);
             status.info("Creating the project without running capabilities…");
             const created = await createResearchWorkspaceProjectFromTemplate(
-              preview,
+              edited,
               loaded.papers,
             );
             await options.open(created.project.projectID, loaded.papers, {
@@ -190,10 +208,25 @@ export function renderProjectTemplateCreator(
       status.node,
     );
   };
-  selector.addEventListener("change", renderPreview);
+  let shownTemplate = "";
+  selector.addEventListener("change", () => {
+    const unsavedText = unsavedTextNames(unsavedTextFields(previewHost));
+    if (
+      unsavedText.length &&
+      !confirmLoss(
+        { action: "Choosing another template", unsavedText },
+        { win: doc.defaultView },
+      )
+    ) {
+      selector.value = shownTemplate;
+      return;
+    }
+    shownTemplate = selector.value;
+    renderPreview();
+  });
   section.append(labeledField(doc, "Template", selector), previewHost);
   if (templates[0]) {
-    selector.value = templates[0].templateID;
+    selector.value = shownTemplate = templates[0].templateID;
     renderPreview();
   }
   return section;
@@ -229,7 +262,7 @@ export function renderProjectTemplateSettings(
     (assumption) => {
       const input = textArea(doc, assumption.label, assumption.value);
       input.rows = 2;
-      input.setAttribute("aria-label", assumption.label);
+      nameText("the template assumptions", input);
       section.append(labeledField(doc, assumption.label, input));
       return { assumption, input };
     },
@@ -279,6 +312,9 @@ export function renderProjectTemplateSettings(
           );
         try {
           setMessage(root, "Saving editable template settings…");
+          const sent = trackSentText(
+            ...assumptionInputs.map((entry) => entry.input),
+          );
           const { project } =
             await updateResearchWorkspaceProjectTemplateSettings({
               shown: details,
@@ -288,6 +324,7 @@ export function renderProjectTemplateSettings(
               })),
               capabilityPresetIDs: presets.selected(),
             });
+          sent();
           await redraw();
           setMessage(root, "Template settings saved.", "success");
           if (

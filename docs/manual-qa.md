@@ -1132,7 +1132,23 @@ narrow width.
   before it replaces that result.
 - Type a cross-paper answer and a stance correction reason, then choose
   **Rerun**, **Open analysis tools**, and **← All projects**. Each asks before
-  it discards the text, and **Cancel** keeps the text.
+  it discards the text, and **Keep my text** keeps it.
+- Type a research question, a screening reason, and a draft without saving
+  them. Choose **← All projects**, **Archive**, **Delete project…**, the close
+  button of the window, and **Quit Zotero** (also from the Dock on macOS). Each
+  asks once and names the three texts. Keep them each time: the text is still in
+  its fields, and the status line names the tabs. Repeat while an analysis runs:
+  one question covers the run and the text.
+- Save every form of a project once, with a space at the end of the text. Then
+  choose **← All projects** and close the window. Nothing is asked.
+- Type into **New project** and the template preview on the home. Restore and
+  delete another project: the text stays. Open a project, or choose another
+  template: a question names the text.
+- Edit a Studio document and choose **Quit Zotero** before "Saved locally"
+  appears, with unsaved text in the Research Workspace too. One question names
+  both. Quit again with everything saved: nothing is asked.
+- Start an analysis, close the window with its close button, and accept. The
+  engine process ends.
 - Build a Citation & Reference Health checklist with an imported draft, make it
   stale, reopen the project, and choose **Rerun**. The new checklist names the
   same draft. With a draft longer than 16,000 characters, the status line asks
