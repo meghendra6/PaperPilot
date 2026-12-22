@@ -291,6 +291,7 @@ function toPdfNavigationTarget(reference: EvidenceReference) {
 
 export {
   EVIDENCE_REFERENCE_SCHEMA_VERSION,
+  MAX_QUOTE_LENGTH,
   evidenceReferenceKey,
   formatEvidenceLocator,
   normalizeEvidenceReference,

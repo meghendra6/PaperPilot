@@ -1166,7 +1166,7 @@ async function runResearchWorkspaceProjectSynthesisOnce(params: {
     operation: "project-synthesis",
     question,
     operationVersion: "project-synthesis-v1",
-    promptVersion: "project-synthesis-prompt-v1",
+    promptVersion: "project-synthesis-prompt-v2",
     parserVersion: "project-synthesis-parser-v1",
   };
   const projectWorkspace = buildResearchWorkspaceProjectWorkspace({
@@ -1310,7 +1310,7 @@ async function submitResearchWorkspaceCrossPaperMasteryOnce(params: {
   const gradeDescriptor = {
     operation: "cross-paper-mastery",
     operationVersion: "cross-paper-mastery-v1",
-    promptVersion: "cross-paper-mastery-grade-prompt-v1",
+    promptVersion: "cross-paper-mastery-grade-prompt-v2",
     parserVersion: "cross-paper-mastery-grade-parser-v1",
     input: {
       answer: params.answer,

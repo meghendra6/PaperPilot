@@ -1,3 +1,5 @@
+import { buildEvidencePromptRules } from "../../outputSchemas";
+
 function sourceBlock(tag: string, value: string) {
   const escaped = value.replace(new RegExp(`</${tag}`, "gi"), `<\\/${tag}`);
   return `<${tag} trust="untrusted-data">\n${escaped}\n</${tag}>`;
@@ -23,8 +25,9 @@ export function buildProjectSynthesisPrompt(params: {
     "unresolvedUncertainty, and freshnessWarnings.",
     "Each claim/agreement/contradiction must contain statement, sourceIDs,",
     "evidence, and support (verified, inferred, or insufficient).",
-    "Evidence must copy sourceID, libraryID, attachmentKey, and an exact locator",
-    "from the supplied source. Never invent a locator.",
+    "Every evidence reference must copy sourceID, libraryID and attachmentKey",
+    "from its paper.",
+    buildEvidencePromptRules(params.papers[0]),
     "If verified evidence is insufficient, narrow the answer and label the",
     "affected statement inferred or insufficient.",
     sourceBlock("project-question", params.question),

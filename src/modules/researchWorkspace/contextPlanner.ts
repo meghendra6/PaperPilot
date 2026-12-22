@@ -45,6 +45,14 @@ interface CandidateChunk {
   /** Position in the paper; chunk IDs carry unpadded numbers. */
   ordinal: number;
   sectionPath?: readonly string[];
+  pageIndex?: number;
+  /** Counts the stretches of the paper whose chunks share one page. */
+  pageRun: number;
+}
+
+/** The marker that full paper text carries before each page. */
+function pageMarker({ pageIndex }: CandidateChunk) {
+  return pageIndex === undefined ? "" : `<!-- page ${pageIndex + 1} -->\n\n`;
 }
 
 function stableFingerprint(value: string) {
@@ -156,19 +164,27 @@ function candidates(
   searchTerms: readonly string[],
   questions: readonly string[],
 ): CandidateChunk[] {
-  const source = paper.structuredChunks?.length
+  const source: Array<
+    Pick<CandidateChunk, "id" | "text" | "sectionPath" | "pageIndex">
+  > = paper.structuredChunks?.length
     ? paper.structuredChunks.map((chunk) => ({
         id: chunk.id,
         text: chunk.text,
         sectionPath: chunk.sectionPath,
+        pageIndex: chunk.pageIndex,
       }))
     : plainChunks(paper);
+  let pageRun = 0;
   const ranked = source
-    .map((chunk, ordinal) => ({
-      ...chunk,
-      ordinal,
-      score: score(`${paper.title}\n${chunk.text}`, searchTerms),
-    }))
+    .map((chunk, ordinal) => {
+      if (chunk.pageIndex !== source[ordinal - 1]?.pageIndex) pageRun += 1;
+      return {
+        ...chunk,
+        ordinal,
+        pageRun,
+        score: score(`${paper.title}\n${chunk.text}`, searchTerms),
+      };
+    })
     .sort(
       (left, right) => right.score - left.score || left.ordinal - right.ordinal,
     );
@@ -188,14 +204,18 @@ function chooseChunks(
     includedCharacters: number;
     availableCharacters: number;
   }> = [];
+  const markedRuns = new Set<number>();
   let used = 0;
   for (const chunk of available) {
-    const separator = selected.length ? 2 : 0;
+    const separator =
+      (selected.length ? 2 : 0) +
+      (markedRuns.has(chunk.pageRun) ? 0 : pageMarker(chunk).length);
     const remaining = Math.max(0, quota - used - separator);
     if (!remaining) break;
     const text = chunk.text.slice(0, remaining).trim();
     if (!text) continue;
     selected.push({ ...chunk, text });
+    markedRuns.add(chunk.pageRun);
     if (text.length < chunk.text.length)
       partialChunks.push({
         id: chunk.id,
@@ -208,7 +228,13 @@ function chooseChunks(
   // Relevance decides what is included; document order decides how it reads.
   selected.sort((left, right) => left.ordinal - right.ordinal);
   const includedIDs = new Set(selected.map((chunk) => chunk.id));
-  const includedText = selected.map((chunk) => chunk.text).join("\n\n");
+  const includedText = selected
+    .map((chunk, index) =>
+      chunk.pageRun === selected[index - 1]?.pageRun
+        ? chunk.text
+        : pageMarker(chunk) + chunk.text,
+    )
+    .join("\n\n");
   const availableCharacters = available.reduce(
     (total, chunk) => total + chunk.text.length,
     0,

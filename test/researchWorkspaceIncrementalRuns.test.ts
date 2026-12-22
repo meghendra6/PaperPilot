@@ -140,13 +140,58 @@ test("context projection keeps document order and early sections when relevance 
   const plan = planResearchWorkspaceContext({
     papers: [structured],
     operation: "evidence-matrix",
-    totalCharacters: 40,
-    minimumCharactersPerSource: 40,
+    totalCharacters: 55,
+    minimumCharactersPerSource: 55,
   });
   const [projection] = plan.projections;
   // Lexicographic IDs once picked element-1, then 10, 11, 12 before element-2.
-  assert.equal(projection.includedText.split("\n\n")[0], "PARA01");
-  assert.match(projection.includedText, /^PARA01\n\nPARA02\n\nPARA03/);
+  assert.match(
+    projection.includedText,
+    /^<!-- page 1 -->\n\nPARA01\n\nPARA02\n\nPARA03/,
+  );
+});
+
+test("planned text marks the page of every structured passage within the budget", () => {
+  const base = paper("A");
+  const texts = Array.from({ length: 30 }, (_, index) =>
+    `Passage ${index} ${index % 7 === 3 ? "limitation" : "filler"} `
+      .repeat(6)
+      .trim(),
+  );
+  const structured: ResearchWorkspacePaper = {
+    ...base,
+    structuredChunks: texts.map((text, index) => ({
+      id: `${base.sourceID}:element-${index}`,
+      text,
+      attachmentKey: base.attachmentKey,
+      pageIndex: Math.floor(index / 3),
+      metadata: { paperKey: base.paperKey },
+    })),
+  };
+  for (const totalCharacters of [400, 1_500, 100_000]) {
+    const [projection] = planResearchWorkspaceContext({
+      papers: [structured],
+      operation: "evidence-matrix",
+      query: "limitation",
+      totalCharacters,
+      minimumCharactersPerSource: 100,
+    }).projections;
+    assert(projection.includedCharacters <= totalCharacters);
+    let page = 0;
+    let passages = 0;
+    for (const block of projection.includedText.split("\n\n")) {
+      const marker = /^<!-- page (\d+) -->$/.exec(block);
+      if (marker) {
+        page = Number(marker[1]);
+        continue;
+      }
+      const index = Number(/^Passage (\d+)/.exec(block)?.[1]);
+      assert.equal(page, Math.floor(index / 3) + 1);
+      passages += 1;
+    }
+    assert.equal(passages, projection.includedChunkIDs.length);
+    assert.equal(projection.omittedCharacters > 0, totalCharacters < 100_000);
+  }
 });
 
 test("a paper that does not fit supplies passages for every question", () => {

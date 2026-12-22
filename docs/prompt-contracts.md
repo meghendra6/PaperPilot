@@ -252,6 +252,8 @@ For structured workflows (`Research brief`, `Agent-led verified research discove
   - attachment and paper identifiers are parser-constrained to the supplied sets
   - malformed required arrays, unknown or duplicate IDs, incomplete rubric grades, dangling graph edges, and invalid enum values are rejected
   - deterministic local logic owns rubric maxima, evidence coverage denominators, and graph integrity
+  - every prompt that asks for evidence states the rules of the local verifier with one shared text, `buildEvidencePromptRules()` in `outputSchemas.ts`: a continuous verbatim quote with at least 24 letters or digits and at most 1,200 characters, on one page and unique there (or in the paper when `pageIndex` is null); `pageIndex` counts from 0 and equals the number in the `<!-- page N -->` marker minus 1; unknown locators and unavailable quotes are null, never guessed. Printed example references obey the same rules. Change this text together with `evidenceVerification.ts` or `pdfMatch.ts`
+  - Evidence Matrix and Quick Compare prompts cover one paper; when its text does not fit the context budget, the prompt says so, asks for null instead of an absence claim, and Paper Pilot stores the blank cell as `not_found_in_read_text` instead of `not_reported`
   - Claim Ledger `verificationStatus` from the model is never user-facing authority; after exact local evidence verification, Paper Pilot reconciles the persisted claim status and the renderer derives ready-to-cite counts only from locally verified references
   - strict parser failures receive one bounded correction run; validation text is trust-labeled untrusted diagnostic data
   - missing citation classifications alone degrade to `unclear`

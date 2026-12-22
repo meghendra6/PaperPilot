@@ -1,4 +1,7 @@
-import { buildEvidenceReferencePromptExample } from "../../outputSchemas";
+import {
+  buildEvidencePromptRules,
+  buildEvidenceReferencePromptExample,
+} from "../../outputSchemas";
 import type { PaperPromptInput } from "../contracts";
 function sourceBlock(tag: string, value: unknown) {
   const escaped = String(value).replace(
@@ -24,6 +27,7 @@ Allowed availability: available,partial,missing,not_applicable,unclear.
 Blockers: {id,severity:minor|major|critical,description,mitigation,evidence}.
 Do not invent URLs, commits, commands, versions, or seeds. Mark missing/unclear instead.
 ${sourceIdentity}
+${buildEvidencePromptRules()}
 ${sourceBlock("paper_context", params.paperContext)}`;
 }
 

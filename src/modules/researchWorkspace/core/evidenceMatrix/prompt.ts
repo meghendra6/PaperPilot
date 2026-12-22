@@ -1,3 +1,4 @@
+import { buildEvidencePromptRules } from "../../outputSchemas";
 import type { MatrixColumn, PaperPromptInput } from "../contracts";
 function sourceBlock(tag: string, value: unknown) {
   const escaped = String(value).replace(
@@ -28,6 +29,7 @@ function buildEvidenceMatrixExtractionPrompt(
   return `Extract a row for an evidence matrix. Answer in ${params.responseLanguage || "English"}. Return JSON only: {title,cells:[{columnId,value,confidence,evidence,notes?}]}.
 Do not infer unavailable values; use null. Use attachmentKey ${JSON.stringify(params.attachmentKey)} for evidence.
 ${sourceIdentity}
+${buildEvidencePromptRules(params)}
 ${partialText}Columns:\n${cols}\n${sourceBlock("paper_context", params.paperContext)}`;
 }
 
