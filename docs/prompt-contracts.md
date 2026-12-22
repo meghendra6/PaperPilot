@@ -90,7 +90,7 @@ language; existing Zotero notes and verbatim source material remain unchanged.
   - failed refreshes preserve the previous successful discovery result
   - saved live evidence is trusted across restart only with current internal verifier provenance; legacy/model-era evidence is reopened for a live check
   - legacy `groups[]` recommendation output is rejected by this workflow; it cannot bypass the venue plan or live verifier
-  - novelty-radar rows require a recognized repository/provider identity or an identity-bound public submission record
+  - novelty-radar rows require a recognized repository/provider identity or an identity-bound public submission record; the agent's link and the provider's record are compared by DOI or by arXiv, SSRN, bioRxiv or medRxiv ID, so the link's format, version and scheme do not matter
 
 ### Public review insight
 

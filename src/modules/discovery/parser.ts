@@ -1,6 +1,8 @@
 import {
   canonicalDiscoveryPaperID,
   deduplicateDiscoveredPapers,
+  discoveryRecordKey,
+  isPreprintRecordKey,
   normalizeDiscoveryDOI,
   normalizeDiscoveryTitle,
   normalizeHttpURL,
@@ -641,9 +643,10 @@ function hasNoveltyLaneEvidence(paper: DiscoveredPaper, requireLive: boolean) {
             entry.supports.includes("identity"),
         );
       }
-      const isRepository = [...PREPRINT_HOSTS].some(
-        (host) => hostname === host || hostname.endsWith(`.${host}`),
-      );
+      const isRepository =
+        [...PREPRINT_HOSTS].some(
+          (host) => hostname === host || hostname.endsWith(`.${host}`),
+        ) || isPreprintRecordKey(discoveryRecordKey(value) || "");
       if (!isRepository) return false;
       if (!requireLive) return Boolean(Object.keys(paper.providerIDs).length);
       return paper.publicationEvidence.some(

@@ -1,6 +1,8 @@
 import { parseDiscoveryResult } from "./parser";
 import {
   areLikelySamePaper,
+  discoveryRecordKey,
+  discoveryRecordURL,
   normalizeDiscoveryTitle,
   stripSpelledOrdinalSequences,
 } from "./normalize";
@@ -1113,6 +1115,28 @@ export function reconstructOfficialEvidence(
   };
 }
 
+/**
+ * Links to the records that both the agent and the provider name. They are
+ * built from the provider's record, never copied from the agent.
+ */
+function sharedRecordURLs(
+  paper: DiscoveryResult["verifiedMain"][number],
+  candidate: DiscoveryProviderCandidate,
+) {
+  const recordsByKey = (source: { urls: string[]; doi?: string }) =>
+    new Map(
+      [
+        ...source.urls,
+        ...(source.doi ? [`https://doi.org/${source.doi}`] : []),
+      ].map((url) => [discoveryRecordKey(url), url] as const),
+    );
+  const provided = recordsByKey(candidate);
+  return [...recordsByKey(paper).keys()].flatMap((key) => {
+    const url = key && provided.get(key);
+    return url ? [discoveryRecordURL(key) || url] : [];
+  });
+}
+
 async function inspectWithRetry(
   url: string,
   fetcher?: DiscoveryFetch,
@@ -1270,12 +1294,20 @@ export async function verifyDiscoveryEvidenceLive(params: {
   }
 
   const papersWithLiveEvidence = allPapers.map((paper) => {
-    const providerCandidate = params.providerCandidates?.find((candidate) =>
-      areLikelySamePaper(paper, {
-        ...candidate,
-        providerIDs: { [candidate.provider]: candidate.providerID },
-      }),
-    );
+    const providerMatches = (params.providerCandidates || [])
+      .filter((candidate) =>
+        areLikelySamePaper(paper, {
+          ...candidate,
+          providerIDs: { [candidate.provider]: candidate.providerID },
+        }),
+      )
+      .map((candidate) => ({
+        candidate,
+        urls: sharedRecordURLs(paper, candidate),
+      }));
+    const providerMatch =
+      providerMatches.find((match) => match.urls.length) || providerMatches[0];
+    const providerCandidate = providerMatch?.candidate;
     const isNovelty = ["preprint_only", "under_review_or_submission"].includes(
       paper.publicationClass,
     );
@@ -1317,9 +1349,7 @@ export async function verifyDiscoveryEvidenceLive(params: {
     const verifiedReviewURL = reconstructed.find((entry) =>
       entry.supports.includes("reviews_available"),
     )?.url;
-    const boundProviderURLs = providerCandidate
-      ? providerCandidate.urls.filter((url) => paper.urls.includes(url))
-      : [];
+    const boundProviderURLs = providerMatch?.urls ?? [];
     const providerEvidence: PublicationEvidence[] = providerCandidate
       ? boundProviderURLs.slice(0, 1).map((url) => ({
           type: "scholarly_index" as const,

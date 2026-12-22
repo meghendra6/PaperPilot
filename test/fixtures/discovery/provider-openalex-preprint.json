@@ -1,0 +1,28 @@
+{
+  "results": [
+    {
+      "id": "https://openalex.org/W7137976120",
+      "doi": "https://doi.org/10.48550/arxiv.2603.13243",
+      "title": "Think First, Diffuse Fast: Improving Diffusion Language Model Reasoning via Autoregressive Plan Conditioning",
+      "publication_year": 2026,
+      "authorships": [
+        {
+          "author": {
+            "id": "https://openalex.org/A5129753168",
+            "display_name": "Earl J St Sauver"
+          }
+        }
+      ],
+      "primary_location": {
+        "is_oa": true,
+        "landing_page_url": "http://arxiv.org/abs/2603.13243",
+        "pdf_url": "https://arxiv.org/pdf/2603.13243",
+        "source": {
+          "id": "https://openalex.org/S4306400194",
+          "display_name": "arXiv",
+          "type": "repository"
+        }
+      }
+    }
+  ]
+}

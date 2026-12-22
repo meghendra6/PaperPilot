@@ -12,6 +12,7 @@ import { inferDiscoveryIntent } from "../src/modules/discovery/prompt";
 import {
   areLikelySamePaper,
   deduplicateDiscoveredPapers,
+  discoveryRecordKey,
   normalizeDiscoveryTitle,
 } from "../src/modules/discovery/normalize";
 import {
@@ -19,6 +20,7 @@ import {
   verifyDiscoveryEvidenceLive,
 } from "../src/modules/discovery/workflow";
 import { inspectOfficialEvidenceURL } from "../src/modules/discovery/providers/officialEvidence";
+import { openAlexProvider } from "../src/modules/discovery/providers/scholarly";
 import { buildDiscoveryNoteMarkdown } from "../src/modules/note/discoveryNote";
 import {
   buildDiscoveryEvidenceExtra,
@@ -2402,6 +2404,86 @@ test("provider evidence uses the shared bound URL even when it is listed second"
 
   assert.equal(verified.noveltyRadar.length, 1);
   assert.equal(verified.noveltyRadar[0].publicationEvidence[0]?.url, arxivURL);
+});
+
+test("the radar keeps a preprint in every link form of the provider's record", async () => {
+  // OpenAlex lists this paper as http://arxiv.org/abs/2603.13243.
+  const [candidate] = await openAlexProvider.search("diffusion", {
+    fetch: (async () =>
+      new Response(
+        readFileSync(
+          join(
+            __dirname,
+            "fixtures",
+            "discovery",
+            "provider-openalex-preprint.json",
+          ),
+          "utf8",
+        ),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )) as typeof fetch,
+  });
+  const verify = (url: string) =>
+    verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(
+        result([
+          paper({
+            title: candidate.title,
+            authors: candidate.authors,
+            year: candidate.year,
+            publicationClass: "preprint_only",
+            urls: [url],
+            publicationEvidence: [],
+          }),
+        ]),
+      ),
+      providerCandidates: [candidate],
+      fetch: (async () => new Response("", { status: 404 })) as typeof fetch,
+    });
+  for (const url of [
+    "https://arxiv.org/abs/2603.13243",
+    "https://arxiv.org/abs/2603.13243v2",
+    "https://www.arxiv.org/pdf/2603.13243v1.pdf",
+    "https://arxiv.org/html/2603.13243",
+    "https://doi.org/10.48550/arXiv.2603.13243",
+  ]) {
+    const [entry] = (await verify(url)).noveltyRadar;
+    assert.deepEqual(entry?.urls, ["https://arxiv.org/abs/2603.13243"], url);
+    assert.equal(entry.publicationEvidence[0].type, "scholarly_index");
+  }
+  // The same title with another paper's arXiv ID is not the provider's record.
+  await assert.rejects(
+    verify("https://arxiv.org/abs/2603.13244"),
+    /usable papers/i,
+  );
+});
+
+test("record keys join the links of one preprint and keep others apart", () => {
+  for (const [left, right] of [
+    [
+      "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=5074652",
+      "https://doi.org/10.2139/ssrn.5074652",
+    ],
+    [
+      "https://www.biorxiv.org/content/10.1101/2023.01.02.522517v2.full",
+      "http://dx.doi.org/10.1101/2023.01.02.522517",
+    ],
+    [
+      "https://arxiv.org/pdf/cs/0112017v1",
+      "https://doi.org/10.48550/arXiv.cs/0112017",
+    ],
+    ["http://venue.example.org/paper-1", "https://venue.example.org/paper-1"],
+  ]) {
+    assert.equal(discoveryRecordKey(left), discoveryRecordKey(right), left);
+  }
+  assert.notEqual(
+    discoveryRecordKey("https://arxiv.org/abs/2401.00001"),
+    discoveryRecordKey("https://arxiv.org/abs/2401.00002"),
+  );
+  assert.notEqual(
+    discoveryRecordKey("https://venue.example.org/paper?id=1"),
+    discoveryRecordKey("https://venue.example.org/paper?id=2"),
+  );
 });
 
 test("malformed DOI text cannot bypass author and year identity", () => {
