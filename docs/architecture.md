@@ -111,7 +111,8 @@ language order. In ascending order, empty cells and text that starts with
 punctuation come first, then plain numbers, then all other text. Equal cells keep
 their file order. The grid keeps the row order of the current sort: changing the
 page and removing a row do not sort again. An edited row stays in its place until
-the grid is drawn again, for example on the next page.
+the grid is drawn again, for example on the next page. The grid shows at most 200
+columns at a time, because each cell is a text field. The filter reads all columns.
 The pinned editor build patch preserves both endnote export and the link button's
 accessible name across normal and headless selection updates.
 `docxPackage.ts` stands between stored DOCX bytes and SuperDoc. Before opening, it

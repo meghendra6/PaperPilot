@@ -10,6 +10,9 @@ import {
   sortDataRows,
 } from "./dataTable";
 
+// Every cell is a text field, so a page of rows is slow to build when it is wide.
+const COLUMNS_PER_PAGE = 200;
+
 /** Paging and sorting change the view; original row order changes only on explicit edits. */
 export function dataEditor(
   host: HTMLElement,
@@ -20,8 +23,9 @@ export function dataEditor(
 ): TextSurface {
   const data = parseDataTable(name, source);
   let modified = false;
-  const invalid = new Map<string, string>();
+  const invalid = new Map<string, { text: string; error: string }>();
   let page = 0;
+  let columnPage = 0;
   let sortColumn = -1;
   let ascending = true;
   // Every row number in the sorted order, and the ones that pass the filter.
@@ -53,6 +57,20 @@ export function dataEditor(
     page++;
     render();
   });
+  const turnColumns = (step: 1 | -1) => {
+    columnPage += step;
+    render();
+    viewport.scrollLeft = 0;
+    // The pressed button is disabled on the first and the last page. The
+    // keyboard focus then moves to the other one instead of getting lost.
+    const [pressed, other] =
+      step > 0
+        ? [nextColumns, previousColumns]
+        : [previousColumns, nextColumns];
+    if (pressed.disabled && document.activeElement === pressed) other.focus();
+  };
+  const previousColumns = action("Previous columns", () => turnColumns(-1));
+  const nextColumns = action("Next columns", () => turnColumns(1));
   const add = action("Add row", () => {
     addDataRow(data);
     modified = true;
@@ -73,15 +91,27 @@ export function dataEditor(
       columnName.value = "";
       columnName.setCustomValidity("");
       modified = true;
+      columnPage = Math.floor((data.headers.length - 1) / COLUMNS_PER_PAGE);
       changed();
       render();
+      if (columnPage) viewport.scrollLeft = viewport.scrollWidth;
     } catch (error) {
       columnName.setCustomValidity(String(error));
       columnName.reportValidity();
     }
   });
   addColumn.disabled = readOnly;
-  controls.append(filter, previous, next, add, columnName, addColumn, info);
+  controls.append(
+    filter,
+    previous,
+    next,
+    previousColumns,
+    nextColumns,
+    add,
+    columnName,
+    addColumn,
+    info,
+  );
   viewport.append(table);
   shell.append(controls, guidance, viewport);
   host.append(shell);
@@ -135,10 +165,35 @@ export function dataEditor(
     previous.disabled = page === 0;
     next.disabled = (page + 1) * 100 >= indices.length;
     info.textContent = `${indices.length} of ${data.rows.length} rows · page ${page + 1}`;
+    const columns = data.headers.length;
+    const wide = columns > COLUMNS_PER_PAGE;
+    columnPage = Math.min(
+      columnPage,
+      Math.max(0, Math.ceil(columns / COLUMNS_PER_PAGE) - 1),
+    );
+    const firstColumn = columnPage * COLUMNS_PER_PAGE;
+    const endColumn = Math.min(columns, firstColumn + COLUMNS_PER_PAGE);
+    previousColumns.hidden = nextColumns.hidden = !wide;
+    previousColumns.disabled = columnPage === 0;
+    nextColumns.disabled = endColumn === columns;
+    if (wide) {
+      const [first, last, total] = [firstColumn + 1, endColumn, columns].map(
+        (value) => value.toLocaleString("en-US"),
+      );
+      info.textContent += ` · columns ${first}-${last} of ${total}`;
+    }
+    // Assistive technology needs the real position when columns are left out.
+    const place = <T extends HTMLElement>(cell: T, column: number) => {
+      if (wide) cell.setAttribute("aria-colindex", String(column + 1));
+      return cell;
+    };
+    if (wide) table.setAttribute("aria-colcount", String(columns + 1));
+    else table.removeAttribute("aria-colcount");
     const head = node("thead");
     const headings = node("tr");
-    for (const [column, title] of data.headers.entries()) {
-      const th = node("th");
+    for (let column = firstColumn; column < endColumn; column++) {
+      const title = data.headers[column];
+      const th = place(node("th"), column);
       th.append(
         action(
           `${title || `Column ${column + 1}`}${sortColumn === column ? (ascending ? " ↑" : " ↓") : ""}`,
@@ -167,16 +222,18 @@ export function dataEditor(
       th.append(remove);
       headings.append(th);
     }
-    headings.append(node("th", "Row actions"));
+    headings.append(place(node("th", "Row actions"), columns));
     head.append(headings);
     const body = node("tbody");
     for (const rowIndex of indices.slice(page * 100, (page + 1) * 100)) {
       const row = node("tr");
-      for (let column = 0; column < data.headers.length; column++) {
-        const cell = node("td");
+      for (let column = firstColumn; column < endColumn; column++) {
+        const cell = place(node("td"), column);
         const input = node("textarea");
         const key = `${rowIndex}:${column}`;
-        input.value = invalid.get(key) ?? data.rows[rowIndex][column] ?? "";
+        const rejected = invalid.get(key);
+        input.value = rejected?.text ?? data.rows[rowIndex][column] ?? "";
+        if (rejected) input.setCustomValidity(rejected.error);
         input.readOnly = readOnly;
         input.setAttribute(
           "aria-label",
@@ -191,7 +248,7 @@ export function dataEditor(
             invalid.delete(key);
             input.setCustomValidity("");
           } catch (error) {
-            invalid.set(key, input.value);
+            invalid.set(key, { text: input.value, error: String(error) });
             input.setCustomValidity(String(error));
             input.reportValidity();
           }
@@ -201,7 +258,7 @@ export function dataEditor(
         cell.append(input);
         row.append(cell);
       }
-      const operations = node("td");
+      const operations = place(node("td"), columns);
       const remove = action(`Remove row ${rowIndex + 1}`, () => {
         removeDataRow(data, rowIndex);
         remapInvalid(rowIndex);

@@ -173,3 +173,178 @@ test("a filtered and sorted view follows edits and removed rows", (t) => {
   grid.click("Add row");
   assert.deepEqual(grid.shown(), ["d", "c", "e", ""]);
 });
+
+/** A table whose cells name their own row and column. */
+function wideTable(columns: number, rows: number) {
+  const row = (cell: (column: number) => string) =>
+    Array.from({ length: columns }, (_, column) => cell(column + 1)).join(",");
+  return [
+    row((column) => `c${column}`),
+    ...Array.from({ length: rows }, (_, index) =>
+      row((column) => `r${index + 1}c${column}`),
+    ),
+    "",
+  ].join("\n");
+}
+const headings = (grid: ReturnType<typeof openGrid>) =>
+  grid
+    .all("thead th")
+    .slice(0, -1)
+    .map((heading) => heading.querySelector("button")?.textContent);
+
+test("a wide table shows 200 columns at a time", (t) => {
+  const grid = openGrid(t, wideTable(1_450, 120));
+  const createElement = grid.window.document.createElement;
+  let fields = 0;
+  t.mock.method(
+    grid.window.document,
+    "createElement",
+    function (this: Document, tag: string) {
+      if (tag === "textarea") fields++;
+      return createElement.call(this, tag);
+    },
+  );
+  assert.equal(
+    grid.info(),
+    "120 of 120 rows · page 1 · columns 1-200 of 1,450",
+  );
+  assert.equal(grid.button("Previous columns").disabled, true);
+  grid.click("Next columns");
+  assert.equal(fields, 20_000);
+  assert.deepEqual(headings(grid).slice(0, 2), ["c201", "c202"]);
+  assert.equal(headings(grid).length, 200);
+  assert.equal(grid.shown()[0], "r1c201");
+  // The rows keep their page when the columns change, and the other way round.
+  grid.click("Next rows");
+  assert.equal(
+    grid.info(),
+    "120 of 120 rows · page 2 · columns 201-400 of 1,450",
+  );
+  assert.equal(grid.shown()[0], "r101c201");
+  for (let page = 0; page < 6; page++) grid.click("Next columns");
+  assert.equal(
+    grid.info(),
+    "120 of 120 rows · page 2 · columns 1,401-1,450 of 1,450",
+  );
+  assert.equal(headings(grid).at(-1), "c1450");
+  assert.equal(grid.button("Next columns").disabled, true);
+  assert.equal(grid.changes(), 0);
+});
+
+test("column paging keeps the keyboard focus and the real column numbers", (t) => {
+  const grid = openGrid(t, wideTable(450, 2));
+  const press = (label: string) => {
+    grid.button(label).focus();
+    grid.click(label);
+    return grid.window.document.activeElement?.textContent;
+  };
+  assert.equal(press("Next columns"), "Next columns");
+  assert.equal(press("Next columns"), "Previous columns");
+  assert.equal(press("Previous columns"), "Previous columns");
+  const table = grid.host.querySelector("table");
+  // 450 data columns and the column with the row actions.
+  assert.equal(table?.getAttribute("aria-colcount"), "451");
+  const positions = (row: Element) =>
+    Array.from(row.children).map((cell) => cell.getAttribute("aria-colindex"));
+  for (const row of grid.all("tr")) {
+    assert.deepEqual(positions(row).slice(0, 2), ["201", "202"]);
+    assert.deepEqual(positions(row).slice(-2), ["400", "451"]);
+  }
+  assert.equal(grid.cell("Row 2, c201").value, "r2c201");
+  assert.equal(press("Previous columns"), "Next columns");
+});
+
+test("a table with 200 columns has no column pages", (t) => {
+  const grid = openGrid(t, wideTable(200, 2));
+  assert.equal(grid.info(), "2 of 2 rows · page 1");
+  assert.equal(headings(grid).length, 200);
+  assert.ok(grid.button("Next columns").hidden);
+  assert.ok(grid.button("Previous columns").hidden);
+  assert.equal(grid.all("[aria-colcount], [aria-colindex]").length, 0);
+  grid.addColumn("one more");
+  assert.equal(grid.info(), "2 of 2 rows · page 1 · columns 201-201 of 201");
+  assert.deepEqual(headings(grid), ["one more"]);
+  assert.ok(!grid.button("Previous columns").hidden);
+  grid.click("Remove column one more");
+  assert.equal(grid.info(), "2 of 2 rows · page 1");
+  assert.equal(headings(grid).length, 200);
+  assert.ok(grid.button("Previous columns").hidden);
+  assert.equal(grid.all("[aria-colcount], [aria-colindex]").length, 0);
+});
+
+test("every action works on the right column of every column page", (t) => {
+  const grid = openGrid(t, wideTable(450, 3));
+  grid.click("Next columns");
+  grid.edit("Row 2, c205", "0");
+  grid.click("c205");
+  assert.deepEqual(grid.shown(4), ["0", "r1c205", "r3c205"]);
+  assert.equal(headings(grid)[4], "c205 ↑");
+  // The filter reads the columns of the other pages too.
+  grid.filter("R3C449");
+  assert.deepEqual(grid.shown(4), ["r3c205"]);
+  assert.match(grid.info() ?? "", /^1 of 3 rows .* columns 201-400 of 450$/);
+  grid.filter("");
+  grid.click("Remove column c204");
+  assert.deepEqual(headings(grid).slice(2, 5), ["c203", "c205", "c206"]);
+  grid.addColumn("new");
+  assert.match(grid.info() ?? "", / columns 401-450 of 450$/);
+  assert.equal(headings(grid).at(-1), "new");
+  grid.edit("Row 3, new", "last");
+  const [header, ...rows] = grid.surface
+    .text()
+    .split("\n")
+    .map((line) => line.split(","));
+  assert.equal(header.length, 450);
+  assert.deepEqual(header.slice(202, 205), ["c203", "c205", "c206"]);
+  assert.deepEqual(rows[1].slice(202, 205), ["r2c203", "0", "r2c206"]);
+  assert.deepEqual(
+    rows.slice(0, 3).map((row) => row.at(-1)),
+    ['""', '""', "last"],
+  );
+});
+
+test("the mark for an invalid JSONL cell stays on its cell", (t) => {
+  const row = JSON.stringify(
+    Object.fromEntries(
+      Array.from({ length: 410 }, (_, index) => [`k${index + 1}`, index]),
+    ),
+  );
+  const grid = openGrid(t, `${row}\n${row}\n`, { name: "data.jsonl" });
+  const marked = () =>
+    grid
+      .all<HTMLTextAreaElement>("tbody textarea")
+      .filter((cell) => !cell.checkValidity())
+      .map((cell) => `${cell.getAttribute("aria-label")}: ${cell.value}`);
+  grid.click("Next columns");
+  grid.edit("Row 2, k203", "{");
+  assert.deepEqual(marked(), ["Row 2, k203: {"]);
+  grid.click("Previous columns");
+  assert.deepEqual(marked(), []);
+  assert.equal(grid.cell("Row 2, k3").value, "2");
+  // A removed column or row before the cell moves the mark with it.
+  grid.click("Remove column k1");
+  grid.click("Next columns");
+  assert.deepEqual(marked(), ["Row 2, k203: {"]);
+  grid.click("Remove row 1");
+  assert.deepEqual(marked(), ["Row 1, k203: {"]);
+  assert.throws(() => grid.surface.text(), /invalid JSON cells/);
+  grid.edit("Row 1, k203", "7");
+  assert.deepEqual(marked(), []);
+  assert.equal(JSON.parse(grid.surface.text()).k203, 7);
+});
+
+test("a filter key lower-cases the search text once", (t) => {
+  const grid = openGrid(t, wideTable(30, 50));
+  const { toLocaleLowerCase } = String.prototype;
+  let needles = 0;
+  String.prototype.toLocaleLowerCase = function (this: string) {
+    if (this.valueOf() === "R7C30") needles++;
+    return toLocaleLowerCase.call(this);
+  };
+  t.after(() => {
+    String.prototype.toLocaleLowerCase = toLocaleLowerCase;
+  });
+  grid.filter("R7C30");
+  assert.deepEqual(grid.shown(), ["r7c1"]);
+  assert.equal(needles, 1);
+});
