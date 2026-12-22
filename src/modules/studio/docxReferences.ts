@@ -66,11 +66,19 @@ function wordPerson(person: Person): WordPerson {
   };
 }
 
-/** A name without particles and suffix, which earlier versions changed or dropped. */
-function barePerson({ last = "", first = "" }: WordPerson): WordPerson {
-  const bare = (text: string) =>
-    text.replace(/(?<!\p{L})\p{Ll}\p{L}*(?:['’\s-]+|$)/gu, "").trim();
-  return { last: bare(last) || last, first: bare(first.split(",")[0]) };
+/** The ways in which an earlier version wrote a name in Word or in BibTeX. */
+function earlierNames({ last = "", first }: WordPerson) {
+  // Without a first name it can be an organization, which was written in full.
+  if (!first) return { lasts: [last], firsts: [first] };
+  return {
+    lasts: [
+      last,
+      last.replace(/^(?:\p{Ll}+(?:['’-]|\s+))+/u, ""),
+      last.replace(/^.*(?<!\p{L})\p{Ll}+(?:['’-]|\s+)/u, ""),
+      last.replace(/(?<=(?:^|\s)\p{Ll}+)-/gu, " "),
+    ],
+    firsts: [first, first.replace(/,.*$|(?:\s+\p{Ll}+['’]?)+(?:,.*)?$/u, "")],
+  };
 }
 
 export function wordSource(record: StudioReference): SourceInput {
@@ -122,14 +130,25 @@ function requireSuccess(result: {
     );
 }
 
-const samePaper = (source: Source, input: SourceInput) => {
-  const key = ({ type, fields }: SourceInput) =>
-    JSON.stringify([
-      type,
-      { ...fields, authors: fields?.authors?.map(barePerson) },
-    ]).replace(/\u00a0/g, " ");
-  return key(wordSource(cslSource(source))) === key(input);
-};
+/** Whether a source in the document was made from this reference. */
+function samePaper(source: Source, input: SourceInput) {
+  const plain = (value: unknown) =>
+    JSON.stringify(value)?.replace(/\u00a0/g, " ");
+  const { type, fields } = wordSource(cslSource(source));
+  const { authors = [], ...rest } = fields ?? {};
+  const { authors: names = [], ...inputRest } = input.fields ?? {};
+  return (
+    plain([type, rest]) === plain([input.type, inputRest]) &&
+    authors.length === names.length &&
+    authors.every(({ last, first }, index) => {
+      const { lasts, firsts } = earlierNames(names[index]);
+      return (
+        lasts.some((name) => plain(name) === plain(last)) &&
+        firsts.some((name) => plain(name) === plain(first))
+      );
+    })
+  );
+}
 
 /** Restores names that an earlier version shortened in a saved document. */
 export function repairWordNames(editor: Editor, records: StudioReference[]) {
@@ -137,13 +156,12 @@ export function repairWordNames(editor: Editor, records: StudioReference[]) {
   for (const record of records) {
     const input = wordSource(record);
     const authors = input.fields?.authors;
-    const length = JSON.stringify(authors)?.length ?? 0;
+    if (!authors) continue;
     for (const source of api.list().items)
       if (
         samePaper(source, input) &&
-        // Never shorten a name that the document has in full.
-        length >
-          JSON.stringify(wordSource(cslSource(source)).fields?.authors).length
+        JSON.stringify(wordSource(cslSource(source)).fields?.authors) !==
+          JSON.stringify(authors)
       )
         requireSuccess(
           api.update({ target: source.address, patch: { authors } }),

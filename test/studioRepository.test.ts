@@ -6,6 +6,7 @@ import {
   StudioRevisionConflict,
   documentByteLength,
   parseStudioManifest,
+  type StudioManifest,
 } from "../src/modules/studio/contracts";
 import type { ResearchWorkspaceFileOps } from "../src/modules/researchWorkspace/persistence/contracts";
 import type { OutputOrigin } from "../src/modules/studio/outputProvenance";
@@ -572,8 +573,11 @@ test("autosaves stored by earlier releases are never replaced", async () => {
   doc = await autosave(repository, doc.id, 5, "six");
   assert.deepEqual(revisions(doc), [1, 2, 3, 4, 6]);
   const damaged = JSON.parse(disk.get(path)!);
-  damaged.documents[0].versions.at(-1).autosave = "yes";
-  assert.throws(() => parseStudioManifest(damaged, "p"), /version/);
+  const { since } = damaged.documents[0].versions.at(-1).autosave;
+  for (const autosave of ["yes", { since }, { since: "yes", bytes: 3 }]) {
+    damaged.documents[0].versions.at(-1).autosave = autosave;
+    assert.throws(() => parseStudioManifest(damaged, "p"), /version/);
+  }
 });
 
 test("a version that the user or a draft refers to outlives later autosaves", async () => {
@@ -750,6 +754,20 @@ test("text that is deleted between autosaves stays in the history", async () => 
     (await repository.read("p", doc.id, 4)).base64,
     encode("a".repeat(2950)),
   );
+  // Many small deletions also leave a version of the longer text.
+  let steps = await autosave(5, "b".repeat(3000));
+  for (let length = 2850; length >= 0; length -= 150)
+    steps = await autosave(steps.revision, "b".repeat(length));
+  assert.ok(steps.versions.some((version) => version.bytes === 2850));
+  assert.ok(steps.versions.length < 16);
+  // A picture makes a DOCX large, and its text takes only a small part.
+  const picture = "p".repeat(600_000);
+  let word = await autosave(steps.revision, picture + "t".repeat(5000));
+  word = await autosave(word.revision, picture);
+  assert.deepEqual(
+    word.versions.slice(-2).map((version) => version.bytes),
+    [605_000, 600_000],
+  );
 });
 
 test("a project whose history exceeds 96 MiB still exports and restores", async () => {
@@ -803,5 +821,43 @@ test("a project whose history exceeds 96 MiB still exports and restores", async 
   assert.deepEqual(
     revisions((await repository.list("p")).documents[0]),
     [1, 2, 3, 4, 5],
+  );
+});
+
+test("a backup leaves out the archived file that takes the space", () => {
+  const file = (id: string, bytes: number, archived: boolean, day: number) => ({
+    id,
+    name: `${id}.md`,
+    revision: 1,
+    archived,
+    versions: [
+      {
+        revision: 1,
+        blobID: `blob-${id}`,
+        bytes,
+        savedAt: `2026-12-0${day}T00:00:00.000Z`,
+        author: "You",
+        reason: "import" as const,
+      },
+    ],
+  });
+  const manifest = {
+    schemaVersion: 1,
+    projectID: "p",
+    revision: 1,
+    documents: [
+      file("chapter-1", 100, true, 1),
+      file("chapter-2", 100, true, 2),
+      file("scan", 40_000, true, 3),
+      file("draft", 40_000, false, 4),
+    ],
+  } as unknown as StudioManifest;
+  assert.deepEqual(
+    fitBackup(manifest, 70_000).map((entry) => entry.name),
+    ["scan.md"],
+  );
+  assert.deepEqual(
+    manifest.documents.map((doc) => doc.id),
+    ["chapter-1", "chapter-2", "draft"],
   );
 });

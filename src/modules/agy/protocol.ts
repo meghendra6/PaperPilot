@@ -73,10 +73,18 @@ interface AgyOutput {
   structuredOutput: boolean;
   failed: boolean;
   errorText: string;
+  /** What the CLI itself reported, unlike a sentence of Paper Pilot. */
+  providerError?: string;
 }
 
-function failedOutput(errorText: string): AgyOutput {
-  return { text: "", structuredOutput: false, failed: true, errorText };
+function failedOutput(errorText: string, providerError?: string): AgyOutput {
+  return {
+    text: "",
+    structuredOutput: false,
+    failed: true,
+    errorText,
+    ...(providerError ? { providerError } : {}),
+  };
 }
 
 /** Only a single terminal result can answer our single input turn. */
@@ -103,12 +111,14 @@ export function parseAgyOutput(stdout: string): AgyOutput {
   }
   if (!result)
     return failedOutput("Antigravity CLI did not return a final result.");
-  if (result.status !== "SUCCESS" || result.error)
+  if (result.status !== "SUCCESS" || result.error) {
+    const reported =
+      typeof result.error === "string" ? result.error.trim() : "";
     return failedOutput(
-      typeof result.error === "string" && result.error.trim()
-        ? result.error
-        : "Antigravity CLI did not complete successfully.",
+      reported || "Antigravity CLI did not complete successfully.",
+      reported,
     );
+  }
   const text =
     result.structured_output && typeof result.structured_output === "object"
       ? JSON.stringify(result.structured_output)

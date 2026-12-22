@@ -21,6 +21,7 @@ export function evidenceMatrixTextRead(payload: UnknownRecord) {
     .map(record)
     .filter((entry): entry is UnknownRecord => Boolean(entry));
   const shares = new Map<string, number>();
+  const overcounted = new Set<string>();
   for (const projection of projections) {
     const available = Number(projection.availableCharacters);
     const omitted = Number(projection.omittedCharacters);
@@ -37,14 +38,15 @@ export function evidenceMatrixTextRead(payload: UnknownRecord) {
     // Up to 1.0.3 tables and lists of structured text were dropped before the
     // plan counted the text. Only those plans store the text itself.
     if (
-      complete &&
       typeof projection.includedText === "string" &&
       !(
         Array.isArray(projection.includedChunkIDs) &&
         projection.includedChunkIDs.every((id) => /:text-\d+$/.test(String(id)))
       )
-    )
-      continue;
+    ) {
+      if (complete) continue;
+      overcounted.add(projection.sourceID);
+    }
     shares.set(
       projection.sourceID,
       complete ? 1 : Math.min(0.99, Math.max(0, 1 - omitted / available)),
@@ -52,6 +54,8 @@ export function evidenceMatrixTextRead(payload: UnknownRecord) {
   }
   return {
     shares,
+    /** Partly read papers whose share is less than `shares` says. */
+    overcounted,
     /** Up to 1.0.3 all rows of a matrix shared the limit of one run. */
     sharedLimit:
       projections.length > 1 &&

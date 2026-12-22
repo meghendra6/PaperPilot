@@ -36,7 +36,7 @@ const utf8Bytes = (value: unknown) =>
  * Drops the oldest versions from a catalog that is about to be exported, until
  * its files fit. The current version of every document stays, and each document
  * keeps an unbroken recent history. Only when the current versions alone do not
- * fit are archived documents left out, starting with the oldest.
+ * fit are archived documents left out: the oldest ones that take the space.
  */
 export function fitBackup(manifest: StudioManifest, limit: number) {
   const size = (version: StudioVersion) =>
@@ -76,6 +76,14 @@ export function fitBackup(manifest: StudioManifest, limit: number) {
     dropped.add(doc);
     kept.delete(doc.versions.at(-1)!);
     used -= size(doc.versions.at(-1)!);
+  }
+  // A large file can free more than was needed. Smaller ones then fit again.
+  for (const doc of [...dropped].reverse()) {
+    const version = doc.versions.at(-1)!;
+    if (used + size(version) > limit) continue;
+    dropped.delete(doc);
+    kept.add(version);
+    used += size(version);
   }
   if (used > limit) {
     const mebibytes = (bytes: number) => bytes / 1024 / 1024;
@@ -135,15 +143,16 @@ export function fitBackup(manifest: StudioManifest, limit: number) {
   ];
 }
 
-function listOmitted(entries: OmittedHistory[]) {
+function listOmitted(entries: OmittedHistory[], limit: number) {
   const listed = entries
-    .slice(0, 5)
+    .slice(0, limit)
     .map((entry) =>
       entry.before === undefined
         ? entry.name
         : `${entry.name} (${entry.versions} ${entry.versions === 1 ? "version" : "versions"} before version ${entry.before})`,
     );
-  if (entries.length > 5) listed.push(`${entries.length - 5} more files`);
+  if (entries.length > limit)
+    listed.push(`${entries.length - limit} more files`);
   return listed.join(", ");
 }
 
@@ -153,10 +162,10 @@ function omittedSentences(omitted: OmittedHistory[], leavesOut: string) {
   const history = omitted.filter((entry) => entry.before !== undefined);
   return [
     ...(files.length
-      ? [`${leavesOut} these archived files: ${listOmitted(files)}.`]
+      ? [`${leavesOut} these archived files: ${listOmitted(files, 50)}.`]
       : []),
     ...(history.length
-      ? [`${leavesOut} the oldest versions of ${listOmitted(history)}.`]
+      ? [`${leavesOut} the oldest versions of ${listOmitted(history, 5)}.`]
       : []),
   ].join(" ");
 }

@@ -1152,7 +1152,9 @@ function renderMatrix(
     root.append(metrics);
   }
   const partlyRead = view.rows.filter(
-    (row) => typeof row.textRead === "number" && row.textRead < 1,
+    (row) =>
+      row.textRead === "in part" ||
+      (typeof row.textRead === "number" && row.textRead < 1),
   ).length;
   if (partlyRead) {
     root.append(

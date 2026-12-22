@@ -234,13 +234,14 @@ export class StudioRepository {
   private replaceableAutosave(doc: StudioDocument, bytes: number) {
     const last = doc.versions.at(-1)!;
     if (!last.autosave) return undefined;
-    const age = Date.parse(this.now()) - Date.parse(last.autosave);
+    const age = Date.parse(this.now()) - Date.parse(last.autosave.since);
     // A rename or an archive change after this version is an explicit action.
     return last.revision === doc.revision &&
       age >= 0 &&
       age < AUTOSAVE_PERIOD_MS &&
-      // Text that was deleted, perhaps by accident, stays in the history.
-      last.bytes - bytes <= Math.max(200, last.bytes / 10)
+      // Text that was deleted, perhaps by accident, stays in the history. A
+      // DOCX is compressed, so a long passage can take only a few kilobytes.
+      last.autosave.bytes - bytes <= 200
       ? last
       : undefined;
   }
@@ -314,7 +315,12 @@ export class StudioRepository {
         ...version,
         ...(history.length ? { insertions: history } : {}),
         ...(coalesce
-          ? { autosave: replaced?.autosave ?? version.savedAt }
+          ? {
+              autosave: {
+                since: replaced?.autosave?.since ?? version.savedAt,
+                bytes: Math.max(replaced?.autosave?.bytes ?? 0, version.bytes),
+              },
+            }
           : {}),
       });
       await this.publish(manifest);

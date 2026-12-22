@@ -218,7 +218,7 @@ test("references that are imported again match the sources of an older draft", a
     });
     assert.equal(cited.sources.match(/<b:Source>/g)?.length, 1);
     assert.match(cited.text, citation);
-    // An older reference file does not shorten the name again.
+    // A reference file that has only the short name changes nothing.
     const kept = await edit(cited.bytes, (editor) =>
       repairWordNames(editor, [{ ...book([short]), title }]),
     );
@@ -226,5 +226,35 @@ test("references that are imported again match the sources of an older draft", a
       kept.sources.match(/<b:Author>.*<\/b:Author>/s)?.[0],
       cited.sources.match(/<b:Author>.*<\/b:Author>/s)?.[0],
     );
+  }
+});
+
+test("a source of another author or with a corrected name is left alone", async () => {
+  const report = (author: Names[number]) => book([author]);
+  const pairs: Array<[Names[number], Names[number]]> = [
+    [{ literal: "Ministry of health" }, { literal: "Ministry of education" }],
+    [
+      { family: "Kim", given: "Min-su" },
+      { family: "Kim", given: "Min-jun" },
+    ],
+    [
+      { family: "Berg", given: "Anna", "non-dropping-particle": "van" },
+      { family: "Berg", given: "Anna", "non-dropping-particle": "van der" },
+    ],
+  ];
+  for (const [stored, other] of pairs) {
+    const draft = await edit(DRAFT, (editor) =>
+      insertWordCitation(editor, [report(stored)]),
+    );
+    const author = (sources: string) =>
+      sources.match(/<b:Author>.*<\/b:Author>/s)?.[0];
+    const refreshed = await edit(draft.bytes, (editor) =>
+      repairWordNames(editor, [report(other)]),
+    );
+    assert.equal(author(refreshed.sources), author(draft.sources));
+    const both = await edit(draft.bytes, (editor) =>
+      insertWordCitation(editor, [report(other)]),
+    );
+    assert.equal(both.sources.match(/<b:Source>/g)?.length, 2);
   }
 });

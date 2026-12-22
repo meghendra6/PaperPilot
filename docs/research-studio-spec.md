@@ -38,8 +38,9 @@ privileged Zotero operations cross a bounded, project-bound message bridge.
   insertion, navigation or AI change never carry the mark. The mark is removed
   before anything names the version: opening the document, Save after an
   autosave, the open version list, an AI question, a build, a kernel start or an
-  insertion receipt. An autosave that is much shorter than the previous one does
-  not replace it, so deleted text stays in the history. Versions stored by 1.0.3
+  insertion receipt. An autosave whose file is more than 200 bytes smaller
+  than the largest autosave of the period does not replace the previous one, so
+  deleted text stays in the history. Versions stored by 1.0.3
   and earlier have no mark. No version is deleted automatically.
 - Document backups and project bundles hold the current version of every document
   and the newest history that fits in 96 MiB of JSON text. A document's history is
@@ -47,7 +48,8 @@ privileged Zotero operations cross a bounded, project-bound message bridge.
   and a notice name the history that was left out, at export and again after a
   restore, and the project keeps it. A bundle reserves space for conversations and
   research records first. When the current versions alone do not fit, archived
-  documents are left out, starting with the oldest, and named in the same way. The
+  documents that take the space are left out, starting with the oldest, and named
+  in the same way. The
   export fails, with the size and the largest files, only when the documents that
   are not archived do not fit.
 - Serialize mutations per project. A stale document revision cannot overwrite a

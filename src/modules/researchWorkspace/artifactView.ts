@@ -181,7 +181,7 @@ export interface ResearchWorkspaceMatrixView {
     sourceID: string;
     title: string;
     /** Share of the paper's text that a finished row was built from. */
-    textRead?: number | "not recorded";
+    textRead?: number | "in part" | "not recorded";
     cells: ResearchWorkspaceMatrixCellView[];
   }>;
   /** All rows shared one text limit, so a new run can read more. */
@@ -1301,7 +1301,7 @@ function matrixView(
     }))
     .filter((entry) => entry.id);
   if (!columns.length) return undefined;
-  const { shares, sharedLimit } = evidenceMatrixTextRead(value);
+  const { shares, overcounted, sharedLimit } = evidenceMatrixTextRead(value);
   const rows: ResearchWorkspaceMatrixView["rows"] = matrix.rows
     .map((entry) => record(entry))
     .filter((entry): entry is UnknownRecord => Boolean(entry))
@@ -1321,7 +1321,13 @@ function matrixView(
       return {
         sourceID,
         title: text(entry.title, text(entry.paperKey, "Paper")),
-        ...(cells.length ? { textRead: share ?? "not recorded" } : {}),
+        ...(cells.length
+          ? {
+              textRead: overcounted.has(sourceID)
+                ? "in part"
+                : (share ?? "not recorded"),
+            }
+          : {}),
         cells,
       };
     });

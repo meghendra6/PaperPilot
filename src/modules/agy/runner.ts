@@ -325,7 +325,7 @@ export async function readAgyRunProgress(paths: {
     ]
       .filter(Boolean)
       .join("\n"),
-    providerError: parsed?.errorText,
+    providerError: parsed?.providerError,
     parsedOutput: succeeded ? parsed.text : "",
     resumeSessionId: succeeded ? parsed.sessionID : undefined,
     structuredOutput: parsed?.structuredOutput ?? false,

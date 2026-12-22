@@ -155,7 +155,7 @@ function safeError(error: unknown) {
       )
       // Commands such as /login and words such as and/or are not paths.
       .replace(
-        /[A-Za-z]:\\[^\s"'<>]+|(?:file:\/\/|(?<!https?:|[\w/]))\/[^\s"'<>/]+\/[^\s"'<>]*/g,
+        /[A-Za-z]:\\[^\s"'<>]+|(?:file:\/\/|(?<!https?:|[\w/]))\/[^\s"'<>/]+\/[^\s"'<>]*(?<![,;:.)])/g,
         "[local-path]",
       )
       // The rest of an unquoted path whose folder names contain spaces. It has

@@ -639,14 +639,14 @@ test("a saved matrix shows how much of each paper was read", () => {
 
   // Version 1.0.3 dropped tables and lists of structured text before it counted
   // the text, so its full count proves nothing. Plain text was complete.
-  const counted = (chunkID: string) =>
+  const counted = (chunkID: string, omitted = 0) =>
     rowsOf({
       ...saved,
       contextPlan: {
         requestedBudget: 180_000,
         projections: [
           {
-            ...projection("FULL", 20_000, 0),
+            ...projection("FULL", 20_000, omitted),
             includedText: "Text",
             includedChunkIDs: [chunkID],
           },
@@ -655,6 +655,12 @@ test("a saved matrix shows how much of each paper was read", () => {
     }).rows[0];
   assert.match(counted("FULL:p1-c2"), /Text read: not recorded.*Not found/s);
   assert.match(counted("FULL:text-0"), /Text read: 100%.*Not reported/s);
+  // Its partial count is too high, so the row shows no number.
+  assert.match(
+    counted("FULL:p1-c2", 5_000),
+    /Text read: in part.*Not found in read text/s,
+  );
+  assert.match(counted("FULL:text-0", 5_000), /Text read: 75%/);
 
   // The oldest results do not record what was read.
   const unrecorded = rowsOf({ matrix: saved.matrix });

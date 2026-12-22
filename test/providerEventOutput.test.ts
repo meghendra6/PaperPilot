@@ -61,7 +61,11 @@ test("Claude partial text stays separate from malformed trailing events and erro
   );
   assert.equal(parsed.text, "safe partial");
   assert.equal(parsed.errorText, "auth diagnostic");
+  assert.equal(parsed.providerError, "auth diagnostic");
   assert.equal(parsed.failed, true);
+  const silent = parseClaudeOutput(jsonl([{ type: "result", is_error: true }]));
+  assert.equal(silent.errorText, "Claude returned an error result.");
+  assert.equal(silent.providerError, undefined);
 });
 
 test("Codex parses source events rather than treating diagnostics as assistant output", () => {

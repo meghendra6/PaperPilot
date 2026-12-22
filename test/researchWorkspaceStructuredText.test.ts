@@ -225,6 +225,14 @@ test("citation contexts read a bibliography that the extractor stores as a list"
     ]),
     // The heading alone is not a reference; read the Markdown instead.
     structuredPaper([...body, heading(5, 9, "References")], markdown),
+    // A page number or the rest of a reference can stand between references.
+    structuredPaper([
+      ...body,
+      heading(5, 9, "References"),
+      paragraph(9, references[0], 6),
+      paragraph(9, "10", 7),
+      paragraph(10, references[1], 8),
+    ]),
     // A checklist after the references keeps their section path.
     structuredPaper([
       ...body,

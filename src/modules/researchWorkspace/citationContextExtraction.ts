@@ -294,12 +294,17 @@ function buildReferenceIndex(paper: ResearchWorkspacePaper) {
     entries.push(...referenceLines(referenceSection(paper.context).references));
   }
   const byKey = new Map<string, ExtractedCitationReference>();
+  const numbered = new Set<string>();
   for (const [index, entry] of entries.entries()) {
     const parsed = parseReference(entry.raw, entry.key);
     const key = entry.key ?? String(index + 1);
     // A numbered list after the references, such as a checklist, can still
     // carry their section path. The first entry with a number is the reference.
-    if (!byKey.has(key)) byKey.set(key, parsed);
+    // An entry without one, such as the rest of a reference that continues on
+    // the next page, has only its position and gives way to it.
+    if (entry.key ? !numbered.has(key) : !byKey.has(key))
+      byKey.set(key, parsed);
+    if (entry.key) numbered.add(key);
     if (parsed.firstAuthor && parsed.year) {
       byKey.set(`${parsed.firstAuthor}:${parsed.year}`, parsed);
     }

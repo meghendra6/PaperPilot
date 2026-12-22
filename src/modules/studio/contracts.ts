@@ -13,8 +13,11 @@ export interface StudioVersion {
   sha256?: string;
   origin?: OutputOrigin;
   insertions?: StudioInsertion[];
-  /** Start of the autosave period. The next autosave may replace this version. */
-  autosave?: string;
+  /**
+   * The next autosave may replace this version. Holds the start of the autosave
+   * period and the largest size that a version had in it.
+   */
+  autosave?: { since: string; bytes: number };
 }
 
 /** Autosaves of one document share one version for this long. */
@@ -155,8 +158,10 @@ export function parseStudioManifest(
         typeof version.author !== "string" ||
         version.author.length > 200 ||
         (version.autosave !== undefined &&
-          (typeof version.autosave !== "string" ||
-            !Number.isFinite(Date.parse(version.autosave)))) ||
+          (typeof version.autosave?.since !== "string" ||
+            !Number.isFinite(Date.parse(version.autosave.since)) ||
+            !Number.isSafeInteger(version.autosave.bytes) ||
+            version.autosave.bytes < version.bytes)) ||
         !["import", "edit", "restore", "ai"].includes(version.reason)
       ) {
         throw new Error("Invalid document version.");
