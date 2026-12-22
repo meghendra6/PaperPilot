@@ -99,3 +99,46 @@ test("an edit held during an autosave waits, unless the document is about to cha
   await coordinator.save(true);
   assert.equal(saved, 3);
 });
+
+test("a save counts as an autosave only while no action of the user waits for it", async () => {
+  let revision = 1;
+  let saved = 0;
+  const kinds: string[] = [];
+  let release: () => void = () => {};
+  const coordinator = new SaveCoordinator(
+    () => revision !== saved,
+    async (autosave) => {
+      const captured = revision;
+      kinds.push(autosave ? "autosave" : "requested");
+      await new Promise<void>((resolve) => (release = resolve));
+      saved = captured;
+    },
+  );
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const finish = async (flight: Promise<void>) => {
+    await settle();
+    release();
+    await flight;
+  };
+  await finish(coordinator.save(true, true));
+  // The Save command keeps editing, like the timer does.
+  revision = 2;
+  await finish(coordinator.save(true));
+  revision = 3;
+  await finish(coordinator.save());
+  assert.deepEqual(kinds, ["autosave", "requested", "requested"]);
+
+  // The user types and presses Save while an autosave is being written.
+  revision = 4;
+  const timer = coordinator.save(true, true);
+  await settle();
+  revision = 5;
+  const command = coordinator.save(true);
+  release();
+  await settle();
+  release();
+  await Promise.all([timer, command]);
+  revision = 6;
+  await finish(coordinator.save(true, true));
+  assert.deepEqual(kinds.slice(3), ["autosave", "requested", "autosave"]);
+});

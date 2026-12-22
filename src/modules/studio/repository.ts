@@ -11,16 +11,22 @@ import {
 } from "./projectLinks";
 import { parseBoard } from "./board";
 import {
+  assertProjectSnapshotRevision,
   parseProjectBundle,
   parseProjectContext,
+  projectBundle,
+  projectContextSize,
   encodeProjectText,
+  type StudioProjectContext,
 } from "./projectBundle";
 import {
   MAX_BACKUP_TEXT,
+  fitBackup,
   parseDocumentBackup,
   type StudioDocumentBackup,
 } from "./backup";
 import {
+  AUTOSAVE_PERIOD_MS,
   assertDocumentName,
   assertStudioID,
   assertInsertions,
@@ -171,7 +177,35 @@ export class StudioRepository {
     });
   }
 
-  async read(projectID: string, id: string, revision?: number) {
+  /** With `keep`, later autosaves cannot replace the version that is returned. */
+  async read(projectID: string, id: string, revision?: number, keep = false) {
+    // An autosave removes the bytes it replaced, so a read has to wait for it.
+    return this.exclusive(projectID, async () => {
+      if (keep) await this.keepWithin(projectID, [id]);
+      return this.readVersion(projectID, id, revision);
+    });
+  }
+
+  /**
+   * Returns the catalog and makes its current versions permanent. Work that
+   * records a revision, or reads it later, starts from this catalog.
+   */
+  async keep(projectID: string, ids?: string[]) {
+    return this.exclusive(projectID, () => this.keepWithin(projectID, ids));
+  }
+
+  private async keepWithin(projectID: string, ids?: string[]) {
+    const manifest = await this.list(projectID);
+    const autosaves = manifest.documents
+      .filter((doc) => !ids || ids.includes(doc.id))
+      .map((doc) => doc.versions.at(-1)!)
+      .filter((version) => version.autosave);
+    for (const version of autosaves) delete version.autosave;
+    if (autosaves.length) await this.publish(manifest);
+    return manifest;
+  }
+
+  private async readVersion(projectID: string, id: string, revision?: number) {
     const doc = this.document(await this.list(projectID), id);
     const version =
       revision === undefined
@@ -196,6 +230,36 @@ export class StudioRepository {
     return { document: doc, version, base64: payload.base64 as string };
   }
 
+  /** The version that the next autosave may replace, if there is one. */
+  private replaceableAutosave(doc: StudioDocument) {
+    const last = doc.versions.at(-1)!;
+    if (!last.autosave) return undefined;
+    const age = Date.parse(this.now()) - Date.parse(last.autosave);
+    // A rename or an archive change after this version is an explicit action.
+    return last.revision === doc.revision &&
+      age >= 0 &&
+      age < AUTOSAVE_PERIOD_MS
+      ? last
+      : undefined;
+  }
+
+  private async discard(manifest: StudioManifest, replaced: StudioVersion) {
+    if (
+      manifest.documents.some((doc) =>
+        doc.versions.some((version) => version.blobID === replaced.blobID),
+      )
+    )
+      return;
+    try {
+      await this.files.remove(
+        `${this.directory(manifest.projectID)}/blobs/${replaced.blobID}.json`,
+      );
+    } catch {
+      // The save is already published. An unreferenced blob only uses space.
+    }
+  }
+
+  /** `autosave` marks a save that no command of the user asked for. */
   async save(
     projectID: string,
     id: string,
@@ -204,6 +268,7 @@ export class StudioRepository {
     author: string,
     reason: "edit" | "ai" = "edit",
     insertions: StudioInsertion[] = [],
+    autosave = false,
   ) {
     assertInsertions(insertions);
     documentByteLength(base64);
@@ -215,6 +280,9 @@ export class StudioRepository {
         throw new Error(
           "Restore this document from the archive before editing.",
         );
+      // Inserting a figure or table is an explicit action.
+      const coalesce = autosave && !insertions.length;
+      const replaced = coalesce ? this.replaceableAutosave(doc) : undefined;
       doc.revision += 1;
       const history = [
         ...(doc.versions.at(-1)?.insertions ?? []),
@@ -222,58 +290,92 @@ export class StudioRepository {
       ];
       assertInsertions(history);
       for (const insertion of insertions) {
-        const asset = this.document(manifest, insertion.assetID);
-        if (
-          !asset.versions.some(
-            (version) => version.revision === insertion.assetRevision,
-          )
-        )
+        const asset = this.document(manifest, insertion.assetID).versions.find(
+          (version) => version.revision === insertion.assetRevision,
+        );
+        if (!asset)
           throw new Error("The inserted asset version is unavailable.");
+        // The receipt points to this version from now on.
+        delete asset.autosave;
       }
+      const version = await this.version(
+        projectID,
+        doc.revision,
+        base64,
+        author,
+        reason,
+      );
+      if (replaced) doc.versions.pop();
       doc.versions.push({
-        ...(await this.version(
-          projectID,
-          doc.revision,
-          base64,
-          author,
-          reason,
-        )),
+        ...version,
         ...(history.length ? { insertions: history } : {}),
+        ...(coalesce
+          ? { autosave: replaced?.autosave ?? version.savedAt }
+          : {}),
       });
       await this.publish(manifest);
+      if (replaced) await this.discard(manifest, replaced);
       return doc;
     });
   }
 
   async exportDocuments(projectID: string, allowEmpty = false) {
+    return JSON.stringify(await this.backup(projectID, allowEmpty));
+  }
+
+  /** `collect` must not change documents: the bundle holds one project state. */
+  async exportProjectBundle(
+    projectID: string,
+    collect: () => Promise<StudioProjectContext>,
+  ) {
+    const { revision } = await this.list(projectID);
+    // The context comes first, because it limits the history that still fits.
+    const context = await collect();
+    const documents = await this.backup(
+      projectID,
+      true,
+      projectContextSize(context),
+    );
+    assertProjectSnapshotRevision(documents, revision);
+    return {
+      text: projectBundle(documents, context),
+      omitted: documents.omitted,
+    };
+  }
+
+  /** `reserved` is the space that a project bundle needs beside the documents. */
+  async backup(
+    projectID: string,
+    allowEmpty = false,
+    reserved = 0,
+  ): Promise<StudioDocumentBackup> {
     return this.exclusive(projectID, async () => {
       const manifest = await this.list(projectID);
       if (!manifest.documents.length && !allowEmpty)
         throw new Error("This project has no documents to back up.");
       if (!manifest.revision) manifest.revision = 1;
+      const omitted = fitBackup(manifest, MAX_BACKUP_TEXT - 131072 - reserved);
       const blobs: Record<string, string> = Object.create(null);
-      let size = JSON.stringify(manifest).length;
       for (const doc of manifest.documents)
         for (const version of doc.versions) {
           if (Object.prototype.hasOwnProperty.call(blobs, version.blobID))
             continue;
-          const saved = await this.read(projectID, doc.id, version.revision);
-          size += saved.base64.length;
-          if (size > MAX_BACKUP_TEXT - 65536)
-            throw new Error(
-              "Document history exceeds the 96 MiB backup limit. Export individual files separately.",
-            );
+          const saved = await this.readVersion(
+            projectID,
+            doc.id,
+            version.revision,
+          );
           blobs[version.blobID] = saved.base64;
           version.sha256 ??= await this.hash(saved.base64);
         }
-      const backup: StudioDocumentBackup = {
+      return {
         format: "paperpilot-studio-documents",
         schemaVersion: 1,
         exportedAt: this.now(),
         manifest,
         blobs,
+        ...(omitted.length ? { omitted } : {}),
       };
-      return JSON.stringify(backup);
     });
   }
 
@@ -304,6 +406,8 @@ export class StudioRepository {
         if (version.sha256 && version.sha256 !== digest)
           throw new Error("The backup failed its document checksum.");
         version.sha256 = digest;
+        // Imported versions are permanent.
+        delete version.autosave;
       }
     return this.exclusive(projectID, async () => {
       const current = await this.list(projectID);
@@ -431,11 +535,12 @@ export class StudioRepository {
         "Renaming does not convert formats. Keep the file extension.",
       );
     const oldName = doc.name;
+    const names = manifest.documents.map((entry) => entry.name);
     let total = 0;
     for (const entry of manifest.documents.filter(
       (entry) => !entry.archived && LINK_DOCUMENT.test(entry.name),
     )) {
-      const saved = await this.read(manifest.projectID, entry.id);
+      const saved = await this.readVersion(manifest.projectID, entry.id);
       total += saved.version.bytes;
       if (total > 64 * 1024 * 1024)
         throw new Error(
@@ -448,6 +553,7 @@ export class StudioRepository {
         entry.id === doc.id ? name : entry.name,
         oldName,
         name,
+        names,
       );
       if (after !== before) {
         const insertions = entry.versions.at(-1)?.insertions;
@@ -495,11 +601,8 @@ export class StudioRepository {
         });
       if (!LINK_DOCUMENT.test(doc.name) && !/\.kanban$/i.test(doc.name))
         continue;
-      const saved = await this.read(
-        projectID,
-        doc.id,
-        doc.versions.at(-1)!.revision,
-      );
+      // An autosave may have replaced the version that the catalog listed.
+      const saved = await this.read(projectID, doc.id);
       total += saved.version.bytes;
       if (total > 64 * 1024 * 1024)
         throw new Error(
@@ -561,7 +664,7 @@ export class StudioRepository {
       const manifest = await this.list(projectID);
       const doc = this.document(manifest, id);
       this.check(doc, expectedRevision);
-      const saved = await this.read(projectID, id, revision);
+      const saved = await this.readVersion(projectID, id, revision);
       doc.revision += 1;
       doc.archived = false;
       doc.versions.push({

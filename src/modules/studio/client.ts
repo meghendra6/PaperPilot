@@ -236,23 +236,20 @@ backupDetails.append(
   node("summary", "Local backups"),
   node(
     "p",
-    "Project bundles include all document versions, archived files, conversations and research record snapshots. Restore into a new project. Imported research records remain historical until sources are explicitly rebound in Research Workspace. Zotero attachment bytes, runtime packages and credentials are separate; import PDFs as project files to include them. Document-only backups omit live conversations and research records.",
+    "Project bundles include archived files, conversations, research record snapshots, and document versions up to 96 MiB. Restore into a new project. Imported research records remain historical until sources are explicitly rebound in Research Workspace. Zotero attachment bytes, runtime packages and credentials are separate; import PDFs as project files to include them. Document-only backups omit live conversations and research records.",
     "surface-notice",
   ),
   button("Back up documents", () =>
     documentOperation(async () => {
-      const result = await request<{ path: string }>("backup.export");
-      status.textContent = `Document backup saved to ${result.path}`;
-      revealButton.hidden = false;
-      backupDialog.close();
+      backupSaved("Document backup", await request("backup.export"));
     }),
   ),
   button("Back up local project", () =>
     documentOperation(async () => {
-      const result = await request<{ path: string }>("backup.project.export");
-      status.textContent = `Local project bundle saved to ${result.path}`;
-      revealButton.hidden = false;
-      backupDialog.close();
+      backupSaved(
+        "Local project bundle",
+        await request("backup.project.export"),
+      );
     }),
   ),
   button("Restore local project…", () => {
@@ -265,6 +262,15 @@ backupDetails.append(
   }),
   backupInput,
 );
+/** The dialog stays open to show which history the backup left out. */
+function backupSaved(label: string, result: { path: string; notice: string }) {
+  status.textContent = `${label} saved to ${result.path}`;
+  delete status.dataset.error;
+  revealButton.hidden = false;
+  backupError.textContent = "";
+  backupNotice.textContent = result.notice;
+  if (!result.notice) backupDialog.close();
+}
 const fileList = node("nav");
 const fileSearch = node("input");
 fileSearch.type = "search";
@@ -301,9 +307,12 @@ backupDialog.setAttribute("aria-label", "Local project backups");
 backupDetails.open = true;
 const backupError = node("p", undefined, "dialog-error");
 backupError.setAttribute("role", "alert");
+const backupNotice = node("p");
+backupNotice.setAttribute("role", "status");
 backupDialog.append(
   backupDetails,
   backupError,
+  backupNotice,
   button("Close backups", () => backupDialog.close()),
 );
 projectTools.append(
@@ -313,7 +322,10 @@ projectTools.append(
       await request<Awaited<ReturnType<StudioRepository["links"]>>>("links");
     projectGraph(links, active?.id, (id) => openDocument(id).catch(showError));
   }),
-  button("Backups…", () => backupDialog.showModal()),
+  button("Backups…", () => {
+    backupNotice.textContent = "";
+    backupDialog.showModal();
+  }),
 );
 sidebar.append(
   fileCommands,
@@ -878,7 +890,7 @@ function autosave() {
     timer = window.setTimeout(autosave, 1500);
     return;
   }
-  void save(true).catch(showError);
+  void save(true, true).catch(showError);
 }
 
 function toBase64(bytes: Uint8Array<ArrayBufferLike>) {
@@ -1459,7 +1471,7 @@ async function currentBytes() {
 
 const saveCoordinator = new SaveCoordinator(
   () => Boolean(active && ready && savedEditRevision !== editRevision),
-  async () => {
+  async (autosave) => {
     const captured = active!;
     // Closing the note is an edit, so do it before reading the revision.
     closeBlankNote(editor?.activeEditor);
@@ -1472,6 +1484,7 @@ const saveCoordinator = new SaveCoordinator(
       expectedRevision: captured.revision,
       base64,
       insertions,
+      autosave,
     });
     if (active?.id !== captured.id)
       throw new Error(
@@ -1496,13 +1509,15 @@ const saveCoordinator = new SaveCoordinator(
 );
 
 /** The Save command. It also stores the removal of a note left blank. */
-function saveAndKeepEditing() {
+async function saveAndKeepEditing() {
   closeBlankNote(editor?.activeEditor);
-  return save(true);
+  await save(true);
+  // An autosave may have stored these edits before the command did.
+  if (active) await request("keep", { id: active.id });
 }
 
-async function save(keepEditing = false): Promise<void> {
-  const flight = saveCoordinator.save(keepEditing);
+async function save(keepEditing = false, autosave = false): Promise<void> {
+  const flight = saveCoordinator.save(keepEditing, autosave);
   updateActions();
   try {
     await flight;
@@ -1643,8 +1658,12 @@ importInput.addEventListener("change", () => {
   })().catch(showError);
 });
 
-function showHistory() {
+async function showHistory() {
   if (!active) return;
+  // An autosave must not replace a version that this list offers.
+  const { id } = active;
+  await request("keep", { id });
+  if (active?.id !== id) return;
   history.replaceChildren(
     node("h2", "Saved versions"),
     button("Close history", () => {

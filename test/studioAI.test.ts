@@ -282,6 +282,44 @@ test("AI runs preserve originals until reviewed; applied changes are versioned a
   assert.ok([...disk.values()].every((text) => !text.includes(config.apiKey)));
 });
 
+test("the version that a question captured outlives later autosaves", async () => {
+  let docID = "";
+  const autosave = (revision: number, text: string) =>
+    repository.save(
+      "project",
+      docID,
+      revision,
+      encode(text),
+      "You",
+      "edit",
+      [],
+      true,
+    );
+  const { service, repository } = fixture(async () => {
+    // The user keeps typing while the model answers.
+    await autosave(2, "old claim, edited");
+    return JSON.stringify({ reply: "", changes: [proposal(docID, 2)] });
+  });
+  docID = (
+    await repository.create("project", "draft.md", encode("claim"), "You")
+  ).id;
+  await autosave(1, "old claim");
+  const history = await service.ask(config, "Edit.", [docID]);
+  assert.equal(history.turns[0].context[0].revision, 2);
+  assert.equal(
+    (await repository.read("project", docID, 2)).base64,
+    encode("old claim"),
+  );
+  await assert.rejects(
+    service.decide(history.turns[0].changes[0].id, "apply"),
+    /captured document/,
+  );
+  assert.equal(
+    (await repository.read("project", docID)).base64,
+    encode("old claim, edited"),
+  );
+});
+
 test("a newer manual version blocks a stale AI proposal without losing either", async () => {
   let docID = "";
   const { service, repository } = fixture(async () =>

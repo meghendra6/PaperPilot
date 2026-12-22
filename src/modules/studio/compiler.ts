@@ -178,7 +178,8 @@ export class StudioCompilerService {
         }
       }
       check();
-      const manifest = await this.repository.list(this.projectID);
+      // The build reads these versions later and names them in its report.
+      const manifest = await this.repository.keep(this.projectID);
       const selected = manifest.documents.find((doc) => doc.id === id);
       if (
         !selected ||

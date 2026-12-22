@@ -1253,6 +1253,10 @@ Word, model providers and kernel languages remain separate evidence layers.
   matching alone. Check the toolbar with Assistant open and a narrow window.
 - Edit during saving, navigate, rename, archive/restore and restore an old version.
   A failed save must retain the draft; stale revisions must fail visibly.
+- Type in a DOCX with several pauses of two seconds. History must gain one version
+  for these autosaves. Press Cmd/Ctrl+S, type again and pause. The version from
+  before the command must stay in History and restore correctly. Open History,
+  wait for an autosave, and restore the newest listed version.
 - Select context files, ask the project assistant, inspect its captured revisions,
   apply/reject proposals, reload and inspect history. Repeat an apply after a
   storage failure and confirm only one new document version. Test a manual edit
@@ -1290,8 +1294,15 @@ Additional Studio checks:
 - Back up documents including archived files and multiple versions. Restore into
   an empty project. Confirm occupied projects and bad checksums reject without
   overwriting data. Evidence records and conversations are outside this backup.
+- In a project with more than 96 MiB of history, run both backups. The dialog must
+  stay open and name the files and versions that were left out. Restore each into
+  an empty project and compare the current files. Existing versions must stay in
+  the original project.
 - Archive/resume an AI conversation. Preserve the conversation being replaced,
   and reject proposals whose target revision changed since their original turn.
+- Import project Zotero references with `&`, `%`, `$`, `#` and `_` in a title,
+  journal name and web address. Cite one in a `.tex` draft, build it, and compare
+  the printed bibliography with Zotero.
 - Import manual Unicode BibTeX and insert APA text. Native Zotero snapshots and
   installed CSL styles require separate native validation. Insert Word citation
   fields from multiple files, repeat and reorder sources, then refresh with APA

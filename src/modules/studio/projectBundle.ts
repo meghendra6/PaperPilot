@@ -164,15 +164,18 @@ export function parseProjectContext(value: unknown): StudioProjectContext {
   };
 }
 
+/** Space beside the documents, in the bundle and again when it is restored. */
+export function projectContextSize(context: StudioProjectContext) {
+  return encodeProjectText(JSON.stringify(context, null, 2)).length + 65536;
+}
+
 export function projectBundle(
   documents: StudioDocumentBackup,
   context: StudioProjectContext,
 ) {
   const normalized = parseProjectContext(context);
   if (
-    JSON.stringify(documents).length +
-      encodeProjectText(JSON.stringify(normalized, null, 2)).length +
-      65536 >
+    JSON.stringify(documents).length + projectContextSize(normalized) >
     MAX_BACKUP_TEXT
   )
     throw new Error(
