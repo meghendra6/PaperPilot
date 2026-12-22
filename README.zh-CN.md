@@ -214,7 +214,7 @@ Mastery prompt 要求问题和评估采用严格 JSON。用户回答和历史轮
 
 ## 引擎模式
 
-v1.0.3 的阅读器、Research Workspace 和 Research Studio 均支持这三种 CLI。实际可用的模型取决于已安装的 CLI 和账号权限。Paper Pilot 的网页搜索和验证型先行研究发现仅支持 Codex CLI。
+v1.0.4 的阅读器、Research Workspace 和 Research Studio 均支持这三种 CLI。实际可用的模型取决于已安装的 CLI 和账号权限。Paper Pilot 的网页搜索和验证型先行研究发现仅支持 Codex CLI。
 
 | 模式              | 适用场景             | 当前优势                                                     |
 | ----------------- | -------------------- | ------------------------------------------------------------ |

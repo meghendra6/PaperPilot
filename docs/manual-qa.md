@@ -12,7 +12,7 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 - [ ] The candidate `.xpi` installs successfully in Zotero
 - [ ] Java 11+ is installed if OpenDataLoader-backed structured extraction is expected
 
-### 1.0.3 CLI compatibility
+### 1.0.4 CLI compatibility
 
 - [ ] In a clean profile verify that Codex offers `gpt-6.3-astra` with `medium` selected. Switch from `persistent` to a model without that level and check the saved and executed effort.
 - [ ] Upgrade with an explicit model pin and a restricted allowlist. Check the reader and Studio both retain the choices.
