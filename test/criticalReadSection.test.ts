@@ -900,3 +900,23 @@ test("the Step 3 card counts papers with unverified publication on their own", (
     /1 other peer-reviewed · 0 novelty signals(?! ·)/,
   );
 });
+
+test("a revised Step 4 shows that prior work is missing while Step 3 is open again", () => {
+  let state: CriticalReadState = continueWithoutPriorWork(stepThreeState());
+  while (state.phase !== "complete") {
+    state = completeCriticalReadStep({
+      state: markCriticalReadStepRunning(state, "My assessment"),
+      output: output({}),
+    });
+  }
+  const revised = reviseCriticalReadStep(reviseCriticalReadStep(state, 3), 4);
+  assert.equal(revised.steps[2].status, "ready");
+  assert.match(
+    renderedSection(revised).activeStep,
+    /Prior work was not searched\. This Critical Read has not checked/,
+  );
+  assert.doesNotMatch(
+    renderedSection(reviseCriticalReadStep(state, 2)).activeStep,
+    /Prior work was not searched/,
+  );
+});

@@ -18,6 +18,7 @@ import type {
 } from "../criticalRead/types";
 import {
   getCriticalReadPriorWorkGap,
+  getCriticalReadPriorWorkGapForRun,
   getCriticalReadStep,
 } from "../criticalRead/workflow";
 
@@ -607,8 +608,8 @@ function renderCriticalReadBody(params: {
   const unavailableReason =
     step.id === 3 ? params.discoveryUnavailableReason : undefined;
   if (unavailableReason) appendNote(doc, card, unavailableReason);
-  const priorWorkGap = getCriticalReadPriorWorkGap(state);
-  if (priorWorkGap && step.id > 3) {
+  const priorWorkGap = getCriticalReadPriorWorkGapForRun(state, step.id);
+  if (priorWorkGap) {
     const gap = describePriorWorkGap(priorWorkGap);
     appendNote(doc, card, `${gap.statement} ${gap.consequence}`);
   }

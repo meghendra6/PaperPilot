@@ -123,6 +123,21 @@ export function getCriticalReadPriorWorkGap(
     : "no_verified_result";
 }
 
+/**
+ * The gap that a step after Step 3 has when it runs. Revising such a step can
+ * run it while Step 3 is open again and holds no prior work.
+ */
+export function getCriticalReadPriorWorkGapForRun(
+  state: CriticalReadState,
+  stepID: CriticalReadStepID,
+) {
+  const step = getCriticalReadStep(state, 3);
+  if (stepID <= 3 || !step) return undefined;
+  return step.status === "complete"
+    ? getCriticalReadPriorWorkGap(state)
+    : (step.priorWorkGap ?? "not_searched");
+}
+
 export function canRunCriticalReadStep(
   state: CriticalReadState,
   readerInput = "",

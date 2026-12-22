@@ -120,6 +120,7 @@ language; existing Zotero notes and verbatim source material remain unchanged.
   - Step 3 invokes the same verified discovery workflow and display lanes
   - when the search is unavailable on the current engine, or after a search failed or found nothing, the reader can complete Step 3 without it. `priorWorkGap` then records `not_searched` or `no_verified_result`. The prompts for Steps 4 to 7 state the gap and forbid implying that prior work, novelty, or a comparison with other papers was checked
   - a search that found only papers with unverified publication completes Step 3 and lists them, but counts as `no_verified_result`. This gap is derived from the saved lanes and is not stored
+  - a revised Step 4, 5 or 6 can run while Step 3 is open again; its prompt and card then state the missing prior work in the same way
   - Paper Pilot itself, not the model, states a recorded gap: in the cards for Steps 3 to 7, and, in the selected response language, at the top and in Steps 3 to 7 of the report and saved note. A cancelled search records nothing; revising Step 3 allows a later search and invalidates Step 7
   - Step 5 uses results/figures/tables before the authors' discussion or conclusion; Step 6 then compares reader and author conclusions
   - Step 4 covers assumptions, data, controls, baselines, metrics, statistics, reproducibility, and validity threats using supported/concern/unclear/not-applicable judgments

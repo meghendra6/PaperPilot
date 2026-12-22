@@ -10,7 +10,10 @@ import {
   isPublicationUnverified,
 } from "../discovery/lanes";
 import type { DiscoveredPaper } from "../discovery/types";
-import { getCriticalReadPriorWorkGap } from "./workflow";
+import {
+  getCriticalReadPriorWorkGap,
+  getCriticalReadPriorWorkGapForRun,
+} from "./workflow";
 
 function boundedSourceData(value: unknown, depth = 0): unknown {
   if (typeof value === "string") {
@@ -475,8 +478,10 @@ export function buildCriticalReadStepPrompt(params: {
   const currentStep = params.state.steps.find(
     (step) => step.id === params.stepID,
   );
-  const priorWorkGap =
-    params.stepID > 3 ? getCriticalReadPriorWorkGap(params.state) : undefined;
+  const priorWorkGap = getCriticalReadPriorWorkGapForRun(
+    params.state,
+    params.stepID,
+  );
   return [
     `Run Critical Read step ${params.stepID}.`,
     params.responseLanguage

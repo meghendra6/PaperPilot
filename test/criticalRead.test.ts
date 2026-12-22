@@ -802,10 +802,53 @@ test("prompts for Steps 4 to 7 state missing prior work and forbid implying a ch
       assert.ok(prompt.includes(record));
     }
   }
+  const searched = completeCriticalReadStep({
+    state: markCriticalReadStepRunning(atPriorWorkStep()),
+    discovery: verifiedDiscovery([["Found Paper", "verified_main"]]),
+  });
   assert.doesNotMatch(
-    buildCriticalReadStepPrompt({ state: atPriorWorkStep(), stepID: 4 }),
+    buildCriticalReadStepPrompt({ state: searched, stepID: 4 }),
     /priorWork|Never state or imply that prior work/,
   );
+});
+
+test("a revised Step 4 to 7 learns that prior work is missing while Step 3 is open again", () => {
+  const notSearched = /^Prior work was not searched in this Critical Read\./m;
+  const complete = finishAfterPriorWork(
+    continueWithoutPriorWork(atPriorWorkStep()),
+  );
+  const failed = finishAfterPriorWork(
+    continueWithoutPriorWork(
+      failCriticalReadPriorWorkSearch(atPriorWorkStep(), "Failed."),
+    ),
+  );
+  for (const stepID of [4, 5, 6] as const) {
+    for (const [state, reopened, statement] of [
+      [complete, 2, notSearched],
+      [complete, 3, notSearched],
+      [failed, 2, notSearched],
+      [failed, 3, /^A prior-work search was tried in this Critical Read/m],
+    ] as const) {
+      const revised = reviseCriticalReadStep(
+        reviseCriticalReadStep(state, reopened),
+        stepID,
+      );
+      assert.equal(revised.currentStep, stepID);
+      assert.notEqual(revised.steps[2].status, "complete");
+      const prompt = buildCriticalReadStepPrompt({ state: revised, stepID });
+      assert.match(prompt, statement);
+      assert.match(prompt, /Never state or imply that prior work, novelty/);
+    }
+  }
+  // Steps 1 and 2 come before the search, so they need no such rule.
+  for (const stepID of [1, 2] as const)
+    assert.doesNotMatch(
+      buildCriticalReadStepPrompt({
+        state: reviseCriticalReadStep(complete, stepID),
+        stepID,
+      }),
+      /Never state or imply that prior work/,
+    );
 });
 
 test("the report and its saved note state missing prior work in every response language", () => {
