@@ -8,6 +8,7 @@ import {
   addDataRow,
   removeDataRow,
   removeDataColumn,
+  sortDataRows,
 } from "../src/modules/studio/dataTable";
 
 test("single-column empty CSV and TSV rows survive saving and reopening", () => {
@@ -176,4 +177,81 @@ test("malformed quotes before a long run of spaces are rejected in linear time",
   const start = performance.now();
   assert.throws(() => parseDataTable("data.csv", source));
   assert.ok(performance.now() - start < 8_000);
+});
+
+function sortedCells(cells: string[], ascending = true) {
+  const table = parseDataTable(
+    "data.csv",
+    `value,row\n${cells.map((cell, row) => `"${cell}",${row}\n`).join("")}`,
+  );
+  const rows = table.rows.map((_, index) => index);
+  return sortDataRows(table, rows, 0, ascending).map(
+    (row) => table.rows[row][0],
+  );
+}
+
+test("numbers sort by value, and other text stays before or after all of them", () => {
+  const cells = ["0.9", "n/a", "-2", "", "0.85", "1e-3", " 12 ", "-10", "-"];
+  assert.deepEqual(sortedCells(cells), [
+    ...["", "-", "-10", "-2", "1e-3", "0.85", "0.9", " 12 ", "n/a"],
+  ]);
+  assert.deepEqual(sortedCells(cells, false), [
+    ...["n/a", " 12 ", "0.9", "0.85", "1e-3", "-2", "-10", "-", ""],
+  ]);
+  // Integers beyond the precision of a number keep their full order.
+  assert.deepEqual(sortedCells(["9007199254740993", "9007199254740992"]), [
+    "9007199254740992",
+    "9007199254740993",
+  ]);
+  // JSONL strings keep their quotes. They stay before the numbers.
+  const jsonl = parseDataTable("d.jsonl", '{"v":10}\n{"v":"b"}\n{"v":9.5}\n');
+  assert.deepEqual(sortDataRows(jsonl, [0, 1, 2], 0, true), [1, 2, 0]);
+  // Not plain numbers: these keep the language order that they had before.
+  const text = ["v10", "v9", "1,200", "2026-10-02", "2026-9-30", "0x10", "é"];
+  assert.deepEqual(
+    sortedCells(text),
+    [...text].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+  );
+});
+
+test("equal cells keep the file order in both directions", () => {
+  const table = parseDataTable("data.csv", "v\n2\n1\n2\n1\nx\nx\n");
+  const rows = () => [5, 3, 1, 0, 2, 4];
+  assert.deepEqual(sortDataRows(table, rows(), 0, true), [1, 3, 0, 2, 4, 5]);
+  assert.deepEqual(sortDataRows(table, rows(), 0, false), [4, 5, 0, 2, 1, 3]);
+});
+
+test("the sort order of mixed cells is consistent", () => {
+  const cells = ["", " ", "-", "-1", "-1.0", "0", "-0", "00", "1", "1.0", "1.5"]
+    .concat(["1.10", "1.2.3", "10", "1e3", "1e999", "1000", "Infinity", "NaN"])
+    .concat([
+      "a",
+      "A",
+      "á",
+      "a10",
+      "a9",
+      "10 kg",
+      "9 kg",
+      "=1",
+      "\uFEFF",
+      "가",
+    ]);
+  const table = parseDataTable(
+    "data.csv",
+    `v,row\n${cells.map((cell, row) => `"${cell}",${row}\n`).join("")}`,
+  );
+  const before = (a: number, b: number) =>
+    sortDataRows(table, [a, b], 0, true)[0] === a;
+  const all = cells.map((_, index) => index);
+  for (const a of all)
+    for (const b of all) {
+      if (a === b) continue;
+      assert.equal(before(a, b), !before(b, a), `${cells[a]} | ${cells[b]}`);
+      for (const c of all)
+        if (c !== a && c !== b && before(a, b) && before(b, c))
+          assert.ok(before(a, c), `${cells[a]} | ${cells[b]} | ${cells[c]}`);
+    }
+  // The result does not depend on the order in which the rows arrive.
+  const expected = sortDataRows(table, [...all], 0, true);
+  assert.deepEqual(sortDataRows(table, [...all].reverse(), 0, true), expected);
 });

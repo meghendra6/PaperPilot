@@ -7,6 +7,7 @@ import {
   addDataRow,
   removeDataRow,
   removeDataColumn,
+  sortDataRows,
 } from "./dataTable";
 
 /** Paging and sorting change the view; original row order changes only on explicit edits. */
@@ -23,6 +24,13 @@ export function dataEditor(
   let page = 0;
   let sortColumn = -1;
   let ascending = true;
+  // Every row number in the sorted order, and the ones that pass the filter.
+  // Paging and removing reuse them. `unsorted` marks an order that a new sort
+  // or an edit in the sorted column made out of date.
+  let order: number[];
+  let view: number[] | undefined;
+  let unsorted: boolean;
+  fileOrder();
   const shell = node("div", undefined, "data-surface");
   const controls = node("div", undefined, "surface-controls");
   const filter = node("input");
@@ -49,7 +57,7 @@ export function dataEditor(
     addDataRow(data);
     modified = true;
     filter.value = "";
-    sortColumn = -1;
+    fileOrder();
     page = Math.floor((data.rows.length - 1) / 100);
     changed();
     render();
@@ -79,34 +87,50 @@ export function dataEditor(
   host.append(shell);
   filter.addEventListener("input", () => {
     page = 0;
+    view = undefined;
     render();
   });
+  function fileOrder() {
+    sortColumn = -1;
+    order = data.rows.map((_, index) => index);
+    view = undefined;
+    unsorted = false;
+  }
+  function visibleRows() {
+    if (view) return view;
+    const needle = filter.value.toLocaleLowerCase();
+    view = needle
+      ? order.filter((index) =>
+          data.rows[index].some((value) =>
+            value.toLocaleLowerCase().includes(needle),
+          ),
+        )
+      : order;
+    if (unsorted) {
+      sortDataRows(data, view, sortColumn, ascending);
+      // A filtered view sorts only its own rows.
+      unsorted = view !== order;
+    }
+    return view;
+  }
+  function forgetRow(removed: number) {
+    const rest = (rows: number[]) => {
+      const kept: number[] = [];
+      for (const row of rows)
+        if (row !== removed) kept.push(row > removed ? row - 1 : row);
+      return kept;
+    };
+    const filtered = view !== order;
+    order = rest(order);
+    view = filtered ? view && rest(view) : order;
+  }
   function render() {
     add.disabled = readOnly || (!data.headers.length && !data.jsonRows);
     guidance.hidden = data.headers.length > 0;
     guidance.textContent = data.jsonRows
       ? "Add a column to edit object fields. Empty objects remain visible as rows."
       : "Add a column first, then add rows to enter data.";
-    let indices = data.rows
-      .map((_, index) => index)
-      .filter(
-        (index) =>
-          !filter.value ||
-          data.rows[index].some((value) =>
-            value
-              .toLocaleLowerCase()
-              .includes(filter.value.toLocaleLowerCase()),
-          ),
-      );
-    if (sortColumn >= 0)
-      indices = indices.sort(
-        (a, b) =>
-          (data.rows[a][sortColumn] ?? "").localeCompare(
-            data.rows[b][sortColumn] ?? "",
-            undefined,
-            { numeric: true },
-          ) * (ascending ? 1 : -1),
-      );
+    const indices = visibleRows();
     page = Math.min(page, Math.max(0, Math.ceil(indices.length / 100) - 1));
     previous.disabled = page === 0;
     next.disabled = (page + 1) * 100 >= indices.length;
@@ -121,6 +145,8 @@ export function dataEditor(
           () => {
             ascending = sortColumn === column ? !ascending : true;
             sortColumn = column;
+            unsorted = true;
+            view = undefined;
             render();
           },
         ),
@@ -128,7 +154,7 @@ export function dataEditor(
       const remove = action(`Remove column ${title || column + 1}`, () => {
         removeDataColumn(data, column);
         remapInvalid(undefined, column);
-        sortColumn = -1;
+        fileOrder();
         modified = true;
         changed();
         render();
@@ -159,6 +185,9 @@ export function dataEditor(
         input.addEventListener("input", () => {
           try {
             setDataCell(data, rowIndex, column, input.value);
+            // The row keeps its place until the next render.
+            if (column === sortColumn) unsorted = true;
+            if (column === sortColumn || filter.value) view = undefined;
             invalid.delete(key);
             input.setCustomValidity("");
           } catch (error) {
@@ -176,6 +205,7 @@ export function dataEditor(
       const remove = action(`Remove row ${rowIndex + 1}`, () => {
         removeDataRow(data, rowIndex);
         remapInvalid(rowIndex);
+        forgetRow(rowIndex);
         modified = true;
         changed();
         render();

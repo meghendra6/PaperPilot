@@ -1300,6 +1300,10 @@ Word, model providers and kernel languages remain separate evidence layers.
   kernel. Test errors, infinite-loop interrupt, restart and project isolation.
 - Test CSV quoted newlines/leading zeros, TSV, typed JSONL, malformed input and
   invalid edits across pages. Unsupported formats must remain exportable.
+- Open a CSV file of about 20 MB. Sort a text column, then choose Next rows and
+  Previous rows. The first sort may take a moment; the pages must then follow
+  without a delay. Sort a column with `0.9`, `0.85`, `-2`, `-10`, `n/a` and an empty
+  cell. The order must be empty, -10, -2, 0.85, 0.9, n/a.
 
 Recorded local evidence on 2026-10-22: packaged browser DOCX editing and export;
 actual Codex proposal/review/apply with bold runs and an existing tracked insertion
