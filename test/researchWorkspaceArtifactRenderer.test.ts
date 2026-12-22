@@ -637,6 +637,25 @@ test("a saved matrix shows how much of each paper was read", () => {
   assert.match(current.all, /2 of 4 papers exceeded the text limit/);
   assert.doesNotMatch(current.all, /Run this analysis again/);
 
+  // Version 1.0.3 dropped tables and lists of structured text before it counted
+  // the text, so its full count proves nothing. Plain text was complete.
+  const counted = (chunkID: string) =>
+    rowsOf({
+      ...saved,
+      contextPlan: {
+        requestedBudget: 180_000,
+        projections: [
+          {
+            ...projection("FULL", 20_000, 0),
+            includedText: "Text",
+            includedChunkIDs: [chunkID],
+          },
+        ],
+      },
+    }).rows[0];
+  assert.match(counted("FULL:p1-c2"), /Text read: not recorded.*Not found/s);
+  assert.match(counted("FULL:text-0"), /Text read: 100%.*Not reported/s);
+
   // The oldest results do not record what was read.
   const unrecorded = rowsOf({ matrix: saved.matrix });
   assert.match(unrecorded.rows[0], /Text read: not recorded.*Not found/s);
@@ -830,6 +849,30 @@ test("Project synthesis view exposes coverage, evidence groups, and warnings", (
   assert.equal(view.coverage?.excludedSources, 1);
   assert.equal(view.coverage?.insufficient, true);
   assert.deepEqual(view.freshnessWarnings, ["Paper S2 changed"]);
+});
+
+test("Project synthesis says how much of the papers was read", () => {
+  const rendered = (shares: number[]) =>
+    renderedText(
+      renderResearchWorkspaceArtifactValue(
+        new FakeDocument() as unknown as Document,
+        {
+          answer: "Answer",
+          claims: [],
+          coverage: {
+            analyzedSources: 2,
+            contextPlan: {
+              insufficientCoverage: false,
+              sources: shares.map((coverage) => ({ coverage })),
+            },
+          },
+        },
+        { artifactType: "synthesis" },
+      ) as unknown as FakeElement,
+    );
+  assert.match(rendered([0.37, 0.52]), /Limited.*37%/s);
+  assert.match(rendered([1, 1]), /Sufficient/);
+  assert.doesNotMatch(rendered([1, 1]), /Least text read/);
 });
 
 test("Cross-paper mastery renders learner progress without leaking an unanswered rubric", () => {

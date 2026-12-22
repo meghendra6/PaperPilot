@@ -549,7 +549,7 @@ test("operation failures retain a redacted failed run without a fake artifact", 
         providerMode: "claude_code",
         execute: async () => {
           throw new Error(
-            'Provider failed at /private/var/folders/secret/paper.pdf and /Volumes/research/data.json or "/Users/me/My Papers/draft.pdf"; check names and/or run /login',
+            'Provider failed at /private/var/folders/secret/paper.pdf and /Volumes/research/data.json or "/Users/me/My Papers/draft.pdf" or /Users/me/Library/Application Support/Zotero/Profiles/ab12.default/r1.json; check names and/or run /login',
           );
         },
       });
@@ -567,7 +567,7 @@ test("operation failures retain a redacted failed run without a fake artifact", 
   assert.equal(runs.runs[0].safeError?.includes("/Volumes/research"), false);
   assert.match(
     runs.runs[0].safeError ?? "",
-    /or "\[local-path\]"; check names and\/or run \/login$/,
+    /or "\[local-path\]" or \[local-path\]; check names and\/or run \/login$/,
   );
   assert.equal(artifacts.artifacts.length, 0);
 });

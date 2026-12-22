@@ -238,6 +238,8 @@ export interface ResearchWorkspaceSynthesisView {
     totalProjectSources?: number;
     excludedSources?: number;
     insufficient?: boolean;
+    /** The smallest share of a paper's text that the model was given. */
+    leastTextRead?: number;
   };
 }
 
@@ -1470,6 +1472,12 @@ function synthesisView(
     ? coverage.excludedSources.length
     : undefined;
   const question = text(value.question, "").trim();
+  const leastTextRead = Math.min(
+    1,
+    ...(Array.isArray(contextCoverage?.sources) ? contextCoverage.sources : [])
+      .map((source) => finite(record(source)?.coverage))
+      .filter((share): share is number => share !== undefined),
+  );
   return {
     kind: "synthesis",
     ...(question ? { question } : {}),
@@ -1498,7 +1506,9 @@ function synthesisView(
             excludedSources,
             insufficient:
               contextCoverage?.insufficientCoverage === true ||
-              coverage.insufficientCoverage === true,
+              coverage.insufficientCoverage === true ||
+              leastTextRead < 1,
+            ...(leastTextRead < 1 ? { leastTextRead } : {}),
           },
         }
       : {}),

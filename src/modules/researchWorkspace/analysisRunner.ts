@@ -14,6 +14,7 @@ import {
   releaseWorkspaceRunReservation,
   startWorkspaceTextRun,
   waitForWorkspaceTextRun,
+  type WorkspaceRunProgress,
 } from "../ai/workspaceRun";
 import { cleanupWorkspaceIfEnabled } from "../workspace/cleanup";
 import type { WorkspaceSupplementalFiles } from "../workspace/supplementalFiles";
@@ -48,17 +49,20 @@ const PROVIDER_LIMIT =
 function describeRunFailure(
   mode: EngineMode,
   text: string,
-  diagnosticOutput: string,
+  progress: Pick<WorkspaceRunProgress, "diagnosticOutput" | "providerError">,
 ) {
+  // stderr can hold lines about other programs, such as an MCP server that
+  // did not start. They say nothing about a failure that the provider named.
+  const output = progress.providerError?.trim() || progress.diagnosticOutput;
   const failure = classifyRunFailure({
     engine: mode,
-    rawError: diagnosticOutput,
+    rawError: output,
     source: "process_exit",
   });
   if (failure.kind !== "unknown") return failure.userMessage;
   // Claude repeats the provider's error as its last message. Other text is an
   // unfinished answer, which explains nothing.
-  const reported = diagnosticOutput
+  const reported = output
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find(
@@ -216,11 +220,7 @@ async function runAnalysis(
     );
     if (completion.progress.exitCode !== "0") {
       throw new WorkspaceAnalysisRunError(
-        describeRunFailure(
-          mode,
-          completion.text,
-          completion.progress.diagnosticOutput,
-        ),
+        describeRunFailure(mode, completion.text, completion.progress),
         mode,
         completion.progress.diagnosticOutput,
       );

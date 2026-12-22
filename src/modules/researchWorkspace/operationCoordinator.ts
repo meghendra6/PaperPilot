@@ -158,6 +158,12 @@ function safeError(error: unknown) {
         /[A-Za-z]:\\[^\s"'<>]+|(?:file:\/\/|(?<!https?:|[\w/]))\/[^\s"'<>/]+\/[^\s"'<>]*/g,
         "[local-path]",
       )
+      // The rest of an unquoted path whose folder names contain spaces. It has
+      // a second slash or a file extension, unlike words such as and/or.
+      .replace(
+        /\[local-path\](?=(?: [^\s"'<>/]+){1,3}\/[^\s"'<>]*(?:\/|\.\w|(?: [^\s"'<>/]+){1,3}\/))(?:(?: [^\s"'<>/]+){1,3}\/[^\s"'<>]*(?<![,;:.)]))+/g,
+        "[local-path]",
+      )
       .slice(0, 800)
   );
 }

@@ -1364,6 +1364,14 @@ function renderSynthesis(
         view.coverage.insufficient ? "Limited" : "Sufficient",
       ),
     );
+    if (view.coverage.leastTextRead !== undefined)
+      metrics.append(
+        metric(
+          doc,
+          "Least text read per paper",
+          percentage(Math.min(0.99, view.coverage.leastTextRead)),
+        ),
+      );
     root.append(metrics);
   }
   for (const group of view.groups) {

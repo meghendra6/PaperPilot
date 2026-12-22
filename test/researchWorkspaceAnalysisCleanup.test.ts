@@ -185,6 +185,13 @@ for (const [name, mode, stdout, stderr, expected] of [
     "You've hit your usage limit. Try again at 4:40 PM.",
   ],
   [
+    "a Codex usage limit next to an MCP server that did not start",
+    "codex_cli",
+    codexError("You've hit your usage limit. Try again at 4:40 PM."),
+    "MCP client for `notes` failed to start: No such file or directory (os error 2)\nERROR: The figma MCP server is not logged in.\n",
+    "You've hit your usage limit. Try again at 4:40 PM.",
+  ],
+  [
     "a logged-out Claude Code",
     "claude_code",
     claudeAnswer("Not logged in · Please run /login", true),

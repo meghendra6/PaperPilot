@@ -1124,9 +1124,11 @@ async function runResearchWorkspaceProjectSynthesisOnce(params: {
     operation: "project-synthesis",
     query: question,
   });
-  if (contextPlan.insufficientCoverage) {
+  const partlyRead =
+    contextPlan.insufficientCoverage || contextPlan.omittedCharacters > 0;
+  if (partlyRead) {
     params.onStatus?.(
-      "Context coverage is limited; the synthesis will narrow unsupported claims.",
+      "The papers do not fit in one run, so only part of their text is read; the synthesis will narrow unsupported claims.",
     );
   }
   const projectedPapers = applyResearchWorkspaceContextPlan(
@@ -1161,8 +1163,10 @@ async function runResearchWorkspaceProjectSynthesisOnce(params: {
         (artifact) =>
           `${artifact.title} v${artifact.version} is stale and was not treated as current evidence.`,
       ),
-    ...(contextPlan.insufficientCoverage
-      ? ["One or more sources have insufficient bounded context coverage."]
+    ...(partlyRead
+      ? [
+          "Only part of the text of one or more papers was read, because all papers share one limit.",
+        ]
       : []),
   ];
   const coverage = {
