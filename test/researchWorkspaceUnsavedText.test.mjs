@@ -750,3 +750,141 @@ test("the tools are not drawn again in a window that closed meanwhile", async (t
   await delay(20);
   assert.equal(view.root().querySelector(".pprw-result"), before);
 });
+
+test("closing while a project opens asks nothing about settled text", async (t) => {
+  const view = await openWindow(t);
+  const load = facade.loadResearchWorkspaceProject;
+  let read = Promise.withResolvers();
+  let reading = false;
+  t.mock.method(facade, "loadResearchWorkspaceProject", async (id) => {
+    reading = true;
+    await read.promise;
+    return load(id);
+  });
+  view.win.answer = false;
+
+  // The project is saved. Only its page is still being read.
+  view.type("Project name", "Beta");
+  const created = view.press("Create empty project");
+  await view.until("read of the new project", () => reading);
+  assert.equal(view.find("Project name").readOnly, true);
+  assert.equal(view.closeButton(), false);
+  assert.equal(view.quit(), false);
+  assert.deepEqual(view.takePrompts(), []);
+  read.resolve();
+  await created;
+  assert.ok(view.onProject());
+
+  // The reader gave this text up already, so it is not asked about again.
+  await view.press("All projects");
+  view.type("Project name", "Gamma");
+  read = Promise.withResolvers();
+  reading = false;
+  view.win.answer = true;
+  const opened = view.press("Open Alpha");
+  await view.until("read of Alpha", () => reading);
+  assert.equal(view.takePrompts().length, 1);
+  view.win.answer = false;
+  assert.equal(view.closeButton(), false);
+  assert.deepEqual(view.takePrompts(), []);
+  read.resolve();
+  await opened;
+});
+
+test("an action that outlives its window asks nothing", async (t) => {
+  const view = await openWindow(t);
+  view.select(["C"]);
+  await view.press("Use Zotero selection");
+  const read = Promise.withResolvers();
+  const load = selectionSnapshot.loadResearchWorkspaceSnapshotPapers;
+  t.mock.method(
+    selectionSnapshot,
+    "loadResearchWorkspaceSnapshotPapers",
+    async (snapshot) => {
+      await read.promise;
+      return load(snapshot);
+    },
+  );
+  void view.press("Create project with 1 paper").catch(() => undefined);
+  view.type("Project description", "Typed in the other form");
+  assert.equal(view.closeButton(), false);
+  assert.equal(view.takePrompts().length, 1);
+  view.win.dispatchEvent(new view.win.Event("unload"));
+  read.resolve();
+  await view.until(
+    "project",
+    async () =>
+      (await facade.loadResearchWorkspaceHome()).projects.length === 2,
+  );
+  await delay(20);
+  assert.deepEqual(view.takePrompts(), []);
+});
+
+test("the page keeps working when a redraw fails", async (t) => {
+  const view = await openWindow(t);
+  await facade.addResearchWorkspaceCandidate({
+    projectID: view.projectID,
+    metadata: { title: "Hyena" },
+    provenance: { kind: "manual" },
+  });
+  await view.openProject();
+  const load = facade.loadResearchWorkspaceProject;
+  let reads = 0;
+  t.mock.method(facade, "loadResearchWorkspaceProject", async (id) => {
+    if (!reads++) throw new Error("Read failed.");
+    return load(id);
+  });
+  view.type("Review note for Hyena", "Read it");
+  await view.press("Save note");
+  assert.equal(view.message(), "Candidate note saved.");
+  assert.equal(reads, 1);
+  await view.openTools();
+  assert.ok(view.root().querySelector(".pprw-tool-grid"));
+});
+
+test("two quick changes of the paper ask once", async (t) => {
+  const view = await openWindow(t);
+  await view.openProject();
+  await view.openTools();
+  const operations = view.root().querySelector(".pprw-project-operations");
+  const reason = [...operations.querySelectorAll('input[type="text"]')].at(-1);
+  reason.disabled = false;
+  view.type(reason, "My correction");
+  const chooser = view.root().querySelector(".pprw-paper-chooser select");
+  const shown = chooser.value;
+  view.win.answer = false;
+  view.change(chooser, paper("B").sourceID);
+  view.change(chooser, paper("C").sourceID);
+  await view.until("refusal", () => chooser.value === shown);
+  await delay(20);
+  assert.equal(view.takePrompts().length, 1);
+  assert.equal(reason.value, "My correction");
+});
+
+test("papers that were added are listed when the tools cannot open", async (t) => {
+  const view = await openWindow(t);
+  view.select(["C", "D"]);
+  await view.press("Use Zotero selection");
+  await view.press("Open Alpha");
+  await view.until("project", view.onProject);
+  await view.openTools();
+  const load = facade.loadResearchWorkspaceState;
+  let reads = 0;
+  t.mock.method(facade, "loadResearchWorkspaceState", async () => {
+    // The first read belongs to the PDFs of the selection.
+    if (reads++) throw new Error("State file is broken.");
+    return load();
+  });
+  const add = [...view.root().querySelectorAll("button")]
+    .map((button) => button.textContent.trim())
+    .find((label) => /Zotero selection \(/.test(label));
+  await view.press(add);
+  assert.match(
+    view.message(),
+    /^Added 2 papers\. The analysis tools could not be opened with them: State file is broken\./,
+  );
+  assert.match(
+    view.root().querySelector(".pprw-project-meta").textContent,
+    /4 papers/,
+  );
+});

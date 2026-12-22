@@ -95,15 +95,18 @@ export function unsavedTextNames(fields: readonly HTMLElement[]): string[] {
 /**
  * Runs an action that replaces the page. Its question was answered already,
  * so nothing can be typed until the page is replaced or the action fails.
+ * While a save runs, its text still counts as unsaved. `settled` says that
+ * the text was saved or given up before, so closing asks nothing about it.
  */
 export async function withTypingPaused<T>(
   root: HTMLElement,
   action: () => Promise<T>,
+  options: { settled?: boolean } = {},
 ): Promise<T> {
   const fields = textFields(root).filter((field) => !field.readOnly);
   for (const field of fields) {
     field.readOnly = true;
-    paused.add(field);
+    if (!options.settled) paused.add(field);
   }
   try {
     return await action();

@@ -1408,6 +1408,8 @@ export async function renderResearchWorkspaceView(
       menu.value = paper.sourceID;
       return;
     }
+    // An earlier change was refused meanwhile, and the menu went back.
+    if (chosen.sourceID === paper.sourceID) return;
     const unsavedText = unsavedTextNames(
       unsavedTextFields(root, [crossAnswer, synthesisQuestion]),
     );

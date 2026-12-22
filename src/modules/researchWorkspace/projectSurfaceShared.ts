@@ -105,6 +105,8 @@ export function confirmLeaving(
     except?: readonly (HTMLElement | null | undefined)[];
   } = {},
 ): boolean {
+  // The page is gone. Its question was asked when its window closed.
+  if (!generations.has(root)) return true;
   const fields = unsavedTextFields(options.within ?? root, options.except);
   const running = hasRunningOperation(root);
   if (!fields.length && !running) return true;

@@ -560,6 +560,7 @@ async function renderProject(
   const keepOperations = previousOperations?.dataset.projectId === projectID;
   if (!keepOperations && !releaseOperations(root, "Opening another project"))
     return;
+  const shownGeneration = generations.get(root);
   generations.set(root, generation);
   const load = () =>
     Promise.all([
@@ -590,10 +591,19 @@ async function renderProject(
             "Sync receipt history could not be read. Existing receipt files were preserved; apply and undo remain unavailable until the history is repaired.",
         })),
     ]);
-  const [details, changeInboxResult, syncReceiptResult] =
-    projectContexts.get(root)?.projectID === projectID
-      ? await load()
-      : await withTypingPaused(root, load);
+  let loaded: Awaited<ReturnType<typeof load>>;
+  try {
+    loaded =
+      projectContexts.get(root)?.projectID === projectID
+        ? await load()
+        : await withTypingPaused(root, load, { settled: true });
+  } catch (error) {
+    // The page on screen stays, so its buttons must keep working.
+    if (shownGeneration && isCurrent(root, generation))
+      generations.set(root, shownGeneration);
+    throw error;
+  }
+  const [details, changeInboxResult, syncReceiptResult] = loaded;
   if (!isCurrent(root, generation)) return;
   const doc = root.ownerDocument;
   // A rebuild of the same project keeps unsaved panel choices and the open
@@ -816,13 +826,27 @@ async function renderProject(
           !isResearchWorkspaceMemberExcluded(member),
       ),
     );
-    const opened = await activate(papers, SELECTION_SCOPE_LABEL);
+    const added = addedPapersMessage(
+      "Added",
+      loaded.papers.length,
+      loaded.unread,
+    );
+    let opened: boolean;
+    try {
+      opened = await activate(papers, SELECTION_SCOPE_LABEL);
+    } catch (error) {
+      // The papers are in the project, so the page must list them.
+      await refreshResearchWorkspaceProject(root).catch(logProjectError);
+      throw new Error(
+        `${added} The analysis tools could not be opened with them: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     // New members change the revisions and the member lists. The
     // re-render keeps the analysis area for the same project.
     await refreshResearchWorkspaceProject(root);
     setMessage(
       root,
-      `${addedPapersMessage("Added", loaded.papers.length, loaded.unread)} The analysis tools ${opened ? "below use them" : "still use the earlier papers"}.`,
+      `${added} The analysis tools ${opened ? "below use them" : "still use the earlier papers"}.`,
       loaded.unread ? "warning" : "success",
     );
   };
