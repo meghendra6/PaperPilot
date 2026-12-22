@@ -5,6 +5,7 @@ import {
   parseReferences,
   referencesBibTeX,
   validateReferences,
+  zoteroReferenceID,
   type StudioReference,
 } from "./references";
 import type { StudioDocument } from "./contracts";
@@ -367,13 +368,14 @@ export function referencePanel(
       const label = node("label", ` ${record.id} · ${record.title}`);
       label.prepend(input);
       list.append(label);
-      if (/^pp_\d+_/.test(record.id))
+      const zoteroID = zoteroReferenceID(record);
+      if (zoteroID)
         list.append(
           button(`Verified passages for ${record.id}`, () =>
             guarded(async () => {
               const passages = await actions.request<
                 Array<Omit<ReferencePassage, "reference">>
-              >("references.passages", { citationKey: record.id });
+              >("references.passages", { citationKey: zoteroID });
               preview.replaceChildren(
                 node("strong", `${record.title} · supporting passages`),
               );
@@ -391,7 +393,7 @@ export function referencePanel(
                   button("Verify and open exact PDF passage", () =>
                     guarded(async () => {
                       await actions.request("references.openPassage", {
-                        citationKey: record.id,
+                        citationKey: zoteroID,
                         atomID: passage.atomID,
                         evidenceIndex: passage.evidenceIndex,
                       });

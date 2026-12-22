@@ -7,6 +7,8 @@ import {
   referencesBibTeX,
   validateReferences,
   formatDocumentReferences,
+  zoteroReferenceID,
+  type StudioReference,
 } from "../src/modules/studio/references";
 import { wordSource, cslSource } from "../src/modules/studio/docxReferences";
 
@@ -225,4 +227,44 @@ test("a file saved with a lone dollar sign by an earlier version opens again", (
     () => parseReferences("old.bib", saved.replace("$100", "{100")),
     /could not be read.*unmatched brace/,
   );
+});
+
+test("a surname keeps an inner hyphenated particle in BibTeX", () => {
+  for (const family of ["al-Hassan", "Abd el-Hafez", "Ibn al-Haytham"]) {
+    const record: StudioReference = {
+      id: "x",
+      type: "book",
+      title: "Optics",
+      author: [{ family, given: "Amr" }],
+    };
+    const [read] = parseReferences("a.bib", referencesBibTeX([record]));
+    assert.deepEqual(read.author, record.author);
+  }
+});
+
+test("a Zotero item with its own citation key stays linked to that item", () => {
+  const zotero: StudioReference[] = [
+    { id: "pp_1_WXYZ2345", type: "book", title: "A", "citation-key": "key17" },
+    // A formula that cannot be read makes Studio write entry by entry.
+    { id: "pp_1_ABCD2345", type: "book", title: "bad $x{$ y" },
+  ];
+  for (const records of [zotero, zotero.slice(0, 1)]) {
+    const text = referencesBibTeX(records);
+    assert.match(text, /@book\{key17,\n\tpaperpilot = \{pp_1_WXYZ2345\},/);
+    assert.equal(text.match(/paperpilot = /g)?.length, 1);
+    const read = parseReferences("references.bib", text);
+    assert.deepEqual(
+      read.map((record) => [record.id, zoteroReferenceID(record)]),
+      records.map((record) => [record["citation-key"] ?? record.id, record.id]),
+    );
+    // Adding a manual reference writes the file again.
+    const again = referencesBibTeX([
+      ...read,
+      { id: "manual", type: "book", title: "Manual" },
+    ]);
+    assert.deepEqual(
+      parseReferences("references.bib", again).map(zoteroReferenceID),
+      [...records.map((record) => record.id), undefined],
+    );
+  }
 });

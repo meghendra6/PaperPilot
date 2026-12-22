@@ -135,6 +135,8 @@ and exists only to exercise packaged UI/storage/runtime code outside Zotero.
   requires a separate operation; renaming keeps the extension. Archived bytes
   remain historical. The links graph shows these literal references, board
   relations and recorded notebook outputs, including missing targets.
+- An imported Zotero item that has its own citation key keeps that key. Its entry
+  names the Zotero item in a `paperpilot` field, which LaTeX ignores.
 - Zotero-imported citation keys can show supporting passages admitted by Research
   Workspace's source, exclusion, fingerprint and verifier gates. Opening a passage
   revalidates its exact quote against the current PDF. Bibliographic metadata by

@@ -129,6 +129,9 @@ function parseBibTeX(source: string) {
   }
 }
 
+/** The entry field that keeps the Zotero item next to the user's own key. */
+const ZOTERO_ITEM = /^@\w+\{([^\s,]+),\s*paperpilot = \{(pp_\d+_\w+)\}/gm;
+
 /** Explicit input types prevent a pasted DOI/URL from becoming a network lookup. */
 export function parseReferences(
   name: string,
@@ -142,10 +145,35 @@ export function parseReferences(
     !/@[A-Za-z]+\s*[{(]/.test(source)
   )
     throw new Error("Paste BibTeX entries, not a URL or DOI lookup request.");
-  const records = /\.bib$/i.test(name)
-    ? parseBibTeX(source)
-    : JSON.parse(source);
-  return validateReferences(records);
+  const records = validateReferences(
+    /\.bib$/i.test(name) ? parseBibTeX(source) : JSON.parse(source),
+  );
+  if (!/\.bib$/i.test(name)) return records;
+  const items = new Map(
+    Array.from(source.matchAll(ZOTERO_ITEM), (match) => [match[1], match[2]]),
+  );
+  return records.map((record) => {
+    const paperpilot = items.get(record.id);
+    return paperpilot ? { ...record, paperpilot } : record;
+  });
+}
+
+/** The Zotero item that a reference was imported from. */
+export function zoteroReferenceID(reference: StudioReference) {
+  return /^pp_\d+_/.test(reference.id) ? reference.id : reference.paperpilot;
+}
+
+function withZoteroItems(text: string, records: StudioReference[]) {
+  const items = new Map(
+    records.map((record) => [
+      record["citation-key"],
+      zoteroReferenceID(record),
+    ]),
+  );
+  return text.replace(/^@\w+\{([^\s,]+),$/gm, (line, key) => {
+    const item = items.get(key);
+    return item && item !== key ? `${line}\n\tpaperpilot = {${item}},` : line;
+  });
 }
 
 /**
@@ -161,7 +189,9 @@ function bibtexPerson(person: Person): Person {
     ...(dropping && given ? { given: `${given} ${dropping}` } : {}),
     ...(family && particle?.endsWith("-")
       ? { family: `{${particle}${family}}`, "non-dropping-particle": undefined }
-      : {}),
+      : family && /(?:^|\s)\p{Ll}+-/u.test(family)
+        ? { family: `{${family}}` }
+        : {}),
   };
 }
 
@@ -220,9 +250,9 @@ export function referencesBibTeX(references: StudioReference[]) {
     return { ...reference, "citation-key": key };
   });
   const text = writeBibTeX(records, true);
-  if (readsBack(text, records)) return text;
+  if (readsBack(text, records)) return withZoteroItems(text, records);
   // Some title holds text that only looks like TeX. Write it as plain text.
-  return records
+  const plain = records
     .map((record) => {
       const entry = [true, false]
         .map((keepTeX) => writeBibTeX([record], keepTeX))
@@ -234,6 +264,7 @@ export function referencesBibTeX(references: StudioReference[]) {
       return entry;
     })
     .join("");
+  return withZoteroItems(plain, records);
 }
 
 export function formatReferences(

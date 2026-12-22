@@ -188,3 +188,43 @@ test("a draft from version 1.0.3 gets the full surname back", async () => {
   assert.equal(cited.sources.match(/<b:Source>/g)?.length, 2);
   assert.match(cited.sources, /<b:Last>van der Maaten<\/b:Last>/);
 });
+
+test("references that are imported again match the sources of an older draft", async () => {
+  const cases: Array<[Names[number], Names[number], RegExp]> = [
+    [
+      { family: "Hassan", given: "Omar", "non-dropping-particle": "al-" },
+      { family: "Hassan", given: "Omar" },
+      /\(al-Hassan, 2008\)/,
+    ],
+    [
+      { family: "Beethoven", given: "Ludwig", "dropping-particle": "van" },
+      { family: "Beethoven", given: "Ludwig" },
+      /\(Beethoven, 2008\)/,
+    ],
+  ];
+  for (const [name, short, citation] of cases) {
+    const title = "Vitamin\u00a0D and bone";
+    // Version 1.0.3 stored short names.
+    const old = await edit(DRAFT, (editor) =>
+      insertWordCitation(editor, [{ ...book([short]), title }]),
+    );
+    const [record] = parseReferences(
+      "a.bib",
+      referencesBibTeX([{ ...book([name]), title }]),
+    );
+    const cited = await edit(old.bytes, async (editor) => {
+      await insertWordCitation(editor, [record]);
+      refreshWordReferences(editor, "apa", undefined, true);
+    });
+    assert.equal(cited.sources.match(/<b:Source>/g)?.length, 1);
+    assert.match(cited.text, citation);
+    // An older reference file does not shorten the name again.
+    const kept = await edit(cited.bytes, (editor) =>
+      repairWordNames(editor, [{ ...book([short]), title }]),
+    );
+    assert.equal(
+      kept.sources.match(/<b:Author>.*<\/b:Author>/s)?.[0],
+      cited.sources.match(/<b:Author>.*<\/b:Author>/s)?.[0],
+    );
+  }
+});

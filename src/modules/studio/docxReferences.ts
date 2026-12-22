@@ -66,18 +66,14 @@ function wordPerson(person: Person): WordPerson {
   };
 }
 
-/** Paper Pilot 1.0.3 and earlier dropped particles and suffixes. */
-function oldWordPerson(person: Person): WordPerson {
-  return {
-    last: person.literal || person.family || person.given || "",
-    ...(person.family && person.given ? { first: person.given } : {}),
-  };
+/** A name without particles and suffix, which earlier versions changed or dropped. */
+function barePerson({ last = "", first = "" }: WordPerson): WordPerson {
+  const bare = (text: string) =>
+    text.replace(/(?<!\p{L})\p{Ll}\p{L}*(?:['’\s-]+|$)/gu, "").trim();
+  return { last: bare(last) || last, first: bare(first.split(",")[0]) };
 }
 
-export function wordSource(
-  record: StudioReference,
-  person = wordPerson,
-): SourceInput {
+export function wordSource(record: StudioReference): SourceInput {
   validateReferences([record]);
   const fields: SourceInput["fields"] = {};
   for (const [csl, word] of Object.entries(fieldNames)) {
@@ -85,8 +81,7 @@ export function wordSource(
     if (typeof value === "string" || typeof value === "number")
       fields[word] = String(value);
   }
-  if (record.author?.length)
-    fields.authors = record.author.map((entry) => person(entry));
+  if (record.author?.length) fields.authors = record.author.map(wordPerson);
   const year = record.issued?.["date-parts"]?.[0]?.[0];
   if (year !== undefined) fields.year = String(year);
   return { type: sourceTypes[record.type] ?? "misc", fields };
@@ -127,19 +122,29 @@ function requireSuccess(result: {
     );
 }
 
-const sameSource = (source: Source, input: SourceInput) =>
-  JSON.stringify(wordSource(cslSource(source))) === JSON.stringify(input);
+const samePaper = (source: Source, input: SourceInput) => {
+  const key = ({ type, fields }: SourceInput) =>
+    JSON.stringify([
+      type,
+      { ...fields, authors: fields?.authors?.map(barePerson) },
+    ]).replace(/\u00a0/g, " ");
+  return key(wordSource(cslSource(source))) === key(input);
+};
 
-/** Restores the names that `oldWordPerson` shortened in a saved document. */
+/** Restores names that an earlier version shortened in a saved document. */
 export function repairWordNames(editor: Editor, records: StudioReference[]) {
   const api = editor.doc.citations.sources;
   for (const record of records) {
-    const authors = wordSource(record).fields?.authors;
-    const old = wordSource(record, oldWordPerson);
-    if (JSON.stringify(authors) === JSON.stringify(old.fields?.authors))
-      continue;
+    const input = wordSource(record);
+    const authors = input.fields?.authors;
+    const length = JSON.stringify(authors)?.length ?? 0;
     for (const source of api.list().items)
-      if (sameSource(source, old))
+      if (
+        samePaper(source, input) &&
+        // Never shorten a name that the document has in full.
+        length >
+          JSON.stringify(wordSource(cslSource(source)).fields?.authors).length
+      )
         requireSuccess(
           api.update({ target: source.address, patch: { authors } }),
         );
@@ -186,7 +191,7 @@ export async function insertWordCitation(
   for (const input of inputs) {
     const prior = api.sources
       .list()
-      .items.find((source) => sameSource(source, input));
+      .items.find((source) => samePaper(source, input));
     if (prior) {
       sourceIds.push(prior.sourceId);
       continue;
