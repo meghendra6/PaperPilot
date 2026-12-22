@@ -15,7 +15,7 @@ const TOPIC = "quit-application-requested";
 const windows = new Set<GuardedWindow>();
 let asking = false;
 /** Windows announces a logout to each window, so one answer serves them. */
-const ANSWER_LASTS_MS = 3000;
+const ANSWER_LASTS_MS = 1000;
 let accepted: { text: string; at: number } | undefined;
 
 /** The flag that stops the quit when an observer sets it. */

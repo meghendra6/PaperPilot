@@ -24,6 +24,8 @@ function parseGridJSON(text: string): unknown {
   });
 }
 
+const MAX_JSONL_CELLS = 20_000_000;
+
 /** Names the first problem by its line in source view, and only counts the others. */
 function malformedTable(text: string, errors: Papa.ParseError[]) {
   const line = text.slice(0, errors[0].index).split(/\r\n?|\n/).length;
@@ -57,6 +59,11 @@ export function parseDataTable(name: string, source: string): DataTable {
         return value as Record<string, unknown>;
       });
     const headers = [...new Set(jsonRows.flatMap((row) => Object.keys(row)))];
+    // Rows that share no keys make a grid far larger than the file.
+    if (jsonRows.length * headers.length > MAX_JSONL_CELLS)
+      throw new Error(
+        `${jsonRows.length.toLocaleString("en-US")} rows with ${headers.length.toLocaleString("en-US")} different keys are too many cells for a table. Use source view to edit the file.`,
+      );
     return {
       headers,
       rows: jsonRows.map((row) =>

@@ -28,7 +28,7 @@ import {
   summarizeResearchWorkspaceSelection,
   type ResearchWorkspaceSurfaceSelection,
 } from "./surfaceSelection";
-import { markSuggestion, nameText } from "./unsavedText";
+import { markSuggestion, nameText, withTypingPaused } from "./unsavedText";
 
 export interface ProjectHomeContext {
   root: HTMLElement;
@@ -49,16 +49,16 @@ const SELECTION_SCOPE_LABEL = "Zotero selection";
 
 /**
  * Asks before creating a project drops the text of the other forms. Its own
- * form is saved. Without a name the project cannot be created, so nothing is
- * asked then.
+ * form is saved. Without its required text the project cannot be created, so
+ * nothing is asked then.
  */
 function mayCreate(
   context: ProjectHomeContext,
   form: HTMLElement,
-  projectName: string,
+  ...required: string[]
 ) {
   return (
-    !projectName.trim() ||
+    required.some((text) => !text.trim()) ||
     confirmLeaving(context.root, "Creating this project", { except: [form] })
   );
 }
@@ -231,11 +231,13 @@ function renderCreateFromSelection(
           return;
         }
         status.info("Creating the project…");
-        const created = await createResearchWorkspaceProject({
-          name: name.value,
-          researchQuestion: question.value || undefined,
-          papers: loaded.papers,
-        });
+        const created = await withTypingPaused(context.root, () =>
+          createResearchWorkspaceProject({
+            name: name.value,
+            researchQuestion: question.value || undefined,
+            papers: loaded.papers,
+          }),
+        );
         await openWithPapers(
           context,
           created.project.projectID,
@@ -320,7 +322,9 @@ async function addSelectionAndOpen(
   // Asked after the PDFs were read, so text typed meanwhile counts.
   if (!confirmLeaving(context.root, `Opening “${project.name}”`)) return false;
   report(`Adding the papers to “${project.name}”…`);
-  await addPapersToResearchWorkspaceProject(project.projectID, loaded.papers);
+  await withTypingPaused(context.root, () =>
+    addPapersToResearchWorkspaceProject(project.projectID, loaded.papers),
+  );
   await openWithPapers(context, project.projectID, loaded.papers, {
     text: `${addedPapersMessage(
       `Added to “${project.name}”:`,
@@ -568,10 +572,12 @@ function renderNewProject(context: ProjectHomeContext) {
         if (!mayCreate(context, section, name.value)) return;
         status.clear();
         try {
-          const created = await createResearchWorkspaceProject({
-            name: name.value,
-            researchQuestion: question.value || undefined,
-          });
+          const created = await withTypingPaused(context.root, () =>
+            createResearchWorkspaceProject({
+              name: name.value,
+              researchQuestion: question.value || undefined,
+            }),
+          );
           await openWithPapers(context, created.project.projectID, [], {
             text: `Created “${created.project.name}”. Add papers from the Papers tab.`,
             kind: "success",
@@ -591,7 +597,8 @@ function renderTemplates(context: ProjectHomeContext) {
   return renderProjectTemplateCreator(context.root.ownerDocument, {
     includedPapers: context.selection?.titles.length ?? 0,
     papers: (report) => selectedPapers(context, report),
-    leave: (form, projectName) => mayCreate(context, form, projectName),
+    page: context.root,
+    leave: (form, ...required) => mayCreate(context, form, ...required),
     open: (projectID, papers, message) =>
       openWithPapers(context, projectID, papers, message),
   });

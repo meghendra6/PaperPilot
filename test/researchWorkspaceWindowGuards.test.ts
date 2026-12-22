@@ -175,11 +175,8 @@ test("template settings save the values the controls show", () => {
 
 test("changing the single-paper choice keeps multi-paper work", () => {
   const view = source("view.ts");
-  const chooser = view.slice(view.indexOf("paperChooser?.addEventListener("));
-  assert.match(
-    chooser,
-    /if \(!chosen \|\| !current \|\| current\.busy\) return;/,
-  );
+  const chooser = view.slice(view.indexOf("const choosePaper = "));
+  assert.match(chooser, /if \(!chosen \|\| !current \|\| current\.busy\) \{/);
   for (const kept of [
     "text: synthesisQuestion.value",
     "crossAnswer: crossAnswer.value",

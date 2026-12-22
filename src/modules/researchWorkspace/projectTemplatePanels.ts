@@ -30,6 +30,7 @@ import {
   trackSentText,
   unsavedTextFields,
   unsavedTextNames,
+  withTypingPaused,
 } from "./unsavedText";
 
 export interface ProjectTemplateCreatorOptions {
@@ -39,8 +40,10 @@ export interface ProjectTemplateCreatorOptions {
   papers(
     report: (message: string) => void,
   ): Promise<{ papers: readonly ResearchWorkspacePaper[]; unread: number }>;
+  /** The page that the new project replaces. */
+  page: HTMLElement;
   /** Asks before the new project page drops text outside this form. */
-  leave(form: HTMLElement, projectName: string): boolean;
+  leave(form: HTMLElement, ...required: string[]): boolean;
   open(
     projectID: string,
     papers: readonly ResearchWorkspacePaper[],
@@ -173,7 +176,9 @@ export function renderProjectTemplateCreator(
           try {
             const loaded = await options.papers(status.info);
             // Asked after the PDFs were read, so text typed meanwhile counts.
-            if (!options.leave(section, projectName.value)) {
+            if (
+              !options.leave(section, ...fields.map((field) => field.value))
+            ) {
               status.clear();
               return;
             }
@@ -191,9 +196,8 @@ export function renderProjectTemplateCreator(
               capabilityPresetIDs: presets.selected(),
             };
             status.info("Creating the project without running capabilities…");
-            const created = await createResearchWorkspaceProjectFromTemplate(
-              edited,
-              loaded.papers,
+            const created = await withTypingPaused(options.page, () =>
+              createResearchWorkspaceProjectFromTemplate(edited, loaded.papers),
             );
             await options.open(created.project.projectID, loaded.papers, {
               text: loaded.papers.length

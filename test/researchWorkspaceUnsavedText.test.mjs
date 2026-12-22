@@ -584,8 +584,15 @@ test("text of a comparison that is gone stays on the page to copy", async (t) =>
   assert.match(notice().textContent, /“Different hardware”/);
   await view.press("Save project");
   assert.equal(view.root().querySelectorAll("[data-lost-text]").length, 1);
+  view.win.answer = false;
+  assert.equal(view.closeButton(), true);
+  await view.press("All projects");
+  assert.ok(notice());
+  for (const prompt of view.takePrompts())
+    assert.match(prompt, /the reason for a comparison/);
   await view.press("Dismiss", notice());
   assert.equal(notice(), null);
+  await assertLeavesWithoutQuestion(view);
 });
 
 test("a comparison reason that is too long is not cut", async (t) => {
@@ -626,17 +633,80 @@ test("a reading choice saved after leaving does not reopen the project", async (
   assert.equal(view.find("Project name").value, "Typed on the home");
 });
 
-test("text is shown when the analysis tools cannot be drawn again", async (t) => {
+test("the analysis tools stay when their state cannot be read", async (t) => {
   const view = await openWindow(t);
   await view.openProject();
   await view.openTools();
   view.type(SYNTHESIS, "Which one is faster?");
-  t.mock.method(facade, "loadResearchWorkspaceState", async () => {
-    throw new Error("State file is broken.");
-  });
-  await view.press("Open analysis tools");
-  assert.match(
-    view.root().querySelector(".pprw-result").textContent,
-    /Your text was not saved: “Which one is faster\?”/,
+  view.type(ANSWER, "My answer");
+  const state = t.mock.method(
+    facade,
+    "loadResearchWorkspaceState",
+    async () => {
+      throw new Error("State file is broken.");
+    },
   );
+  await view.press("Open analysis tools");
+  assert.match(view.root().textContent, /State file is broken/);
+  const chooser = view.root().querySelector(".pprw-paper-chooser select");
+  const [first, second] = [...chooser.options].map((option) => option.value);
+  view.change(chooser, second);
+  await view.until("refusal", () => chooser.value === first);
+  assert.equal(view.find(SYNTHESIS).value, "Which one is faster?");
+  assert.equal(view.find(ANSWER).value, "My answer");
+  assert.deepEqual(view.takePrompts(), []);
+  state.mock.restore();
+});
+
+test("nothing can be typed while the page is being replaced", async (t) => {
+  const view = await openWindow(t);
+  const create = facade.createResearchWorkspaceProject;
+  const written = Promise.withResolvers();
+  t.mock.method(facade, "createResearchWorkspaceProject", async (input) => {
+    await written.promise;
+    return create(input);
+  });
+  view.type("Project name", "Beta");
+  const pressed = view.press("Create empty project");
+  assert.equal(view.find("Project name").readOnly, true);
+  written.reject(new Error("Disk is full."));
+  await pressed;
+  assert.match(view.root().textContent, /Disk is full/);
+  assert.equal(view.find("Project name").readOnly, false);
+  assert.equal(view.find("Project name").value, "Beta");
+});
+
+test("a saved note stays when an older redraw ends later", async (t) => {
+  const view = await openWindow(t);
+  await view.openProject();
+  view.type(CANDIDATE[0], "Mamba");
+  view.type(CANDIDATE[3], "Old note");
+  await view.press("Save candidate");
+  const read = Promise.withResolvers();
+  const load = facade.loadResearchWorkspaceChangeInbox;
+  let slow = true;
+  t.mock.method(facade, "loadResearchWorkspaceChangeInbox", async (id) => {
+    if (slow) {
+      slow = false;
+      await read.promise;
+    }
+    return load(id);
+  });
+  view.change(view.find("Reading progress for Paper A"), "up-next");
+  await view.until("older redraw", () => !slow);
+  view.type("Review note for Mamba", "New note");
+  await view.press("Save note");
+  read.resolve();
+  await delay(20);
+  assert.equal(view.find("Review note for Mamba").value, "New note");
+  await assertLeavesWithoutQuestion(view);
+});
+
+test("a template form without its required text asks nothing", async (t) => {
+  const view = await openWindow(t);
+  view.type("Project name", "Typed elsewhere");
+  view.type("Project description", "");
+  await view.press("Create project from template");
+  assert.deepEqual(view.takePrompts(), []);
+  assert.match(view.root().textContent, /Project description is required/);
 });

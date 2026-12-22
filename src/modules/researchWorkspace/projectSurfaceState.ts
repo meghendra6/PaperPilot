@@ -187,7 +187,7 @@ export function restoreSurfaceState(
       | HTMLSelectElement
       | undefined;
     if (!node) {
-      if (entry.field && isUnsavedText(entry.field))
+      if (entry.value.trim() && entry.field && isUnsavedText(entry.field))
         lost.push({
           name: entry.field.dataset.typedText ?? "your text",
           text: entry.value,

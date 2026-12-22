@@ -37,6 +37,13 @@ export function markHeld(field: TextField, text = field.value) {
   heldTexts.set(field, text);
 }
 
+/** The same, once a run or a save has stored `text`. */
+export function markHeldIfShown(field: TextField, text: string) {
+  const current = currentField(field);
+  // The field can show other text by now, which something else may hold.
+  if (current.value.trim() === text.trim()) markHeld(current, text);
+}
+
 export function heldText(field: TextField): string | undefined {
   return heldTexts.get(field);
 }
@@ -48,32 +55,54 @@ export function isUnsavedText(field: TextField): boolean {
   return text !== field.defaultValue.trim() && text !== heldText(field)?.trim();
 }
 
-/** The fields with unsaved text in `root`, without those inside `except`. */
+function textFields(root: HTMLElement): TextField[] {
+  return (
+    Array.from(root.querySelectorAll("textarea, input")) as TextField[]
+  ).filter((field) => field.tagName === "TEXTAREA" || field.type === "text");
+}
+
+/**
+ * What holds unsaved text in `root`, without what is inside `except`: fields,
+ * and the notices that show the text of a field that is gone.
+ */
 export function unsavedTextFields(
   root: HTMLElement,
   except: readonly (HTMLElement | null | undefined)[] = [],
-): TextField[] {
-  return (
-    Array.from(root.querySelectorAll("textarea, input")) as TextField[]
-  ).filter(
-    (field) =>
-      (field.tagName === "TEXTAREA" || field.type === "text") &&
-      isUnsavedText(field) &&
-      !except.some((node) => node?.contains(field)),
-  );
+): HTMLElement[] {
+  return [
+    ...textFields(root).filter(isUnsavedText),
+    ...(Array.from(root.querySelectorAll("[data-lost-text]")) as HTMLElement[]),
+  ].filter((holder) => !except.some((node) => node?.contains(holder)));
 }
 
 /** What a question calls these fields. Each name is listed once. */
-export function unsavedTextNames(fields: readonly TextField[]): string[] {
+export function unsavedTextNames(fields: readonly HTMLElement[]): string[] {
   return [
     ...new Set(
       fields.map(
         (field) =>
           field.dataset.typedText ??
-          `“${field.getAttribute("aria-label") || field.placeholder || "text"}”`,
+          `“${field.getAttribute("aria-label") || (field as TextField).placeholder || "text"}”`,
       ),
     ),
   ];
+}
+
+/**
+ * Runs an action that replaces the page. Its question was answered already,
+ * so nothing can be typed until the page is replaced or the action fails.
+ */
+export async function withTypingPaused<T>(
+  root: HTMLElement,
+  action: () => Promise<T>,
+): Promise<T> {
+  const fields = textFields(root).filter((field) => !field.readOnly);
+  for (const field of fields) field.readOnly = true;
+  try {
+    return await action();
+  } finally {
+    for (const field of fields) field.readOnly = false;
+  }
 }
 
 const replacements = new WeakMap<TextField, TextField>();

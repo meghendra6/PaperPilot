@@ -190,6 +190,8 @@ export function renderProjectCandidateInbox(
           });
           sent();
           shown = { revision: saved.revision, note };
+          // An older redraw that is under way would show the earlier note.
+          await refresh();
           setMessage(root, "Candidate note saved.");
         } catch (error) {
           await reportSaveError(root, error, refresh);

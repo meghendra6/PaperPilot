@@ -11,7 +11,6 @@ import {
   setSavedText,
   unsavedTextFields,
   unsavedTextNames,
-  type TextField,
 } from "./unsavedText";
 import {
   disposeResearchWorkspaceView,
@@ -79,7 +78,7 @@ export function addedPapersMessage(
 }
 
 /** Tells the reader where the text is that an action did not drop. */
-function keptTextMessage(fields: readonly TextField[]) {
+function keptTextMessage(fields: readonly HTMLElement[]) {
   const tabs = new Set(fields.map(projectTabOf));
   const names = RESEARCH_WORKSPACE_PROJECT_TABS.filter((tab) =>
     tabs.has(tab.id),

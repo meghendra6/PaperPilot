@@ -495,6 +495,11 @@ field holds its saved text, and a field counts as unsaved while its text
 differs. Create fields with `textInput` or `textArea`, or fill them with
 `setSavedText`; name them with `nameText`; and call the result of
 `trackSentText` after a save succeeded and before the page is drawn again.
+`markHeld` says that a saved result or an imported file holds the text, so
+nothing is asked for it. When a redraw finds no field for unsaved text, the
+page shows the text in a notice (`data-lost-text`), which counts as unsaved
+until the reader dismisses it. `withTypingPaused` makes the fields read-only
+between the answer and the new page.
 Leaving a project, replacing the home, using a new selection, and closing the
 window then ask one question that names the text and a running analysis
 (`confirmLeaving`, `runGuard.ts`). The question belongs to the reader's action,

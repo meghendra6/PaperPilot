@@ -52,9 +52,9 @@ import {
   currentScreeningEvent,
 } from "./screeningLog";
 import {
-  currentField,
   isUnsavedText,
   markHeld,
+  markHeldIfShown,
   nameText,
   setSavedText,
   trackSentText,
@@ -191,9 +191,9 @@ export function renderCitationHealthPanel(
         // The checklist holds this draft now, so no question is asked for it.
         // Text typed while the checklist was built stays unsaved.
         if (sent.text.trim()) {
-          markHeld(currentField(draftName), sent.name);
+          markHeldIfShown(draftName, sent.name);
           if (sent.text.length <= SAVED_DRAFT_CHARACTERS)
-            markHeld(currentField(draftText), sent.text);
+            markHeldIfShown(draftText, sent.text);
         }
         await navigation.renderProject(
           root,

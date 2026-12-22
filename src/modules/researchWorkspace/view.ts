@@ -43,6 +43,7 @@ import { confirmLoss } from "./runGuard";
 import {
   heldText,
   markHeld,
+  markHeldIfShown,
   markSuggestion,
   nameText,
   neverAskAbout,
@@ -679,16 +680,6 @@ export async function renderResearchWorkspaceView(
       "error",
       generation,
     );
-    // The fields for this text are not drawn now.
-    const kept = [
-      (options.keep?.synthesisQuestion ?? options.typedQuestion)?.text,
-      options.keep?.crossAnswer,
-    ].filter((text) => text?.trim());
-    if (isCurrent(root, generation))
-      for (const text of kept)
-        result.append(
-          element(doc, "p", "", `Your text was not saved: “${text}”`),
-        );
     return;
   }
 
@@ -1014,7 +1005,7 @@ export async function renderResearchWorkspaceView(
           signal,
           onStatus,
         });
-        markHeld(synthesisQuestion, question);
+        markHeldIfShown(synthesisQuestion, question);
         renderOutput(
           root,
           "Project synthesis",
@@ -1391,13 +1382,29 @@ export async function renderResearchWorkspaceView(
   markRecommendedCapabilityButtons(root, recommendedCapabilityIDs);
   if (options.keep?.result.length)
     result.replaceChildren(...options.keep.result);
-  const paperChooser = chooser;
-  paperChooser?.addEventListener("change", () => {
-    const chosen = scopePapers.find(
-      (entry) => entry.sourceID === paperChooser.value,
-    );
+  const choosePaper = async (menu: HTMLSelectElement) => {
+    // The tools are drawn again below. If that cannot work, they stay.
+    try {
+      await loadResearchWorkspaceState();
+    } catch (error) {
+      if (!isCurrent(root, generation)) return;
+      menu.value = paper.sourceID;
+      setStatus(
+        root,
+        error instanceof Error ? error.message : String(error),
+        "error",
+        generation,
+      );
+      return;
+    }
+    if (!isCurrent(root, generation)) return;
+    const chosen = scopePapers.find((entry) => entry.sourceID === menu.value);
     const current = runtime.get(root);
-    if (!chosen || !current || current.busy) return;
+    if (!chosen || !current || current.busy) {
+      // A run can start while the state is read.
+      menu.value = paper.sourceID;
+      return;
+    }
     const unsavedText = unsavedTextNames(
       unsavedTextFields(root, [crossAnswer, synthesisQuestion]),
     );
@@ -1408,7 +1415,7 @@ export async function renderResearchWorkspaceView(
         { win: doc.defaultView },
       )
     ) {
-      paperChooser.value = paper.sourceID;
+      menu.value = paper.sourceID;
       return;
     }
     // Only the single-paper sections follow the chosen paper. Multi-paper
@@ -1437,7 +1444,12 @@ export async function renderResearchWorkspaceView(
         .querySelector<HTMLSelectElement>(".pprw-paper-chooser select")
         ?.focus(),
     );
-  });
+  };
+  const paperChooser = chooser;
+  paperChooser?.addEventListener(
+    "change",
+    () => void choosePaper(paperChooser),
+  );
 }
 
 export function registerResearchWorkspacePaneSection() {

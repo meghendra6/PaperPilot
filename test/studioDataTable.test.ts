@@ -304,3 +304,13 @@ test("a malformed file names the first problem and only counts the others", () =
     /^Line 1,502: /,
   );
 });
+
+test("JSONL rows that share no keys do not build a huge grid", () => {
+  const lines = (count: number) =>
+    Array.from({ length: count }, (_, row) => `{"key_${row}":1}`).join("\n");
+  assert.equal(parseDataTable("a.jsonl", lines(1000)).headers.length, 1000);
+  assert.throws(
+    () => parseDataTable("a.jsonl", lines(16_000)),
+    /16,000 rows with 16,000 different keys .* Use source view/,
+  );
+});

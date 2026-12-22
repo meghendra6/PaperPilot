@@ -544,6 +544,7 @@ test("typed answers and reasons are not dropped without a question", async (t) =
     chooser().dispatchEvent(new (window.Event as any)("change"));
   };
   choose();
+  await window.until("question", () => window.prompts.length > 0);
   assert.match(
     window.prompts.pop()!,
     /Choosing another paper discards text that you did not save: your reason for a stance correction\./,

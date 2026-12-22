@@ -18,6 +18,7 @@ import {
   loadResearchWorkspaceHome,
   loadResearchWorkspaceProject,
   loadResearchWorkspaceProjectPapers,
+  loadResearchWorkspaceState,
   restoreResearchWorkspaceProject,
   updateResearchWorkspaceProject,
 } from "./facade";
@@ -82,6 +83,7 @@ import type { ResearchWorkspaceSurfaceSelection } from "./surfaceSelection";
 import {
   isUnsavedText,
   markHeld,
+  withTypingPaused,
   nameText,
   trackSentText,
 } from "./unsavedText";
@@ -141,6 +143,7 @@ function revealProjectPanel(root: HTMLElement, node: Element | null) {
 function renderLostText(doc: Document, { name, text }: LostText) {
   const notice = element(doc, "div", "pprw-project-warning pprw-row");
   notice.dataset.lostText = "true";
+  notice.dataset.typedText = name;
   notice.setAttribute("role", "status");
   notice.append(
     element(
@@ -427,7 +430,9 @@ function renderProjectSettings(
             `Archive “${details.project.name}”? It moves to Archived projects and Living Review stops checking it. You can open or restore it later.${describePageLoss(root)}`,
           ) ?? false;
         if (!confirmed) return;
-        await archiveResearchWorkspaceProject(projectID);
+        await withTypingPaused(root, () =>
+          archiveResearchWorkspaceProject(projectID),
+        );
         // Only now, so a failed archive keeps the analysis and the text.
         disposeOperations(root);
         await renderResearchWorkspaceProjectSurface(root, { capturedPapers });
@@ -556,34 +561,39 @@ async function renderProject(
   if (!keepOperations && !releaseOperations(root, "Opening another project"))
     return;
   generations.set(root, generation);
-  const [details, changeInboxResult, syncReceiptResult] = await Promise.all([
-    loadResearchWorkspaceProject(projectID),
-    // Only the Living Review panel needs the inbox. An unreadable file (for
-    // example after a downgrade) must not keep the whole project closed.
-    loadResearchWorkspaceChangeInbox(projectID)
-      .then((inbox) => ({ inbox, warning: undefined as string | undefined }))
-      .catch(() => ({
-        inbox: {
-          schemaVersion: RESEARCH_WORKSPACE_CHANGE_INBOX_SCHEMA_VERSION,
-          revision: 0,
-          projectID,
-          snapshots: [],
-          changes: [],
-        } satisfies ResearchWorkspaceChangeInboxFile,
-        warning:
-          "The Living Review change inbox could not be read. The file was preserved; Living Review stays unavailable until it is repaired.",
-      })),
-    listResearchWorkspaceZoteroSyncReceipts(projectID)
-      .then((receipts) => ({
-        receipts,
-        warning: undefined as string | undefined,
-      }))
-      .catch(() => ({
-        receipts: [] as ResearchWorkspaceZoteroSyncReceiptFile[],
-        warning:
-          "Sync receipt history could not be read. Existing receipt files were preserved; apply and undo remain unavailable until the history is repaired.",
-      })),
-  ]);
+  const load = () =>
+    Promise.all([
+      loadResearchWorkspaceProject(projectID),
+      // Only the Living Review panel needs the inbox. An unreadable file (for
+      // example after a downgrade) must not keep the whole project closed.
+      loadResearchWorkspaceChangeInbox(projectID)
+        .then((inbox) => ({ inbox, warning: undefined as string | undefined }))
+        .catch(() => ({
+          inbox: {
+            schemaVersion: RESEARCH_WORKSPACE_CHANGE_INBOX_SCHEMA_VERSION,
+            revision: 0,
+            projectID,
+            snapshots: [],
+            changes: [],
+          } satisfies ResearchWorkspaceChangeInboxFile,
+          warning:
+            "The Living Review change inbox could not be read. The file was preserved; Living Review stays unavailable until it is repaired.",
+        })),
+      listResearchWorkspaceZoteroSyncReceipts(projectID)
+        .then((receipts) => ({
+          receipts,
+          warning: undefined as string | undefined,
+        }))
+        .catch(() => ({
+          receipts: [] as ResearchWorkspaceZoteroSyncReceiptFile[],
+          warning:
+            "Sync receipt history could not be read. Existing receipt files were preserved; apply and undo remain unavailable until the history is repaired.",
+        })),
+    ]);
+  const [details, changeInboxResult, syncReceiptResult] =
+    projectContexts.get(root)?.projectID === projectID
+      ? await load()
+      : await withTypingPaused(root, load);
   if (!isCurrent(root, generation)) return;
   const doc = root.ownerDocument;
   // A rebuild of the same project keeps unsaved panel choices and the open
@@ -678,6 +688,8 @@ async function renderProject(
       throw new Error(
         "No readable non-excluded PDF is available in this scope.",
       );
+    // The tools are drawn again below. If that cannot work, they stay.
+    await loadResearchWorkspaceState();
     // The render below keeps a typed question for Project synthesis.
     const typedQuestion = typedSynthesisQuestion(operations);
     if (
