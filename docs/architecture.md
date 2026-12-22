@@ -947,7 +947,9 @@ it. A failed match omits nearby context instead of copying the selection.
 `discovery/providers/` is the read-only network boundary. Semantic Scholar,
 OpenAlex, DBLP, and Crossref receive only bounded query strings and bibliographic
 identifiers; they never receive full PDF text, annotations, recent turns, local
-paths, or unrelated Zotero metadata. Official-evidence inspection accepts public
+paths, or unrelated Zotero metadata. After the official check, OpenAlex also
+receives the title of each found paper whose publication no official page
+confirmed. Official-evidence inspection accepts public
 HTTPS URLs only, resolves the host through Zotero, rejects private,
 link-local, metadata, and special-purpose addresses (including IPv4 embedded
 through mapped, NAT64, 6to4, and Teredo IPv6), disables automatic

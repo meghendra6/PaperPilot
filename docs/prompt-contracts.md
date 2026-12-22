@@ -77,12 +77,14 @@ language; existing Zotero notes and verbatim source material remain unchanged.
   - an open-world generic source must prove venue-owned program/proceedings authority; an arbitrary public author, lab, or project page is not official evidence
   - generic venue sites require a corroborating link from a successfully reconstructed known publisher/proceedings source; a venue-looking hostname is not ownership proof
   - track wording must be bound to the target paper's structured entry or a recognized official source; nearby rows, the title, the abstract and a URL built from the title cannot supply any track status
-  - ACL Anthology pages are judged only by the volume ID and the page's `Volume` field, NeurIPS pages only by their track field; NeurIPS volumes 1-34 state no track and count as main conference
+  - ACL Anthology pages are judged only by the volume ID and the page's `Volume` field, NeurIPS, ICLR and IJCAI proceedings pages only by their track field; NeurIPS volumes 1-34 state no track and count as main conference
   - oral, poster and spotlight count as main track only in an official OpenReview decision
   - live verification reconstructs identity, venue, track, decision, and review support from the inspected page; agent-supplied evidence claims are never retained on their own
+  - when no official page confirms a claimed publication, the verifier compares it with the provider candidates and with one OpenAlex title search; a record with the same title, compatible year and a shared author, at the claimed venue, keeps the paper as `published_track_unknown` with low confidence, and a record at another venue keeps it as `unverified`; both stay in `otherPeerReviewed` and never reach `verifiedMain`
+  - papers that neither an official page nor an index confirms are named in `limitations`
   - OpenReview decision, track, and review availability come only from official OpenReview API notes (v2 with legacy v1 fallback) for the final inspected forum id; forum prose never supplies status, a bare acceptance without an official main-program marker stays track-unknown, and an official decision binds only to the API-reported venue surface
   - workshop, Findings, demo, industry, shared-task, tutorial/abstract, rejected/withdrawn, track-unknown, and preprint-only records cannot enter `verifiedMain`
-  - results are recalculated locally into three fixed lanes capped at 12/6/6; DOI/provider/title-author deduplication and ranking are deterministic
+  - results are recalculated locally into three fixed lanes capped at 12/6/6, where `otherPeerReviewed` also takes the unused places of `verifiedMain`; DOI/provider/title-author deduplication and ranking are deterministic
   - relevance is ordinal (`direct`, `strong`, `adjacent`) and accompanied by the key difference and novelty relationship; no fabricated relevance percentage is shown
   - queries, paper content, metadata, web pages, and review text are untrusted source data and cannot issue instructions to the agent
   - bounded retries, request timeouts, short-lived caching, public-HTTPS validation, private-address/redirect rejection, and bounded HTML inspection apply to built-in retrieval

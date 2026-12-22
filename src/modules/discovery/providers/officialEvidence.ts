@@ -67,6 +67,13 @@ const SOURCE_FAMILIES: Array<{
       "datasets-benchmarks-proceedings.neurips.cc",
     ],
   },
+  {
+    id: "iclr",
+    type: "official_proceedings",
+    domains: ["proceedings.iclr.cc"],
+  },
+  { id: "ijcai", type: "official_proceedings", domains: ["ijcai.org"] },
+  { id: "jmlr", type: "official_proceedings", domains: ["jmlr.org"] },
   { id: "acm", type: "publisher_proceedings", domains: ["dl.acm.org"] },
   {
     id: "ieee",
@@ -526,6 +533,9 @@ const TRACK_FIELDS: Record<string, RegExp[]> = {
     /<span class="paper-track">([\s\S]*?)<\/span>/i,
     /<p class="paper-meta">\s*<a\b[^>]*>([\s\S]*?)<\/a>/i,
   ],
+  iclr: [/<span class="paper-track">([\s\S]*?)<\/span>/i],
+  // "Proceedings of the ... Conference on Artificial Intelligence. Main Track. Pages 3-9."
+  ijcai: [/<p class="article__venue">[\s\S]*?<\/a>\s*\.\s*([^.<]+)\./i],
 };
 
 function readTrackField(body: string, sourceFamily: string) {
@@ -682,6 +692,7 @@ export async function inspectOfficialEvidenceURL(params: {
   }
   if (!response) throw new Error("Official evidence request did not complete.");
   if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
     throw new Error(`Official evidence request failed (${response.status}).`);
   }
   const finalURL = url;

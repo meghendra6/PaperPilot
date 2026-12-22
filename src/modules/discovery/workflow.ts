@@ -1,4 +1,8 @@
-import { parseDiscoveryResult } from "./parser";
+import {
+  parseDiscoveryResult,
+  venueAliasesOverlap,
+  venueAliasKeys,
+} from "./parser";
 import {
   areLikelySamePaper,
   discoveryRecordKey,
@@ -11,7 +15,11 @@ import {
   fetchOpenReviewForumNotes,
   inspectOfficialEvidenceURL,
 } from "./providers/officialEvidence";
-import type { DiscoveryFetch } from "./providers/types";
+import { openAlexProvider } from "./providers/scholarly";
+import {
+  type DiscoveryFetch,
+  withDiscoveryFetchTimeout,
+} from "./providers/types";
 import type {
   DiscoveryProviderCandidate,
   DiscoveryResult,
@@ -189,7 +197,11 @@ function inferEvidenceType(
   if (["acm", "ieee", "springer"].includes(known)) {
     return "publisher_proceedings";
   }
-  if (["pmlr", "cvf", "neurips", "usenix"].includes(known)) {
+  if (
+    ["pmlr", "cvf", "neurips", "iclr", "ijcai", "jmlr", "usenix"].includes(
+      known,
+    )
+  ) {
     return "official_proceedings";
   }
   if (known === "isca") return "official_program";
@@ -225,13 +237,20 @@ function inferTrack(page: string, url: string) {
 
 // Sources that state the track in the paper's ID or in a field of their own.
 // Only that statement counts for them; the page's prose is never searched.
-const SOURCES_WITH_STATED_TRACK = new Set(["acl-anthology", "neurips"]);
+const SOURCES_WITH_STATED_TRACK = new Set([
+  "acl-anthology",
+  "neurips",
+  "iclr",
+  "ijcai",
+]);
 
 const MAIN_TRACK_FIELDS: Record<string, RegExp> = {
   // NeurIPS pages name the track since volume 35. Volumes 1-34 name none and
   // hold main-conference papers only; the first dataset track has its own site.
   neurips:
     /^(?:main conference track$|advances in neural information processing systems (?:\d|[12]\d|3[0-4])\b)/i,
+  iclr: /^conference$/i,
+  ijcai: /^main track$/i,
 };
 
 function statedTrack(inspection: EvidenceInspection) {
@@ -1137,6 +1156,74 @@ function sharedRecordURLs(
   });
 }
 
+const PREPRINT_SERVER =
+  /\b(?:arxiv|biorxiv|medrxiv|ssrn|corr|preprints?|research square|zenodo)\b/i;
+
+/**
+ * What a bibliographic index says about a paper that no official page
+ * confirmed. A matching record shows that the paper exists. It counts as
+ * published only when the index names the claimed venue, and never as main.
+ */
+function indexEvidence(
+  paper: DiscoveryResult["verifiedMain"][number],
+  candidates: DiscoveryProviderCandidate[],
+): PublicationEvidence | undefined {
+  const records = candidates.filter(
+    (candidate) =>
+      areLikelySamePaper(paper, { ...candidate, providerIDs: {} }) &&
+      (Boolean(paper.authors.length && candidate.authors.length) ||
+        Boolean(paper.doi && paper.doi === candidate.doi)),
+  );
+  const claimedVenue = new Set([
+    ...venueAliasKeys(paper),
+    ...venueAliasKeys(paper.leadingVenueAssessment),
+  ]);
+  const published = records.find(
+    ({ venueName }) =>
+      venueName &&
+      !PREPRINT_SERVER.test(venueName) &&
+      venueAliasesOverlap(claimedVenue, venueAliasKeys({ venueName })),
+  );
+  const record = published || records[0];
+  const recordKey =
+    record?.doi && discoveryRecordKey(`https://doi.org/${record.doi}`);
+  const url =
+    (recordKey && discoveryRecordURL(recordKey)) || record?.urls.at(-1);
+  if (!record || !url) return undefined;
+  return {
+    type: "scholarly_index",
+    sourceName: `Live scholarly provider: ${record.provider}`,
+    url,
+    observedTitle: paper.title,
+    observedVenue: published && paper.leadingVenueAssessment.venueName,
+    checkedAt: new Date().toISOString(),
+    supports: published ? ["identity", "published"] : ["identity"],
+  };
+}
+
+const VERIFICATION_WORKERS = 4;
+
+async function mapWithWorkers<T, R>(
+  items: T[],
+  run: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from(
+      { length: Math.min(VERIFICATION_WORKERS, items.length) },
+      async () => {
+        while (nextIndex < items.length) {
+          const index = nextIndex;
+          nextIndex += 1;
+          results[index] = await run(items[index]);
+        }
+      },
+    ),
+  );
+  return results;
+}
+
 async function inspectWithRetry(
   url: string,
   fetcher?: DiscoveryFetch,
@@ -1273,18 +1360,7 @@ export async function verifyDiscoveryEvidenceLive(params: {
       return { url, inspection, errors };
     }
   };
-  const inspectionResults: Array<Awaited<ReturnType<typeof inspectOne>>> = [];
-  let nextURLIndex = 0;
-  const workerCount = Math.min(4, urls.length);
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (nextURLIndex < urls.length) {
-        const index = nextURLIndex;
-        nextURLIndex += 1;
-        inspectionResults[index] = await inspectOne(urls[index]);
-      }
-    }),
-  );
+  const inspectionResults = await mapWithWorkers(urls, inspectOne);
   for (const result of inspectionResults) {
     if (result.inspection) {
       evidenceInspections.set(result.url, result.inspection);
@@ -1389,10 +1465,80 @@ export async function verifyDiscoveryEvidenceLive(params: {
     };
   });
 
+  // Many publishers block automated reading and most venues are not a known
+  // source, so a failed official check does not show that a paper is invented.
+  const lookUpTitle = async (title: string) => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return [];
+    try {
+      return await openAlexProvider.search(title.slice(0, 300), {
+        limit: 5,
+        fetch: withDiscoveryFetchTimeout(
+          params.fetch,
+          Math.min(15_000, remaining),
+          params.signal,
+        ),
+      });
+    } catch (error) {
+      if (params.signal?.aborted) throw error;
+      failures.push(
+        `OpenAlex could not be searched for “${title}”: ${error instanceof Error ? error.message : "unavailable"}`,
+      );
+      return [];
+    }
+  };
+  // An index can still list a submission under the venue that rejected it.
+  const rejectedIDs = new Set(
+    allPapers
+      .filter((paper) =>
+        paper.publicationEvidence.some(
+          ({ url }) =>
+            openReviewStatuses.get(url)?.decision?.accepted === false,
+        ),
+      )
+      .map((paper) => paper.candidateID),
+  );
+  const checkedPapers = await mapWithWorkers(
+    papersWithLiveEvidence,
+    async (paper) => {
+      if (
+        rejectedIDs.has(paper.candidateID) ||
+        paper.publicationEvidence.some(
+          ({ supports }) =>
+            supports.includes("published") || supports.includes("accepted"),
+        ) ||
+        ["preprint_only", "under_review_or_submission"].includes(
+          paper.publicationClass,
+        )
+      ) {
+        return paper;
+      }
+      const candidates = params.providerCandidates || [];
+      let evidence = indexEvidence(paper, candidates);
+      if (!evidence?.supports.includes("published")) {
+        evidence = indexEvidence(paper, [
+          ...candidates,
+          ...(await lookUpTitle(paper.title)),
+        ]);
+      }
+      if (!evidence) return paper;
+      const published = evidence.supports.includes("published");
+      return {
+        ...paper,
+        publicationClass: published
+          ? ("published_track_unknown" as const)
+          : ("unverified" as const),
+        evidenceConfidence: published ? ("low" as const) : ("none" as const),
+        publicationEvidence: [...paper.publicationEvidence, evidence],
+        urls: [...new Set([evidence.url, ...paper.urls])],
+      };
+    },
+  );
+
   // A paper that kept no verified URL would look malformed to the parser and
   // vanish as an "omitted" paper. Record it as excluded for unsupported
   // claims instead, so the failed verification stays visible.
-  const keepsTarget = (paper: (typeof papersWithLiveEvidence)[number]) =>
+  const keepsTarget = (paper: (typeof checkedPapers)[number]) =>
     paper.urls.length > 0 || Boolean(paper.doi);
   const verifiedPayload = {
     ...params.discovery,
@@ -1400,12 +1546,12 @@ export async function verifyDiscoveryEvidenceLive(params: {
       verifierVersion: 2,
       verifiedAt: new Date().toISOString(),
     },
-    verifiedMain: papersWithLiveEvidence.filter(keepsTarget),
+    verifiedMain: checkedPapers.filter(keepsTarget),
     otherPeerReviewed: [],
     noveltyRadar: [],
     excluded: [
       ...params.discovery.excluded,
-      ...papersWithLiveEvidence
+      ...checkedPapers
         .filter((paper) => !keepsTarget(paper))
         .map((paper) => ({
           title: paper.title,
@@ -1428,10 +1574,25 @@ export async function verifyDiscoveryEvidenceLive(params: {
     ],
   };
   try {
-    return parseDiscoveryResult(JSON.stringify(verifiedPayload), {
+    const verified = parseDiscoveryResult(JSON.stringify(verifiedPayload), {
       allowReviewLinks: true,
       allowLiveVerificationMarker: true,
     });
+    const omitted = verified.excluded
+      .filter(
+        (entry) =>
+          entry.reason === "unsupported_claim" &&
+          allPapers.some((paper) => paper.title === entry.title),
+      )
+      .map((entry) => `“${entry.title}”`);
+    if (!omitted.length) return verified;
+    const names = omitted.slice(0, 5).join(", ");
+    const rest = omitted.length > 5 ? ` and ${omitted.length - 5} more` : "";
+    const notice = `Not shown, because they could not be confirmed on an official page or in a bibliographic index: ${names}${rest}.`;
+    return {
+      ...verified,
+      limitations: [notice, ...verified.limitations].slice(0, 12),
+    };
   } catch {
     // The payload is this verifier's own JSON, so a parse failure means no
     // paper survived verification. Report that, not a malformed-JSON error.

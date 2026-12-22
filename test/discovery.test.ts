@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  migrateDiscoveryResult,
   parseDiscoveryResult,
   parsePublicReviewInsight,
 } from "../src/modules/discovery/parser";
@@ -4093,4 +4094,261 @@ test("a NeurIPS page without a track field is main only up to volume 34", async 
     withoutField.otherPeerReviewed[0].publicationClass,
     "published_track_unknown",
   );
+});
+
+test("ICLR and IJCAI pages are judged by their own track fields", async () => {
+  for (const name of ["iclr-main", "ijcai-main"]) {
+    const verified = await verifyOfficialPage(name);
+    assert.equal(verified.verifiedMain[0]?.publicationClass, "verified_main");
+  }
+  const survey = await verifyOfficialPage("ijcai-survey-track");
+  assert.deepEqual(survey.verifiedMain, []);
+  assert.equal(
+    survey.otherPeerReviewed[0].publicationClass,
+    "published_track_unknown",
+  );
+});
+
+test("a JMLR page verifies a publication but no main-conference track", async () => {
+  const verified = await verifyOfficialPage("jmlr-article");
+  assert.deepEqual(verified.verifiedMain, []);
+  const [article] = verified.otherPeerReviewed;
+  assert.equal(article.publicationClass, "published_track_unknown");
+  assert.equal(article.publicationEvidence[0].type, "official_proceedings");
+});
+
+/**
+ * Official pages answer as publishers really do: Nature sends more than the
+ * readable size, others block the request. OpenAlex answers normally.
+ */
+const unreadablePagesFetch = (async (input) =>
+  String(input).startsWith("https://api.openalex.org/")
+    ? new Response(
+        readFileSync(
+          join(
+            __dirname,
+            "fixtures",
+            "discovery",
+            "provider-openalex-published.json",
+          ),
+          "utf8",
+        ),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    : String(input).startsWith("https://www.nature.com/")
+      ? new Response("x".repeat(600_000), {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        })
+      : new Response("Just a moment...", { status: 403 })) as typeof fetch;
+
+function claimedPaper(
+  title: string,
+  authors: string[],
+  year: number,
+  venueName: string,
+  url: string,
+) {
+  return paper({
+    candidateID: title,
+    title,
+    authors,
+    year,
+    venueName,
+    urls: [url],
+    publicationEvidence: [
+      {
+        type: "publisher_proceedings",
+        sourceName: "Publisher",
+        url,
+        observedTitle: title,
+        observedVenue: venueName,
+        observedTrack: "Main Conference",
+        observedDecision: "Published",
+        supports: ["identity", "published", "accepted", "main_track"],
+      },
+    ],
+    leadingVenueAssessment: {
+      venueName,
+      fields: ["example field"],
+      judgment: "leading",
+      confidence: "high",
+      basis: "Selective archival venue of the field.",
+    },
+  });
+}
+
+test("a real paper stays visible when its official page cannot be verified", async () => {
+  const nature = claimedPaper(
+    "Highly accurate protein structure prediction with AlphaFold",
+    ["John Jumper", "Richard Evans"],
+    2021,
+    "Nature",
+    "https://www.nature.com/articles/s41586-021-03819-2",
+  );
+  const otherVenue = claimedPaper(
+    "Group Normalization",
+    ["Yuxin Wu", "Kaiming He"],
+    2018,
+    "European Conference on Computer Vision",
+    "https://link.springer.com/chapter/10.1007/978-3-030-01261-8_1",
+  );
+  const invented = claimedPaper(
+    "An Invented Paper Without Any Record",
+    ["Nobody Known"],
+    2024,
+    "Nature",
+    "https://www.nature.com/articles/s41586-024-99999-9",
+  );
+  const verified = await verifyDiscoveryEvidenceLive({
+    discovery: parseDiscoveryResult(result([nature, otherVenue, invented])),
+    fetch: unreadablePagesFetch,
+  });
+
+  assert.deepEqual(verified.verifiedMain, []);
+  const [published, unconfirmed, ...rest] = verified.otherPeerReviewed;
+  assert.deepEqual(rest, []);
+  // The index names the claimed venue.
+  assert.equal(published.title, nature.title);
+  assert.equal(published.publicationClass, "published_track_unknown");
+  assert.equal(published.evidenceConfidence, "low");
+  assert.deepEqual(published.urls, [
+    "https://doi.org/10.1038/s41586-021-03819-2",
+  ]);
+  assert.deepEqual(
+    published.publicationEvidence.map(({ type, supports }) => ({
+      type,
+      supports,
+    })),
+    [{ type: "scholarly_index", supports: ["identity", "published"] }],
+  );
+  // The index lists the paper at another venue than the agent claimed.
+  assert.equal(unconfirmed.title, otherVenue.title);
+  assert.equal(unconfirmed.publicationClass, "unverified");
+  assert.equal(unconfirmed.evidenceConfidence, "none");
+  // No page and no index knows this one: it is named, not listed.
+  assert.match(
+    verified.limitations[0],
+    /^Not shown, .*“An Invented Paper Without Any Record”\.$/,
+  );
+
+  const restored = migrateDiscoveryResult(JSON.parse(JSON.stringify(verified)));
+  assert.deepEqual(
+    restored?.otherPeerReviewed.map((entry) => entry.publicationClass),
+    ["published_track_unknown", "unverified"],
+  );
+});
+
+test("an official page that confirms only the paper is completed by an index", async () => {
+  const forum = "https://openreview.net/forum?id=no-decision";
+  const claim = paper({
+    urls: [forum],
+    publicationEvidence: [
+      {
+        type: "official_decision",
+        sourceName: "OpenReview",
+        url: forum,
+        observedTitle: "Verified Paper",
+        observedVenue: "Example Conference",
+        observedDecision: "Accept",
+        supports: ["identity", "published", "accepted", "main_track"],
+      },
+    ],
+  });
+  const verify = (venueName: string | undefined, decision?: string) =>
+    verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(result([claim])),
+      providerCandidates: [
+        {
+          provider: "openalex",
+          providerID: "https://openalex.org/W1",
+          title: "Verified Paper",
+          authors: ["A. Author"],
+          year: 2026,
+          venueName,
+          urls: ["https://openalex.org/W1"],
+        },
+      ],
+      fetch: openReviewFetch({
+        forumID: "no-decision",
+        page: "<title>Verified Paper</title><main>Verified Paper — A. Author — 2026 — Example Conference</main>",
+        officialReview: true,
+        decision,
+      }),
+    });
+
+  const [published] = (await verify("Example Conference")).otherPeerReviewed;
+  assert.equal(published.publicationClass, "published_track_unknown");
+  assert.deepEqual(
+    published.publicationEvidence.map((entry) => entry.type),
+    ["official_decision", "scholarly_index"],
+  );
+  // A preprint record names no venue that published the paper.
+  const [unconfirmed] = (await verify("arXiv")).otherPeerReviewed;
+  assert.equal(unconfirmed.publicationClass, "unverified");
+  // An official rejection outranks whatever an index says.
+  await assert.rejects(
+    verify("Example Conference", "Reject"),
+    /usable papers/i,
+  );
+});
+
+test("an agent cannot place an unverified paper in a lane by itself", () => {
+  const claim = {
+    ...claimedPaper(
+      "Group Normalization",
+      ["Yuxin Wu"],
+      2018,
+      "European Conference on Computer Vision",
+      "https://link.springer.com/chapter/10.1007/978-3-030-01261-8_1",
+    ),
+    publicationClass: "unverified",
+    publicationEvidence: [
+      {
+        type: "scholarly_index",
+        sourceName: "Live scholarly provider: openalex",
+        url: "https://openalex.org/W2795783309",
+        observedTitle: "Group Normalization",
+        supports: ["identity"],
+      },
+    ],
+  };
+  const parsed = parseDiscoveryResult(result([paper(), claim]));
+  assert.deepEqual(parsed.otherPeerReviewed, []);
+  assert.equal(parsed.excluded[0].reason, "unsupported_claim");
+});
+
+test("main claims that fail the track check are not dropped by the lane limit", async () => {
+  const { url, html, title, ...page } = OFFICIAL_PAGES["jmlr-article"];
+  const titles = Array.from(
+    { length: 10 },
+    (_value, index) => `${title} Part ${index + 1}`,
+  );
+  const verified = await verifyDiscoveryEvidenceLive({
+    discovery: parseDiscoveryResult(
+      result(
+        titles.map((entry, index) => ({
+          ...claimedPaper(
+            entry,
+            page.authors,
+            page.year,
+            page.venueName,
+            `${url}?part=${index + 1}`,
+          ),
+          venueAcronym: page.venueAcronym,
+        })),
+      ),
+    ),
+    fetch: (async (input) =>
+      new Response(
+        html
+          .split(title)
+          .join(
+            titles[Number(new URL(String(input)).searchParams.get("part")) - 1],
+          ),
+        { status: 200, headers: { "content-type": "text/html" } },
+      )) as typeof fetch,
+  });
+  assert.equal(verified.otherPeerReviewed.length, 10);
+  assert.deepEqual(verified.excluded, []);
 });
