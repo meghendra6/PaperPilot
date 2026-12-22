@@ -61,7 +61,11 @@ for (const history of [true, false])
         [...env.files.keys()].sort(),
         [`${path}/papers/my-note.md`, `${path}/user.txt`].sort(),
       );
-      assert(env.removals.every((entry) => entry.recursive === false));
+      // Only the run's own temporary directory is removed with its contents.
+      assert.deepEqual(
+        env.removals.filter((entry) => entry.recursive !== false),
+        [{ path: `${path}/.paperpilot-tmp`, recursive: true }],
+      );
     } finally {
       env.restore();
     }

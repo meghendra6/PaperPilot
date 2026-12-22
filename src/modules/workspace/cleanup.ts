@@ -7,6 +7,7 @@ import {
   workspaceInputContentFingerprint,
   type WorkspaceSymlinkProbe,
 } from "./supplementalFiles";
+import { workspaceTempDirectory } from "./pathBuilder";
 
 function isSafeWorkspacePath(workspacePath: string) {
   const normalized = workspacePath.trim().replace(/[\\/]+$/g, "");
@@ -81,6 +82,18 @@ export async function cleanupWorkspaceDirectory(
   }
   if (!preservedEdits)
     await io.remove(manifestPath, { recursive: false, ignoreAbsent: true });
+  // Codex shell commands leave caches here, such as Apple's xcrun_db.
+  const temporaryDirectory = workspaceTempDirectory(workspacePath);
+  if (!(await isSymlink(temporaryDirectory))) {
+    try {
+      await io.remove(temporaryDirectory, {
+        recursive: true,
+        ignoreAbsent: true,
+      });
+    } catch {
+      /* The workspace directory then stays, like one with user files. */
+    }
+  }
   // Non-recursive removal is safe even when the user added files in a directory.
   // The legacy empty Codex figures folder is removable only if still empty.
   directories.add(`${workspacePath}/figures`);

@@ -1,3 +1,4 @@
+import { workspaceTempDirectory } from "../workspace/pathBuilder";
 import type { CodexExecOptions, CodexResumeOptions } from "./types";
 
 // Codex CLI 0.163 rejects "untrusted" and "on-failure" during argument
@@ -44,6 +45,37 @@ export function normalizeCodexApprovalMode(approvalMode?: string) {
   return LEGACY_APPROVAL_MODE_MAP.get(normalized);
 }
 
+/**
+ * Config overrides that keep one paper's run from steering another run.
+ *
+ * Paper text is untrusted. Codex reads AGENTS.md files and skills from the
+ * working directory and its parents, so a file written by an earlier run would
+ * become instructions for the next one. The first two settings stop that.
+ *
+ * With `workspace-write`, Codex also allows writes to $TMPDIR and /tmp. The
+ * default workspace root is inside the temporary directory, so a chat could
+ * write to other papers' workspaces and to the folder above them. The other
+ * settings limit writes to the run's own directory and move the temporary files
+ * of its shell commands to a subdirectory that the launch script creates and
+ * cleanup removes. zsh takes its here-document path from TMPPREFIX.
+ */
+function workspaceIsolationArgs(options: {
+  cd: string;
+  sandbox?: CodexExecOptions["sandbox"];
+}) {
+  const settings = ["project_doc_max_bytes=0", "project_root_markers=[]"];
+  if (options.sandbox === "workspace-write") {
+    const directory = workspaceTempDirectory(options.cd);
+    settings.push(
+      "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+      "sandbox_workspace_write.exclude_slash_tmp=true",
+      `shell_environment_policy.set.TMPDIR=${JSON.stringify(directory)}`,
+      `shell_environment_policy.set.TMPPREFIX=${JSON.stringify(`${directory}/zsh`)}`,
+    );
+  }
+  return settings.flatMap((setting) => ["-c", setting]);
+}
+
 export function buildCodexLoginStatusCommand(executablePath = "codex") {
   return [executablePath, "login", "status"];
 }
@@ -70,6 +102,7 @@ export function buildCodexExecCommand(
     options.model,
     "--sandbox",
     options.sandbox ?? "read-only",
+    ...workspaceIsolationArgs(options),
   );
 
   if (options.reasoningEffort) {
@@ -110,6 +143,7 @@ export function buildCodexResumeCommand(
     "--sandbox",
     options.sandbox ?? "read-only",
     "--skip-git-repo-check",
+    ...workspaceIsolationArgs(options),
   );
 
   if (options.model) {

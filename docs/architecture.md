@@ -848,6 +848,23 @@ Discovery keeps the same filesystem boundary while admitting the verified
 web-search path. Hidden completion can persist
 workflow state without changing the visible session's provider resume id.
 
+Paper text is untrusted, and a chat workspace is reused by the next question,
+also after an engine change. A run must therefore not configure a later run:
+
+- `claude/runner.ts` passes `--setting-sources ''`, so a `.claude/settings.json`
+  or `.mcp.json` in the workspace has no effect. When the installed CLI lists
+  `--safe-mode`, the runner adds it, which also turns off `CLAUDE.md`, skills,
+  plugins and connected MCP servers. A CLI without `--safe-mode` can still read
+  `.claude/rules` files from the workspace. The user's own Claude settings file
+  is not loaded, as before.
+- `codex/commandBuilder.ts` turns off `AGENTS.md` loading and the search for a
+  project root above the workspace. In `workspace-write` it also removes
+  `$TMPDIR` and `/tmp` from the writable directories, because the default
+  workspace root is inside the temporary directory. The launch script creates an
+  empty `.paperpilot-tmp` in the workspace, `TMPDIR` and `TMPPREFIX` point there,
+  and workspace cleanup removes it. A user's `shell_environment_policy.include_only`
+  list must contain both names, otherwise zsh here-documents fail.
+
 Per-engine file names inside the workspace:
 
 | Engine | prompt              | stdout               | stderr              | exit code         | pid              |

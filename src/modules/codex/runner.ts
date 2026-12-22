@@ -25,6 +25,7 @@ import {
   buildRunWorkspacePath,
   createWorkspaceRunID,
   resolvePaperWorkspaceRoot,
+  workspaceTempDirectory,
 } from "../workspace/pathBuilder";
 import {
   stageWorkspaceImageInput,
@@ -246,6 +247,10 @@ export async function startCodexRunForQuestion(params: {
     pidPath,
     command,
     environment: buildCodexCommandEnvironment(executablePath),
+    temporaryDirectory:
+      sandbox === "workspace-write"
+        ? workspaceTempDirectory(workspacePath)
+        : undefined,
   });
 
   assertContinue();

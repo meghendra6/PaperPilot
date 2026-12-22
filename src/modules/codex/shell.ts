@@ -46,6 +46,14 @@ export function backgroundJobWithPid(
   return `{ (${command}; ${exitCodeWriter(paths.exitCodePath)}) & echo $! > ${shellEscape(paths.pidPath)}; }`;
 }
 
+/**
+ * A run can leave folders without write permission, which rm cannot empty. A
+ * planted link never reaches chmod, because rm removes the link itself.
+ */
+function recreateDirectory(path: string) {
+  return `{ rm -rf -- ${path} 2>/dev/null || { chmod -R u+rwX ${path}; rm -rf -- ${path}; }; mkdir -p ${path}; }`;
+}
+
 export function buildBackgroundCodexShellScript(params: {
   promptPath: string;
   outputPath: string;
@@ -54,12 +62,17 @@ export function buildBackgroundCodexShellScript(params: {
   pidPath: string;
   command: string[];
   environment?: Record<string, string | undefined>;
+  /** Recreated empty before the command starts. */
+  temporaryDirectory?: string;
 }) {
   const command = params.command.map(shellEscape).join(" ");
   const outputDir = params.outputPath.replace(/\/[^/]+$/, "");
   return [
     `mkdir -p ${shellEscape(outputDir)}`,
     `rm -f ${shellEscape(params.outputPath)} ${shellEscape(params.stderrPath)} ${shellEscape(params.exitCodePath)} ${shellEscape(params.pidPath)}`,
+    ...(params.temporaryDirectory
+      ? [recreateDirectory(shellEscape(params.temporaryDirectory))]
+      : []),
     ...buildShellEnvironmentExports(params.environment),
     backgroundJobWithPid(
       `cat ${shellEscape(params.promptPath)} | ${command} > ${shellEscape(params.outputPath)} 2> ${shellEscape(params.stderrPath)}`,
