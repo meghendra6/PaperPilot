@@ -1338,14 +1338,43 @@ function indexSource(
   );
 }
 
+function namesClaimedVenue(
+  paper: DiscoveryResult["verifiedMain"][number],
+  { venueName }: DiscoveryProviderCandidate,
+) {
+  if (!venueName || PREPRINT_SERVER.test(venueName)) return false;
+  const claimed = new Set([
+    ...venueAliasKeys(paper),
+    ...venueAliasKeys(paper.leadingVenueAssessment),
+  ]);
+  return venueAliasesOverlap(claimed, venueAliasKeys({ venueName }));
+}
+
 /** A record that marks the paper as retracted, or the notice of a retraction. */
 function indexRetraction(
   paper: DiscoveryResult["verifiedMain"][number],
   candidates: DiscoveryProviderCandidate[],
 ): PublicationEvidence | undefined {
+  // Publishers withdraw an accidental second copy of a sound paper. The copy
+  // has the same title and authors, but a DOI of its own.
+  const sound = candidates.find(
+    (candidate) =>
+      candidate.doi &&
+      candidate.retracted === false &&
+      !parseRetractedTitle(candidate.title) &&
+      namesClaimedVenue(paper, candidate) &&
+      isRecordOf(paper, candidate),
+  );
   const record = candidates.find((candidate) => {
     const marked = parseRetractedTitle(candidate.title);
     if (!candidate.retracted && !marked) return false;
+    if (
+      sound &&
+      !marked?.isNotice &&
+      candidate.doi &&
+      candidate.doi !== sound.doi
+    )
+      return false;
     return isRecordOf(paper, {
       ...candidate,
       title: marked?.title ?? candidate.title,
@@ -1372,17 +1401,9 @@ function indexEvidence(
   retractionsChecked = true,
 ): PublicationEvidence | undefined {
   const records = indexRecords(paper, candidates);
-  const claimedVenue = new Set([
-    ...venueAliasKeys(paper),
-    ...venueAliasKeys(paper.leadingVenueAssessment),
-  ]);
-  const published = records.find(
-    ({ venueName }) =>
-      retractionsChecked &&
-      venueName &&
-      !PREPRINT_SERVER.test(venueName) &&
-      venueAliasesOverlap(claimedVenue, venueAliasKeys({ venueName })),
-  );
+  const published = retractionsChecked
+    ? records.find((record) => namesClaimedVenue(paper, record))
+    : undefined;
   const record = published || records[0];
   const source = record && indexSource(paper, record);
   if (!source) return undefined;
@@ -1411,24 +1432,26 @@ function createIndexLookup(params: {
 }) {
   const started = Date.now();
   const total = Math.min(params.deadline - started, INDEX_TOTAL_MS);
-  const deadlines = {
-    Crossref: started + total * CROSSREF_SHARE,
-    OpenAlex: started + total,
-  };
   const stopped = new Set<string>();
+  // Without OpenAlex, Crossref gets all the time.
+  const deadlineOf = (index: "Crossref" | "OpenAlex") =>
+    index === "Crossref" && !stopped.has("OpenAlex")
+      ? started + total * CROSSREF_SHARE
+      : started + total;
   const notices = new Set<string>();
   const TIME_NOTICE =
     "The check in bibliographic indexes took too long, so not all papers were checked. Search again later to check the rest.";
 
   const ask = async (
-    index: keyof typeof deadlines,
+    index: "Crossref" | "OpenAlex",
     request: (fetcher: DiscoveryFetch) => Promise<DiscoveryProviderCandidate[]>,
   ) => {
     if (stopped.has(index)) return undefined;
-    const isOver = () => Date.now() >= deadlines[index];
+    const deadline = deadlineOf(index);
+    const isOver = () => Date.now() >= deadline;
     const endOfTime = () => {
       // OpenAlex still has time after Crossref.
-      if (index === "OpenAlex") notices.add(TIME_NOTICE);
+      if (deadline === started + total) notices.add(TIME_NOTICE);
       return undefined;
     };
     if (isOver()) return endOfTime();
@@ -1436,7 +1459,7 @@ function createIndexLookup(params: {
       return await request(
         withDiscoveryFetchTimeout(
           params.fetch,
-          Math.min(INDEX_REQUEST_MS, deadlines[index] - Date.now()),
+          Math.min(INDEX_REQUEST_MS, deadline - Date.now()),
           params.signal,
         ),
       );
@@ -1498,10 +1521,20 @@ function createIndexLookup(params: {
       };
 
       const addByDOI = async (
-        index: keyof typeof deadlines,
+        index: "Crossref" | "OpenAlex",
         doi: string | undefined,
       ) => {
-        if (!doi || isSettled()) return;
+        // OpenAlex misses most withdrawals, so its answer does not replace the
+        // one of Crossref.
+        const isKnown =
+          index === "OpenAlex"
+            ? isSettled()
+            : indexRetraction(paper, candidates) ||
+              candidates.some(
+                (record) =>
+                  record.provider === "crossref" && record.doi === doi,
+              );
+        if (!doi || isKnown) return;
         const getRecord =
           index === "OpenAlex" ? getOpenAlexRecord : getCrossrefRecord;
         add(await ask(index, (get) => getRecord(doi, get)), false);

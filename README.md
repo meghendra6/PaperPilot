@@ -69,7 +69,7 @@ Drafts stay in memory. Session history settings also apply to chat metadata. Whe
 - Choose **Codex CLI**, **Claude Code** or **Antigravity CLI** for local CLI runs
 - Structured paper workbench for brief, compare, contributions, limitations, and follow-ups
 - Structured PDF workspace extraction via **OpenDataLoader PDF**
-- Verified prior-work discovery with Codex CLI web search, official publication evidence and three evidence lanes
+- Verified prior-work discovery with Codex CLI web search, official publication evidence and three evidence lanes, plus a separate list for papers whose publication is not verified
 - **Critical Read** — a reader-first, seven-step paper evaluation workflow with a final report
 - Auto-highlight plus persisted paper-scoped session history
 - **Paper Mastery** — multi-round Socratic comprehension check with a final Markdown learning report

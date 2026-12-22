@@ -150,11 +150,18 @@ test("replaced text is counted, although the document keeps its length", () => {
   const section = "The section that the user wrote. ".repeat(20);
   const before = `Intro. ${section}End.`;
   const pasted = "x".repeat(section.length);
-  assert.equal(removedCharacters(before, `Intro. ${pasted}End.`), 660);
-  assert.equal(removedCharacters(before, "Intro. End."), 660);
-  assert.equal(removedCharacters(before, before), 0);
-  assert.equal(removedCharacters(before, `${before} More.`), 0);
-  assert.equal(removedCharacters("aaa", "aa"), 1);
-  assert.equal(removedCharacters("", before), 0);
-  assert.equal(removedCharacters(before, ""), before.length);
+  const removed = (old: string, text: string) =>
+    removedCharacters({ text: old }, { text });
+  assert.equal(removed(before, `Intro. ${pasted}End.`), 660);
+  assert.equal(removed(before, "Intro. End."), 660);
+  assert.equal(removed(before, before), 0);
+  assert.equal(removed(before, `${before} More.`), 0);
+  assert.equal(removed("aaa", "aa"), 1);
+  assert.equal(removed("", before), 0);
+  assert.equal(removed(before, ""), before.length);
+  // Each part of a Word file counts, and a part can go away.
+  const file = { body: "Body", note: before };
+  assert.equal(removedCharacters(file, { body: "Bo", note: pasted }), 662 + 11);
+  assert.equal(removedCharacters(file, { body: "Body" }), before.length);
+  assert.equal(removedCharacters({ body: "Body" }, file), 0);
 });

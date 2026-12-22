@@ -55,6 +55,7 @@ import {
 import {
   areLikelySamePaper,
   deduplicateProviderCandidates,
+  discoveryRecordKey,
   isPublicReviewURL,
   normalizeDiscoveryDOI,
 } from "./discovery/normalize";
@@ -264,10 +265,12 @@ function normalizeWhitespace(value: string) {
 /** Leaves out a DOI that only the search agent gave for an unverified paper. */
 function confirmedDOI(paper: RecommendedPaper) {
   const doi = paper.doi && normalizeDiscoveryDOI(paper.doi);
+  // The key is the same for an arXiv or SSRN page and its DOI.
+  const key = discoveryRecordKey(`https://doi.org/${doi}`);
   return doi &&
     (!isPublicationUnverified(paper) ||
       paper.publicationEvidence?.some(
-        (entry) => normalizeDiscoveryDOI(entry.url) === doi,
+        (entry) => discoveryRecordKey(entry.url) === key,
       ))
     ? doi
     : undefined;

@@ -118,6 +118,26 @@ export function wellFormedDocx(bytes: Bytes): Bytes {
   return withParts(bytes, fixed);
 }
 
+/** The text of a DOCX by part: body, notes, comments, headers and footers. */
+export function docxTexts(bytes: Bytes) {
+  const texts: Record<string, string> = {};
+  for (const [name, part] of Object.entries(xmlParts(bytes))) {
+    if (
+      !/^word\/(?:document|footnotes|endnotes|comments|header\d*|footer\d*)\.xml$/.test(
+        name,
+      )
+    )
+      continue;
+    let text = "";
+    for (const [, run] of strFromU8(part).matchAll(
+      /<w:(?:t|delText)(?: [^>]*)?>([^<]*)|<\/w:p>/g,
+    ))
+      text += run ?? "\n";
+    texts[name] = text;
+  }
+  return texts;
+}
+
 /** True when the body of a stored DOCX has text or a picture. */
 export function hasContent(bytes: Bytes) {
   const body = xmlParts(bytes)[DOCUMENT];

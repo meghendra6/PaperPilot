@@ -40,8 +40,18 @@ export class SaveCoordinator {
   }
 }
 
+type Texts = Readonly<Record<string, string>>;
+
+/** Counts the characters that an edit removed or replaced in the texts. */
+export function removedCharacters(before: Texts, after: Texts) {
+  return Object.keys(before).reduce(
+    (sum, name) => sum + replacedLength(before[name], after[name] ?? ""),
+    0,
+  );
+}
+
 /** Counts the characters between the first and the last change of a text. */
-export function removedCharacters(before: string, after: string) {
+function replacedLength(before: string, after: string) {
   const shared = Math.min(before.length, after.length);
   let start = 0;
   while (start < shared && before[start] === after[start]) start++;

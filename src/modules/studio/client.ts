@@ -7,7 +7,13 @@ import {
   isOpenNoteBlank,
   onNoteEdit,
 } from "./docxNotes";
-import { hasContent, openableDocx, writeDocx, xmlText } from "./docxPackage";
+import {
+  docxTexts,
+  hasContent,
+  openableDocx,
+  writeDocx,
+  xmlText,
+} from "./docxPackage";
 import { docxStructure } from "./docxStructure";
 import type {
   StudioDocument,
@@ -1298,7 +1304,7 @@ async function openDocument(id: string, asSource = false) {
     documentTools.hidden = true;
     toolsButton.setAttribute("aria-expanded", "false");
     editRevision = savedEditRevision = 0;
-    savedText = undefined;
+    savedTexts = undefined;
     dirty(false);
     const bytes = fromBase64(result.base64);
     if (/\.docx$/i.test(active.name)) {
@@ -1473,21 +1479,26 @@ async function openDocument(id: string, asSource = false) {
   }
 }
 
-async function currentBytes() {
-  if (editor) return toBase64(await writeDocx(editor));
-  if (textEditor) return toBase64(new TextEncoder().encode(textEditor.text()));
+/** The open document as a file, with the text of each part of that file. */
+async function currentFile() {
+  if (editor) {
+    const bytes = await writeDocx(editor);
+    return { base64: toBase64(bytes), texts: docxTexts(bytes) };
+  }
+  if (textEditor) {
+    const text = textEditor.text();
+    return {
+      base64: toBase64(new TextEncoder().encode(text)),
+      texts: { text },
+    };
+  }
   throw new Error("This document cannot be edited here.");
 }
 
-/** The text of the last stored version, or undefined after opening. */
-let savedText: string | undefined;
+const currentBytes = async () => (await currentFile()).base64;
 
-function currentText() {
-  const doc = editor?.activeEditor?.state.doc;
-  return doc
-    ? doc.textBetween(0, doc.content.size, "\n")
-    : (textEditor?.text() ?? "");
-}
+/** The text of the last stored version, or undefined after opening. */
+let savedTexts: Record<string, string> | undefined;
 
 const saveCoordinator = new SaveCoordinator(
   () => Boolean(active && ready && savedEditRevision !== editRevision),
@@ -1498,14 +1509,9 @@ const saveCoordinator = new SaveCoordinator(
     const revision = editRevision;
     const insertions = [...pendingInsertions];
     status.textContent = "Saving…";
-    const base64 = await currentBytes();
-    const text = currentText();
+    const { base64, texts } = await currentFile();
     // The repository compares file sizes, which hide text that was replaced.
-    if (
-      autosave &&
-      savedText !== undefined &&
-      removedCharacters(savedText, text) > 200
-    )
+    if (autosave && savedTexts && removedCharacters(savedTexts, texts) > 200)
       await request("keep", { id: captured.id });
     const updated = await request<StudioDocument>("save", {
       id: captured.id,
@@ -1519,7 +1525,7 @@ const saveCoordinator = new SaveCoordinator(
         "Document changed during saving. The saved version is preserved.",
       );
     active = updated;
-    savedText = text;
+    savedTexts = texts;
     const recorded = new Set(insertions.map((entry) => entry.id));
     pendingInsertions = pendingInsertions.filter(
       (entry) => !recorded.has(entry.id),

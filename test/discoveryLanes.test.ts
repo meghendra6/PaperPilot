@@ -233,6 +233,20 @@ test("Add to collection never writes a claimed venue into Zotero", async (t) => 
   assert.equal(fields.DOI, "10.5555/claimed.1");
   assert.match(fields.extra, /Suggested DOI.*10\.5555\/claimed\.1/);
 
+  // The index names an arXiv paper by its page.
+  fields = {};
+  await add({
+    ...paper,
+    doi: "10.48550/arxiv.2401.00001",
+    publicationEvidence: [
+      {
+        ...paper.publicationEvidence![0],
+        url: "https://arxiv.org/abs/2401.00001",
+      },
+    ],
+  });
+  assert.equal(fields.DOI, "10.48550/arxiv.2401.00001");
+
   // A verified venue is still saved.
   fields = {};
   libraryItems = [];

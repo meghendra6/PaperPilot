@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { DOMParser } from "@xmldom/xmldom";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import {
+  docxTexts,
   hasContent,
   openableDocx,
   wellFormedDocx,
@@ -221,4 +222,20 @@ test("the pinned SuperDoc still keeps the opened document as a File", () => {
     .join("\n");
   assert.match(source, /_blobToFile = \([^)]*\) => \{\s*return new File\(/);
   assert.match(source, /return fallbackDocx\(\);/);
+});
+
+test("the text of a Word file is read by part, with notes and headers", () => {
+  const notes = (text: string) =>
+    `${HEAD}<w:footnotes ${WORD}><w:footnote w:id="1">${paragraph(text)}</w:footnote></w:footnotes>`;
+  const file = textEditDocx({
+    "word/footnotes.xml": notes("A note."),
+    "word/header1.xml": `${HEAD}<w:hdr ${WORD}><w:p><w:r><w:t>Head</w:t><w:tab/><w:delText>er</w:delText></w:r></w:p></w:hdr>`,
+    "word/styles.xml": `${HEAD}<w:styles ${WORD}/>`,
+  });
+  assert.deepEqual(docxTexts(file), {
+    "word/document.xml": "First paragraph.\nSecond paragraph.\n",
+    "word/footnotes.xml": "A note.\n",
+    "word/header1.xml": "Header\n",
+  });
+  assert.deepEqual(docxTexts(strToU8("not a package")), {});
 });

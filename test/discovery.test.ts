@@ -4880,7 +4880,10 @@ test("index lookups save the small daily search limit of OpenAlex", async () => 
       { ...ALPHAFOLD, doi: "10.1038/s41586-021-03819-2" },
       { "openalex-doi": JSON.stringify(openAlexRecord) },
     ),
-    { requests: ["openalex-doi"], status: "published_track_unknown" },
+    {
+      requests: ["openalex-doi", "crossref-doi"],
+      status: "published_track_unknown",
+    },
   );
   // Without a DOI, Crossref is searched first. ACM titles come in two parts.
   for (const claim of [ALPHAFOLD, XGBOOST]) {
@@ -4990,6 +4993,104 @@ test("the index lookups of one run share one time limit", async (context) => {
     assert.ok(seconds <= 32, `${crossref}, ${openAlex}: ${seconds} s`);
     assert.match(String(outcome), /not all papers were checked/);
   }
+});
+
+test("Crossref can report a withdrawal that OpenAlex misses", async () => {
+  const [record] = JSON.parse(
+    discoveryFixture("provider-openalex-published.json"),
+  ).results;
+  const work = JSON.parse(discoveryFixture("provider-crossref-published.json"))
+    .message.items[1];
+  const verify = (updates: { type: string }[]) =>
+    verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(
+        result([{ ...ALPHAFOLD, doi: "10.1038/s41586-021-03819-2" }]),
+      ),
+      fetch: indexFetch({
+        "openalex-doi": JSON.stringify({ ...record, is_retracted: false }),
+        "crossref-doi": JSON.stringify({
+          message: { ...work, "updated-by": updates },
+        }),
+      }).fetch,
+    });
+  await assert.rejects(
+    verify([{ type: "withdrawal" }]),
+    /retracted, withdrawn or rejected: “Highly accurate/,
+  );
+  const corrected = await verify([{ type: "correction" }]);
+  assert.equal(corrected.otherPeerReviewed[0].title, ALPHAFOLD.title);
+});
+
+test("a withdrawn second copy does not hide the sound paper", async () => {
+  const [sound] = (
+    await openAlexProvider.search("topic", {
+      fetch: indexFetch({
+        "openalex-search": discoveryFixture("provider-openalex-published.json"),
+      }).fetch,
+    })
+  ).filter(({ title }) => title === ALPHAFOLD.title);
+  const copy = {
+    ...sound,
+    provider: "crossref",
+    title: `WITHDRAWN: ${sound.title}`,
+    doi: "10.1016/j.copy.2021.01.001",
+    urls: ["https://doi.org/10.1016/j.copy.2021.01.001"],
+    providerIDs: {},
+    retracted: true,
+  };
+  const verify = (providerCandidates: DiscoveryProviderCandidate[]) =>
+    verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(result([ALPHAFOLD])),
+      providerCandidates,
+      fetch: indexFetch({}).fetch,
+    });
+  for (const candidates of [
+    [copy, sound],
+    [sound, copy],
+  ]) {
+    const verified = await verify(candidates);
+    assert.equal(verified.otherPeerReviewed[0].title, ALPHAFOLD.title);
+    assert.equal(
+      verified.otherPeerReviewed[0].publicationClass,
+      "published_track_unknown",
+    );
+  }
+  // The same DOI, a notice, or a sound record of another venue changes nothing.
+  for (const candidates of [
+    [copy],
+    [sound, { ...copy, doi: sound.doi }],
+    [sound, { ...copy, title: `Retraction Note: ${sound.title}` }],
+    [{ ...sound, venueName: "Another Journal" }, copy],
+  ])
+    await assert.rejects(verify(candidates), /retracted, withdrawn or reject/);
+});
+
+test("without OpenAlex, Crossref gets all the time", async (context) => {
+  const { outcome } = await runWithFakeTime(context, () => {
+    const index = indexFetch({ "openalex-doi": "hang" });
+    let answers = 0;
+    return verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(
+        result(
+          TWELVE_PAPERS.map((entry, position) => ({
+            ...entry,
+            doi: `10.5555/paper.${position}`,
+          })),
+        ),
+      ),
+      fetch: (async (input, init) => {
+        if (!String(input).startsWith("https://api.crossref.org/works/10."))
+          return index.fetch(input, init);
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        answers += 1;
+        return new Response("", { status: 404 });
+      }) as typeof fetch,
+      deadline: Date.now() + 600_000,
+    })
+      .catch(() => undefined)
+      .then(() => answers);
+  });
+  assert.equal(outcome, 12);
 });
 
 test("a slow Crossref leaves time for OpenAlex", async (context) => {
