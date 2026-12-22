@@ -111,7 +111,8 @@ test(
     });
     await once(spawn("/bin/zsh", ["-lc", script], { stdio: "ignore" }), "exit");
     pid = (await fs.readFile(`${workspace}/codex-pid.txt`, "utf8")).trim();
-    await fs.rm(temporary, { recursive: true });
+    // The background shell may still be creating its output files.
+    await fs.rm(temporary, { recursive: true, maxRetries: 10 });
 
     const restarted = await startZotero();
     await restarted.quiesceResearchWorkspaceProjectWorkspaces("project");
