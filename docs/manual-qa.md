@@ -1297,6 +1297,12 @@ Additional Studio checks:
   fields from multiple files, repeat and reorder sources, then refresh with APA
   and Vancouver. Reopen/export and verify fields and bibliography sources in Word.
   Numeric text snapshots remain independent of the Word-field workflow.
+  Include an author such as Laurens van der Maaten and one with "Jr."; compare
+  Word's own refresh, which uses the stored last and first names.
+- Save a file as DOCX in macOS TextEdit, import it, type a sentence, save, export
+  and open the result in Word. The original text and the sentence must be there.
+- Copy a paragraph with a line-break hyphen from a PDF into a DOCX and a footnote.
+  Save, export and open the file in Word; Word must not report damaged content.
 
 Additional browser evidence on 2026-10-22: local Typst 0.15.1, Tectonic 0.17.0 and
 MyST 1.11.0 produced PDFs from saved Studio sources. Bundled PDF.js rendered two

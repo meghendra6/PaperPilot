@@ -1,7 +1,13 @@
 import { academicDraft } from "./academicDraft";
 import { SuperDoc, DOCX } from "@paperpilot/studio-editor";
 import { isCommentMutation } from "./docxEvents";
-import { closeBlankNote, isOpenNoteBlank, onNoteEdit } from "./docxNotes";
+import {
+  closeBlankNote,
+  isBlank,
+  isOpenNoteBlank,
+  onNoteEdit,
+} from "./docxNotes";
+import { hasContent, openableDocx, writeDocx, xmlText } from "./docxPackage";
 import { docxStructure } from "./docxStructure";
 import type {
   StudioDocument,
@@ -32,7 +38,11 @@ import { TEXT_DOCUMENT } from "./aiContracts";
 import { newBoard } from "./board";
 import { boardEditor } from "./boardEditor";
 import { referencePanel } from "./referencePanel";
-import { insertWordCitation, refreshWordReferences } from "./docxReferences";
+import {
+  insertWordCitation,
+  refreshWordReferences,
+  repairWordNames,
+} from "./docxReferences";
 import type { CompileResult } from "./compiler";
 import { pdfPreview } from "./pdfPreview";
 import { MAX_BACKUP_TEXT } from "./backup";
@@ -788,7 +798,8 @@ const references = referencePanel(shell, {
       );
     await documentOperation(async () => {
       const engine = editor!.activeEditor!;
-      if (!bibliography) await insertWordCitation(engine, records);
+      if (bibliography) repairWordNames(engine, records);
+      else await insertWordCitation(engine, records);
       refreshWordReferences(engine, style, xml, bibliography);
       changed();
       await save();
@@ -1165,6 +1176,7 @@ function destroyEditor() {
 
 async function mountDocx(bytes?: Uint8Array<ArrayBufferLike>) {
   const owner = generation;
+  let importError: unknown;
   return new Promise<void>((resolve, reject) => {
     const deadline = window.setTimeout(
       () =>
@@ -1191,15 +1203,35 @@ async function mountDocx(bytes?: Uint8Array<ArrayBufferLike>) {
         },
       },
       document: bytes
-        ? new Blob([bytes as BlobPart], { type: DOCX })
+        ? new Blob([openableDocx(bytes) as BlobPart], { type: DOCX })
         : undefined,
       telemetry: { enabled: false },
       user: { id: "paperpilot-local", name: "You" },
       contained: true,
       zoom: { mode: "fit-width" },
+      onEditorBeforeCreate: ({ editor: created }) => {
+        // SuperDoc starts to report exceptions only after the import.
+        created.on("exception", ({ error }: { error: unknown }) => {
+          importError ??= error;
+        });
+      },
       onReady: () => {
         clearTimeout(deadline);
         if (owner !== generation) return;
+        if (
+          importError &&
+          isBlank(editor?.activeEditor) &&
+          bytes &&
+          hasContent(bytes)
+        ) {
+          destroyEditor();
+          reject(
+            new Error(
+              "This Word document could not be opened. The saved file is unchanged. Save it again as DOCX in Word, then import the new file.",
+            ),
+          );
+          return;
+        }
         ready = true;
         onNoteEdit(editor?.activeEditor, changed);
         if (structure.element.open) {
@@ -1420,15 +1452,7 @@ async function openDocument(id: string, asSource = false) {
 }
 
 async function currentBytes() {
-  if (editor) {
-    const blob = await editor.export({
-      exportType: ["docx"],
-      triggerDownload: false,
-    });
-    if (!(blob instanceof Blob))
-      throw new Error("The editor did not produce a DOCX file.");
-    return toBase64(new Uint8Array(await blob.arrayBuffer()));
-  }
+  if (editor) return toBase64(await writeDocx(editor));
   if (textEditor) return toBase64(new TextEncoder().encode(textEditor.text()));
   throw new Error("This document cannot be edited here.");
 }
@@ -1786,12 +1810,18 @@ async function applyAIChange(
   change: StudioChange,
   editedAfter?: string,
 ): Promise<StudioConversation> {
-  if (editedAfter !== undefined) change = { ...change, after: editedAfter };
   assertCanNavigate();
   const target = manifest.documents.find((doc) => doc.id === change.documentID);
   const isDocx =
     ["replace", "draft"].includes(change.kind) &&
     /\.docx$/i.test(target?.name ?? "");
+  if (isDocx) {
+    // The host compares the reviewed text with the text of the written file.
+    const after = xmlText(editedAfter ?? change.after);
+    if (editedAfter !== undefined || after !== change.after)
+      editedAfter = after;
+  }
+  if (editedAfter !== undefined) change = { ...change, after: editedAfter };
   if (isDocx && active?.id !== change.documentID)
     await openDocument(change.documentID);
   let result: StudioConversation | undefined;
@@ -1813,9 +1843,13 @@ async function applyAIChange(
         const positions: number[] = [];
         paragraph.descendants((part: any, offset: number) => {
           if (part.isText) {
-            for (let i = 0; i < part.text.length; i++) {
-              text += part.text[i];
-              positions.push(position + 1 + offset + i);
+            let at = position + 1 + offset;
+            for (const char of part.text) {
+              // The proposal quotes the saved text.
+              const saved = xmlText(char);
+              for (let i = 0; i < saved.length; i++) positions.push(at + i);
+              text += saved;
+              at += char.length;
             }
           } else if (part.isLeaf) {
             text += "\uFFFC";

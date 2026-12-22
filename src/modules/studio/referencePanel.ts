@@ -147,7 +147,7 @@ export function referencePanel(
               id: style.value.slice(7),
             })
           : undefined;
-        await actions.wordReferences([], style.value, xml, true, targetID);
+        await actions.wordReferences(records, style.value, xml, true, targetID);
         status.textContent =
           "Word citation fields and bibliography refreshed from all citations in this draft.";
       }),

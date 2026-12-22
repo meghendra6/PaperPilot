@@ -101,6 +101,14 @@ come from the parser rather than line breaks inside quoted cells. JSONL retains
 empty objects.
 The pinned editor build patch preserves both endnote export and the link button's
 accessible name across normal and headless selection updates.
+`docxPackage.ts` stands between stored DOCX bytes and SuperDoc. Before opening, it
+adds the styles and relationships parts that SuperDoc needs for writing when a
+generator such as macOS TextEdit left them out. When SuperDoc cannot write a
+document, it returns the opened file without an error; `writeDocx` rejects that
+result, so the edits stay marked unsaved and no revision is stored. It also
+removes the characters that XML 1.0 forbids from every part, because Word rejects
+a file that has one; pasted PDF text contains them. Export and AI context do the
+same for drafts that earlier versions stored, without changing the stored bytes.
 
 `StudioAIService` owns project conversation records, captured context revisions,
 review decisions and cancellation. Archive summaries carry first and last turn
@@ -160,8 +168,11 @@ BibTeX files. DOCX citation insertion uses SuperDoc's Word `CITATION` fields and
 bibliography sources. Explicit refresh applies CSL to all citation clusters in
 document order and updates a `BIBLIOGRAPHY` field, including numeric numbering.
 Supported source metadata and rendered field results round-trip through DOCX;
-refreshing in Word uses Word's style engine. Full metadata remains in the source
-reference file. Independent formatted-text insertion remains available, with
+refreshing in Word uses Word's style engine. Word stores a last and a first name
+only, so surname particles and suffixes are joined to them. Citing or refreshing
+restores the names of sources that version 1.0.3 and earlier stored without them,
+when the selected reference file has the same record. Full metadata remains in the
+source reference file. Independent formatted-text insertion remains available, with
 selection-only numbering. These are Word fields, not Zotero integration fields. The Kanban
 surface stores explicit card-to-document links and preserves unknown metadata;
 its graph visualizes those links, independently of research screening state.

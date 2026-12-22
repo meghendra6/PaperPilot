@@ -1,5 +1,6 @@
 import { unzipSync } from "fflate";
 import { TEXT_DOCUMENT } from "./aiContracts";
+import { xmlText } from "./docxPackage";
 
 /** Extract only document text; never follow DOCX external relationships. */
 export function documentText(
@@ -18,7 +19,7 @@ export function documentText(
   });
   const xml = parts["word/document.xml"];
   if (!xml) throw new Error("DOCX document text is missing or exceeds 8 MiB.");
-  const doc = parseXML(decoder.decode(xml));
+  const doc = parseXML(xmlText(decoder.decode(xml)));
   if (doc.getElementsByTagName("parsererror").length)
     throw new Error("Invalid DOCX document XML.");
   const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";

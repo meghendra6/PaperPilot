@@ -28,16 +28,20 @@ export function onNoteEdit(
   presentation?.on("historyStateChange", edited);
 }
 
-/** True while the open note has no text, image or other content. */
-export function isOpenNoteBlank(body: Editor | null | undefined) {
-  const note = openNote(body);
-  if (!note) return false;
+/** True while an editor has no text, image or other content. */
+export function isBlank(editor: Pick<Editor, "state"> | null | undefined) {
   let blank = true;
-  note.editor.state.doc.descendants((node) => {
+  editor?.state.doc.descendants((node) => {
     if (node.isText ? node.text?.trim() : node.isAtom) blank = false;
     return blank;
   });
   return blank;
+}
+
+/** True while the open note has no text, image or other content. */
+export function isOpenNoteBlank(body: Editor | null | undefined) {
+  const note = openNote(body);
+  return Boolean(note && isBlank(note.editor));
 }
 
 /**
