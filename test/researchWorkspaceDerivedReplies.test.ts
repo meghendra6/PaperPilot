@@ -258,6 +258,58 @@ test("a pair keeps the kind whose quote was found in the PDF", async () => {
   );
 });
 
+test("an evidence entry that names its paper wrongly does not discard a finished graph", async () => {
+  // Without a quote and a location, the quote check does not look at an entry.
+  const unquoted = (sourceID: string | null, attachmentKey: string) =>
+    ({
+      ...evidence(A, null, ""),
+      sourceID,
+      attachmentKey,
+      quote: null,
+    }) as never;
+  const run = service({
+    nodes: NODES,
+    edges: [
+      edge("e1", "pA", "extends", "pB", [
+        unquoted("Paper A", "PDFA"),
+        BUILDS_ON,
+      ]),
+      edge("e2", "pA", "uses", "dI", [unquoted("Paper A", "PDFA")]),
+      edge("e3", "pB", "uses", "dI", [unquoted(A.sourceID, "PDFB")], false),
+      edge("e4", "pA", "introduces", "mX", [
+        unquoted(null, "PDFA"),
+        unquoted(A.sourceID, "PDFA"),
+      ]),
+      edge("e5", "pB", "related", "mX", [], false),
+    ],
+  });
+  const graph = await run.value.createLiteratureGraph([A, B]);
+  assert.equal(run.prompts.length, 1);
+  assert.equal(run.state.graphs.length, 1);
+  assert.deepEqual(
+    graph.edges.map((entry: any) => [
+      entry.id,
+      entry.evidence.length,
+      entry.verified,
+      entry.verificationState,
+      entry.provenance,
+      entry.adjustments,
+    ]),
+    [
+      ["e1", 1, true, "verified", "local-evidence", undefined],
+      ["e2", 0, false, "inferred", "inferred", ["source-mismatch"]],
+      ["e3", 0, false, "inferred", "inferred", ["source-mismatch"]],
+      ["e4", 1, false, "inferred", "inferred", ["quote-not-verified"]],
+      ["e5", 0, false, "inferred", "inferred", undefined],
+    ],
+  );
+  const view = rendered(graph, "relationship-graph");
+  assert.equal(
+    view.notes(view.root)[0],
+    "3 of 5 relationships were adjusted: 1 marked not verified because no quote could be matched in the PDF; 2 saved as not verified because the evidence did not name its paper correctly.",
+  );
+});
+
 test("a graph without corrections, and one saved by an earlier version, has no note", async () => {
   const run = service({
     nodes: NODES,
