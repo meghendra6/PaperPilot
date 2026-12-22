@@ -1,6 +1,8 @@
 import { button as createButton, metric as createMetric, element } from "./dom";
 import type { ResearchWorkspacePaper } from "./paperSource";
 import type { ResearchWorkspaceProjectDetails } from "./projectController";
+import { isResearchWorkspaceOwnerActive } from "./projectRunAdmission";
+import { ResearchWorkspaceEditConflictError } from "./reviewedSave";
 import { confirmCancelRunningAnalysis } from "./runGuard";
 import { runResearchWorkspaceSurfaceAction } from "./surfaceAction";
 import type { ResearchWorkspaceSurfaceSelection } from "./surfaceSelection";
@@ -225,6 +227,38 @@ export function reportProjectError(root: HTMLElement, error: unknown) {
     error instanceof Error ? error.message : String(error),
     "error",
   );
+}
+
+/**
+ * Reports a failed save. After a conflict the page is drawn again from the
+ * current project and keeps what the reader entered, so saving again works.
+ */
+export async function reportSaveError(
+  root: HTMLElement,
+  error: unknown,
+  redraw: () => Promise<void>,
+) {
+  if (error instanceof ResearchWorkspaceEditConflictError) {
+    try {
+      await redraw();
+    } catch (redrawError) {
+      logProjectError(redrawError);
+    }
+  }
+  reportProjectError(root, error);
+}
+
+/**
+ * Reports a save that changed what a running analysis answers. The run is
+ * rejected when it checks its inputs again, so the reader learns it now.
+ */
+export function warnRunningAnalysis(
+  root: HTMLElement,
+  projectID: string,
+  message: string,
+) {
+  if (isResearchWorkspaceOwnerActive({ kind: "project", projectID }))
+    setMessage(root, message, "warning");
 }
 
 export function isCurrent(root: HTMLElement, generation: symbol) {

@@ -14,9 +14,11 @@ import {
   button,
   formStatus,
   labeledField,
+  reportSaveError,
   setMessage,
   textArea,
   textInput,
+  warnRunningAnalysis,
   type ProjectNavigation,
 } from "./projectSurfaceShared";
 import type { ResearchWorkspaceProjectTemplatePreview } from "./projectTemplates";
@@ -268,30 +270,37 @@ export function renderProjectTemplateSettings(
       doc,
       "Save template settings",
       async () => {
-        try {
-          setMessage(root, "Saving editable template settings…");
-          await updateResearchWorkspaceProjectTemplateSettings({
-            projectID: details.project.projectID,
-            expectedProjectRevision: details.projectRevision,
-            assumptions: assumptionInputs.map(({ assumption, input }) => ({
-              ...assumption,
-              value: input.value,
-            })),
-            capabilityPresetIDs: presets.selected(),
-          });
-          await navigation.renderProject(
+        const redraw = () =>
+          navigation.renderProject(
             root,
             details.project.projectID,
             capturedPapers,
             generation,
           );
+        try {
+          setMessage(root, "Saving editable template settings…");
+          const { project } =
+            await updateResearchWorkspaceProjectTemplateSettings({
+              shown: details,
+              assumptions: assumptionInputs.map(({ assumption, input }) => ({
+                ...assumption,
+                value: input.value,
+              })),
+              capabilityPresetIDs: presets.selected(),
+            });
+          await redraw();
           setMessage(root, "Template settings saved.", "success");
+          if (
+            JSON.stringify(project.templateAssumptions) !==
+            JSON.stringify(details.project.templateAssumptions)
+          )
+            warnRunningAnalysis(
+              root,
+              project.projectID,
+              "Template settings saved. The running analysis uses the earlier settings and will not complete. Run it again.",
+            );
         } catch (error) {
-          setMessage(
-            root,
-            error instanceof Error ? error.message : String(error),
-            "error",
-          );
+          await reportSaveError(root, error, redraw);
         }
       },
       true,

@@ -540,6 +540,14 @@ signals and missing-PDF signals are advisory only. The semantic review-log
 projection and JSON/CSV exports include the complete decision history; they do
 not invoke a model or silently finalize a decision.
 
+A file revision also rises when a run starts or chat adds a question, so project
+panels save against the data they show, not only its revision (`reviewedSave.ts`).
+A stale revision is retried on the current file while that data is unchanged:
+the screening protocol, this paper's decision, the template settings, or the
+candidate note. If it changed, nothing is saved, the page is redrawn with the
+reader's input kept, and the status line says what to do. The page is also
+refreshed after a cancelled or failed run.
+
 Repeated project intake preserves existing reading progress and understanding,
 including retries after concurrent membership updates. Home review counts use the
 latest complete Mastery artifact for each source scope and its active session's

@@ -8,7 +8,12 @@ import {
 } from "./facade";
 import { candidateBindingState } from "./persistence/candidates";
 import type { ResearchWorkspaceProjectDetails } from "./projectController";
-import { button, setMessage, textInput } from "./projectSurfaceShared";
+import {
+  button,
+  reportSaveError,
+  setMessage,
+  textInput,
+} from "./projectSurfaceShared";
 
 export function renderProjectCandidateInbox(
   doc: Document,
@@ -26,8 +31,8 @@ export function renderProjectCandidateInbox(
       "Keep promising papers before a PDF is available. Linking uses the exact existing Zotero item or PDF you select; it does not download files or create library items.",
     ),
   );
-  const initialRevision = details.candidatesRevision;
-  if (initialRevision === undefined) {
+  const candidatesRevision = details.candidatesRevision;
+  if (candidatesRevision === undefined) {
     panel.append(
       element(
         doc,
@@ -38,7 +43,6 @@ export function renderProjectCandidateInbox(
     );
     return panel;
   }
-  let candidatesRevision = initialRevision;
   if (details.candidates?.some((candidate) => candidate.binding))
     panel.append(
       button(doc, "Refresh linked PDF status", async () => {
@@ -119,17 +123,26 @@ export function renderProjectCandidateInbox(
       `Review note for ${candidate.metadata.title}`,
       candidate.userNote ?? "",
     );
+    let shown = {
+      revision: candidatesRevision,
+      note: candidate.userNote ?? "",
+    };
     row.append(
       userNote,
       button(doc, "Save note", async () => {
-        const saved = await updateResearchWorkspaceCandidateNote({
-          projectID: details.project.projectID,
-          candidateID: candidate.candidateID,
-          expectedRevision: candidatesRevision,
-          userNote: userNote.value,
-        });
-        candidatesRevision = saved.revision;
-        setMessage(root, "Candidate note saved.");
+        try {
+          const note = userNote.value.trim();
+          const saved = await updateResearchWorkspaceCandidateNote({
+            projectID: details.project.projectID,
+            candidateID: candidate.candidateID,
+            shown,
+            userNote: note,
+          });
+          shown = { revision: saved.revision, note };
+          setMessage(root, "Candidate note saved.");
+        } catch (error) {
+          await reportSaveError(root, error, refresh);
+        }
       }),
     );
     const linkSelection = async (pdf: boolean) => {

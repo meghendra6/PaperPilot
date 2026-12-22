@@ -1053,6 +1053,7 @@ These need real Zotero. Run them in Zotero 7 and 10 where the item says so.
 - [ ] In a reader tab of a parent with several PDFs, confirm the section uses the open PDF
 - [ ] Corrupt `change-inbox.json` for a project; confirm the project still opens and only Living Review shows a warning
 - [ ] Save reading progress, then record a screening decision without reopening the project; confirm the decision saves
+- [ ] Start **Extract claims**, then record a decision for another paper and save the screening protocol on **Papers**; both save, and the protocol save says that the running analysis will not complete. Cancel a run and record another decision without reopening the project
 - [ ] Add the same paper concurrently from two project surfaces, then save its reading progress and understanding before the second add retries; confirm both reading fields survive the retry
 - [ ] Save an active Mastery session with a future concept review date, then reopen the project home after that date without saving another analysis; confirm the review count updates and repeated grades for one paper count only once
 - [ ] Run Evidence Matrix while the first paper chats in the reader; confirm the other rows still run and the progress line names each paper
@@ -1102,7 +1103,8 @@ narrow width.
   running, and the pointer shows progress over the other buttons.
 - Switch tabs with the mouse and with ←/→/Home/End. Run Evidence Matrix, then
   switch to **Results** and back; the run, its status, and its output remain.
-  A refresh after the run keeps the open tab and typed screening reasons.
+  A refresh after the run keeps the open tab and typed screening reasons, also
+  after **Cancel**.
 - Rerun a stale contradiction dashboard from **Results**; the **Checks** tab
   opens and the matching button runs.
 - In a multi-paper analysis, change **Paper for single-paper tools**; the

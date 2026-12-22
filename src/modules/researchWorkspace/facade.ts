@@ -76,6 +76,7 @@ import type {
   ResearchWorkspaceArtifact,
   ResearchWorkspaceReviewStatus,
   ResearchWorkspaceCandidate,
+  ResearchWorkspaceProjectBundle,
   ResearchWorkspaceProjectMember,
 } from "./persistence/contracts";
 import { ResearchWorkspaceRevisionConflictError } from "./persistence/contracts";
@@ -94,6 +95,7 @@ import {
   buildCitationStanceWorkspaceFiles,
   buildResearchWorkspaceProjectWorkspace,
 } from "./projectWorkspaceBuilder";
+import { saveReviewedData } from "./reviewedSave";
 import {
   buildRunOutcome,
   type ResearchWorkspaceRunOutcome,
@@ -341,10 +343,31 @@ export async function bindResearchWorkspaceCandidatePDF(params: {
 export function updateResearchWorkspaceCandidateNote(params: {
   projectID: string;
   candidateID: string;
-  expectedRevision: number;
+  /** The saved note beside the field, and the inbox revision it came from. */
+  shown: { revision: number; note: string };
   userNote: string;
 }) {
-  return projectController().updateCandidate(params);
+  const { shown, ...input } = params;
+  return saveReviewedData({
+    shown,
+    load: async () => {
+      const inbox = await getResearchWorkspaceProjectRepository().getCandidates(
+        params.projectID,
+      );
+      const candidate = inbox.candidates.find(
+        (entry) => entry.candidateID === params.candidateID,
+      );
+      return { revision: inbox.revision, note: candidate?.userNote ?? "" };
+    },
+    reviewed: ({ note }) => note,
+    save: ({ revision }) =>
+      projectController().updateCandidate({
+        ...input,
+        expectedRevision: revision,
+      }),
+    conflictMessage:
+      "This note was changed elsewhere, so yours was not saved. Your text is still here. Save it again to replace the other version.",
+  });
 }
 
 export function updateResearchWorkspaceReadingState(params: {
@@ -1842,19 +1865,78 @@ export async function reviewResearchWorkspaceContradictionGap(params: {
   );
 }
 
+/** Saves against the project a panel was drawn from. See saveReviewedData. */
+function saveShownProject<Result>(params: {
+  shown: ResearchWorkspaceProjectBundle;
+  reviewed: (current: ResearchWorkspaceProjectBundle) => unknown;
+  save: (current: ResearchWorkspaceProjectBundle) => Promise<Result>;
+  conflictMessage: string;
+}) {
+  return saveReviewedData({
+    ...params,
+    load: () =>
+      getResearchWorkspaceProjectRepository().getProject(
+        params.shown.project.projectID,
+      ),
+  });
+}
+
+function screeningCriteria({ project }: ResearchWorkspaceProjectBundle) {
+  return [
+    project.scope?.inclusionCriteria ?? [],
+    project.scope?.exclusionCriteria ?? [],
+  ];
+}
+
 export function updateResearchWorkspaceScreeningProtocol(params: {
-  projectID: string;
-  expectedProjectRevision: number;
+  shown: ResearchWorkspaceProjectBundle;
   inclusionCriteria: string[];
   exclusionCriteria: string[];
 }) {
-  return projectController().updateScreeningProtocol(params);
+  const { shown, ...input } = params;
+  return saveShownProject({
+    shown,
+    reviewed: screeningCriteria,
+    save: ({ project, projectRevision }) =>
+      projectController().updateScreeningProtocol({
+        ...input,
+        projectID: project.projectID,
+        expectedProjectRevision: projectRevision,
+      }),
+    conflictMessage:
+      "The screening protocol was changed elsewhere, so yours was not saved. Your text is still here. Save it again to replace the other version.",
+  });
 }
 
 export function recordResearchWorkspaceScreeningDecision(
-  params: RecordResearchWorkspaceScreeningDecisionInput,
+  params: Omit<
+    RecordResearchWorkspaceScreeningDecisionInput,
+    "projectID" | "expectedProjectRevision" | "expectedMembersRevision"
+  > & { shown: ResearchWorkspaceProjectBundle },
 ) {
-  return projectController().recordScreeningDecision(params);
+  const { shown, ...input } = params;
+  return saveShownProject({
+    shown,
+    reviewed: (current) => {
+      const member = current.members.find(
+        (entry) => entry.sourceID === params.sourceID,
+      );
+      return [
+        screeningCriteria(current),
+        member?.reviewStatus,
+        member?.screeningEvents ?? [],
+      ];
+    },
+    save: ({ project, projectRevision, membersRevision }) =>
+      projectController().recordScreeningDecision({
+        ...input,
+        projectID: project.projectID,
+        expectedProjectRevision: projectRevision,
+        expectedMembersRevision: membersRevision,
+      }),
+    conflictMessage:
+      "The screening protocol or this paper's decision was changed elsewhere, so yours was not recorded. This page now shows the current version and keeps your entries. Check them, then record the decision again.",
+  });
 }
 
 export async function exportResearchWorkspaceScreeningLog(projectID: string) {
@@ -1916,12 +1998,26 @@ export function createResearchWorkspaceProjectFromTemplate(
 }
 
 export function updateResearchWorkspaceProjectTemplateSettings(params: {
-  projectID: string;
-  expectedProjectRevision: number;
+  shown: ResearchWorkspaceProjectBundle;
   assumptions: ResearchWorkspaceProjectTemplatePreview["assumptions"];
   capabilityPresetIDs: string[];
 }) {
-  return projectController().updateTemplateSettings(params);
+  const { shown, ...input } = params;
+  return saveShownProject({
+    shown,
+    reviewed: ({ project }) => [
+      project.templateAssumptions ?? [],
+      project.capabilityPresetIDs ?? [],
+    ],
+    save: ({ project, projectRevision }) =>
+      projectController().updateTemplateSettings({
+        ...input,
+        projectID: project.projectID,
+        expectedProjectRevision: projectRevision,
+      }),
+    conflictMessage:
+      "The template settings were changed elsewhere, so yours were not saved. Your entries are still here. Save them again to replace the other version.",
+  });
 }
 
 export async function exportResearchWorkspaceProjectTemplateState(
