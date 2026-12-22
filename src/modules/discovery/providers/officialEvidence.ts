@@ -60,8 +60,20 @@ const SOURCE_FAMILIES: Array<{
   {
     id: "neurips",
     type: "official_proceedings",
-    domains: ["proceedings.neurips.cc"],
+    domains: [
+      "proceedings.neurips.cc",
+      "papers.neurips.cc",
+      "papers.nips.cc",
+      "datasets-benchmarks-proceedings.neurips.cc",
+    ],
   },
+  {
+    id: "iclr",
+    type: "official_proceedings",
+    domains: ["proceedings.iclr.cc"],
+  },
+  { id: "ijcai", type: "official_proceedings", domains: ["ijcai.org"] },
+  { id: "jmlr", type: "official_proceedings", domains: ["jmlr.org"] },
   { id: "acm", type: "publisher_proceedings", domains: ["dl.acm.org"] },
   {
     id: "ieee",
@@ -501,9 +513,38 @@ function stripHtml(value: string) {
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/gi, " ")
+    .replace(/&#x([0-9a-f]{1,5});/gi, (_match, code) =>
+      String.fromCodePoint(Number.parseInt(code, 16)),
+    )
+    .replace(/&#(\d{1,6});/g, (_match, code) =>
+      String.fromCodePoint(Number(code)),
+    )
+    .replace(/&(quot|apos|lt|gt);/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// Where a proceedings site states the track or, without one, the volume of a
+// paper. The first field present on the page counts.
+const TRACK_FIELDS: Record<string, RegExp[]> = {
+  "acl-anthology": [/<dt>\s*Volume:\s*<\/dt>\s*<dd>([\s\S]*?)<\/dd>/i],
+  neurips: [
+    /<span class="paper-track">([\s\S]*?)<\/span>/i,
+    /<p class="paper-meta">\s*<a\b[^>]*>([\s\S]*?)<\/a>/i,
+  ],
+  iclr: [/<span class="paper-track">([\s\S]*?)<\/span>/i],
+  // "Proceedings of the ... Conference on Artificial Intelligence. Main Track. Pages 3-9."
+  ijcai: [/<p class="article__venue">[\s\S]*?<\/a>\s*\.\s*([^.<]+)\./i],
+};
+
+function readTrackField(body: string, sourceFamily: string) {
+  const head = body.slice(0, MAX_HTML_HEURISTIC_BYTES);
+  for (const pattern of TRACK_FIELDS[sourceFamily] ?? []) {
+    const field = stripHtml(pattern.exec(head)?.[1] || "");
+    if (field) return field;
+  }
+  return undefined;
 }
 
 function linkedHostnames(value: string, baseURL: string) {
@@ -651,6 +692,7 @@ export async function inspectOfficialEvidenceURL(params: {
   }
   if (!response) throw new Error("Official evidence request did not complete.");
   if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
     throw new Error(`Official evidence request failed (${response.status}).`);
   }
   const finalURL = url;
@@ -671,17 +713,18 @@ export async function inspectOfficialEvidenceURL(params: {
       });
   if (isPdf) void response.body?.cancel().catch(() => undefined);
   const title =
-    body
-      .match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]
-      ?.replace(/\s+/g, " ")
-      .trim() || undefined;
+    stripHtml(body.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "") ||
+    undefined;
+  const sourceFamily =
+    classifyOfficialEvidenceURL(finalURL)?.id || "generic-official-web";
+  const trackField = readTrackField(body, sourceFamily);
   return {
     url: finalURL,
     hostname: new URL(finalURL).hostname,
-    sourceFamily:
-      classifyOfficialEvidenceURL(finalURL)?.id || "generic-official-web",
+    sourceFamily,
     pageTitle: title,
     searchableText: stripHtml(body),
+    ...(trackField ? { trackField } : {}),
     linkedHostnames: linkedHostnames(body, url),
     contentType: contentType || undefined,
     bodyInspected: !isPdf,

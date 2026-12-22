@@ -44,6 +44,7 @@ async function getJson(url: string, fetcher: DiscoveryFetch) {
     headers: { Accept: "application/json" },
   });
   if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
     throw new ScholarlyProviderHttpError(
       response.status,
       response.headers.get("retry-after") ?? undefined,

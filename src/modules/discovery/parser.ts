@@ -1,6 +1,8 @@
 import {
   canonicalDiscoveryPaperID,
   deduplicateDiscoveredPapers,
+  discoveryRecordKey,
+  isPreprintRecordKey,
   normalizeDiscoveryDOI,
   normalizeDiscoveryTitle,
   normalizeHttpURL,
@@ -129,7 +131,10 @@ function stringList(value: unknown, max = 12) {
   return value.map(text).filter(Boolean).slice(0, max);
 }
 
-function venueAliasKeys(venue: { venueName?: string; venueAcronym?: string }) {
+export function venueAliasKeys(venue: {
+  venueName?: string;
+  venueAcronym?: string;
+}) {
   const values = [venue.venueName, venue.venueAcronym].filter(
     (value): value is string => Boolean(value),
   );
@@ -184,7 +189,7 @@ function venueAliasKeys(venue: { venueName?: string; venueAcronym?: string }) {
   return keys;
 }
 
-function venueAliasesOverlap(left: Set<string>, right: Set<string>) {
+export function venueAliasesOverlap(left: Set<string>, right: Set<string>) {
   return [...left].some((value) => right.has(value));
 }
 
@@ -625,6 +630,15 @@ function hasDisqualifyingDecision(paper: DiscoveredPaper) {
   );
 }
 
+function hasIndexIdentity(paper: DiscoveredPaper) {
+  return paper.publicationEvidence.some(
+    (entry) =>
+      entry.type === "scholarly_index" &&
+      entry.sourceName.startsWith("Live scholarly provider:") &&
+      entry.supports.includes("identity"),
+  );
+}
+
 function hasNoveltyLaneEvidence(paper: DiscoveredPaper, requireLive: boolean) {
   return paper.urls.some((value) => {
     try {
@@ -641,17 +655,13 @@ function hasNoveltyLaneEvidence(paper: DiscoveredPaper, requireLive: boolean) {
             entry.supports.includes("identity"),
         );
       }
-      const isRepository = [...PREPRINT_HOSTS].some(
-        (host) => hostname === host || hostname.endsWith(`.${host}`),
-      );
+      const isRepository =
+        [...PREPRINT_HOSTS].some(
+          (host) => hostname === host || hostname.endsWith(`.${host}`),
+        ) || isPreprintRecordKey(discoveryRecordKey(value) || "");
       if (!isRepository) return false;
       if (!requireLive) return Boolean(Object.keys(paper.providerIDs).length);
-      return paper.publicationEvidence.some(
-        (entry) =>
-          entry.type === "scholarly_index" &&
-          entry.sourceName.startsWith("Live scholarly provider:") &&
-          entry.supports.includes("identity"),
-      );
+      return hasIndexIdentity(paper);
     } catch {
       return false;
     }
@@ -844,6 +854,14 @@ function normalizeResult(
     ) {
       otherPeerReviewed.push(paper);
     } else if (
+      options.allowLiveVerificationMarker === true &&
+      paper.publicationClass === "unverified" &&
+      hasIndexIdentity(paper)
+    ) {
+      // The live check found the paper in an index but could not confirm its
+      // publication. The row says so instead of the paper disappearing.
+      otherPeerReviewed.push(paper);
+    } else if (
       NOVELTY_CLASSES.has(paper.publicationClass) &&
       hasNoveltyLaneEvidence(
         paper,
@@ -857,7 +875,18 @@ function normalizeResult(
   }
 
   const boundedPrimary = rankPapers(verifiedMain).slice(0, MAX_PRIMARY);
-  const boundedOther = rankPapers(otherPeerReviewed).slice(0, MAX_SECONDARY);
+  const isOfficiallyChecked = (paper: DiscoveredPaper) =>
+    paper.publicationEvidence.some((entry) =>
+      DIRECT_OFFICIAL_TYPES.has(entry.type),
+    );
+  // Papers that did not qualify for the primary lane keep its unused places, so
+  // a failed check moves them here instead of dropping them.
+  const boundedOther = [
+    ...rankPapers(otherPeerReviewed.filter(isOfficiallyChecked)),
+    ...rankPapers(
+      otherPeerReviewed.filter((paper) => !isOfficiallyChecked(paper)),
+    ),
+  ].slice(0, MAX_PRIMARY - boundedPrimary.length + MAX_SECONDARY);
   const boundedNovelty = rankPapers(noveltyRadar).slice(0, MAX_SECONDARY);
   const includedIDs = new Set(
     [...boundedPrimary, ...boundedOther, ...boundedNovelty].map(

@@ -153,6 +153,72 @@ export function normalizeHttpURL(value: string) {
   }
 }
 
+const ARXIV_DOI_PREFIX = "10.48550/arxiv.";
+const SSRN_DOI_PREFIX = "10.2139/ssrn.";
+
+/** The DOI behind a repository page, whatever format or version it links. */
+function preprintDOI(url: URL) {
+  const onHost = (domain: string) =>
+    url.hostname === domain || url.hostname.endsWith(`.${domain}`);
+  if (onHost("arxiv.org")) {
+    const id = url.pathname.match(
+      /^\/[a-z]+\/(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?(?:\.pdf)?\/?$/i,
+    )?.[1];
+    // math.GT/0309136 and math/0309136 are one paper.
+    return id && ARXIV_DOI_PREFIX + id.replace(/\.[a-z]{2}\//i, "/");
+  }
+  if (onHost("ssrn.com")) {
+    const id =
+      url.searchParams.get("abstract_id") ||
+      url.pathname.match(/^\/abstract=(\d+)$/)?.[1];
+    return id && SSRN_DOI_PREFIX + id;
+  }
+  if (onHost("biorxiv.org") || onHost("medrxiv.org")) {
+    return url.pathname.match(
+      /^\/content\/(10\.\d{4,9}\/[\d.]*\d)(?:v\d+)?/,
+    )?.[1];
+  }
+  return undefined;
+}
+
+/**
+ * One key for all links to the same record: a preprint page of any format or
+ * version equals its DOI link, and http equals https.
+ */
+export function discoveryRecordKey(value: string) {
+  const normalized = normalizeHttpURL(value);
+  if (!normalized) return undefined;
+  const url = new URL(normalized);
+  const doi = normalizeDiscoveryDOI(
+    /^(?:dx\.)?doi\.org$/.test(url.hostname)
+      ? url.pathname.slice(1)
+      : preprintDOI(url) || "",
+  );
+  if (!doi) return normalized.replace(/^http:/, "https:");
+  return doi.startsWith(ARXIV_DOI_PREFIX) ? doi.replace(/v\d+$/, "") : doi;
+}
+
+/** Whether a record key belongs to arXiv, SSRN, bioRxiv or medRxiv. */
+export function isPreprintRecordKey(key: string) {
+  return (
+    key.startsWith(ARXIV_DOI_PREFIX) ||
+    key.startsWith(SSRN_DOI_PREFIX) ||
+    // Letters after the first prefix name a journal of the same publisher.
+    /^10\.(?:1101|64898)\/\d/.test(key)
+  );
+}
+
+/** The page of a record that has a DOI. */
+export function discoveryRecordURL(key: string) {
+  if (key.startsWith(ARXIV_DOI_PREFIX)) {
+    return `https://arxiv.org/abs/${key.slice(ARXIV_DOI_PREFIX.length)}`;
+  }
+  if (key.startsWith(SSRN_DOI_PREFIX)) {
+    return `https://papers.ssrn.com/sol3/papers.cfm?abstract_id=${key.slice(SSRN_DOI_PREFIX.length)}`;
+  }
+  return key.startsWith("10.") ? `https://doi.org/${key}` : undefined;
+}
+
 export function canonicalDiscoveryPaperID(
   paper: Pick<DiscoveredPaper, "title" | "authors" | "year" | "doi">,
   disambiguator = "",

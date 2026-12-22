@@ -1,6 +1,12 @@
-import { parseDiscoveryResult } from "./parser";
+import {
+  parseDiscoveryResult,
+  venueAliasesOverlap,
+  venueAliasKeys,
+} from "./parser";
 import {
   areLikelySamePaper,
+  discoveryRecordKey,
+  discoveryRecordURL,
   normalizeDiscoveryTitle,
   stripSpelledOrdinalSequences,
 } from "./normalize";
@@ -9,7 +15,11 @@ import {
   fetchOpenReviewForumNotes,
   inspectOfficialEvidenceURL,
 } from "./providers/officialEvidence";
-import type { DiscoveryFetch } from "./providers/types";
+import { openAlexProvider } from "./providers/scholarly";
+import {
+  type DiscoveryFetch,
+  withDiscoveryFetchTimeout,
+} from "./providers/types";
 import type {
   DiscoveryProviderCandidate,
   DiscoveryResult,
@@ -27,7 +37,7 @@ const DIRECT_TYPES = new Set<PublicationEvidence["type"]>([
 const NON_MAIN_TRACKS = [
   [/findings/i, "Findings"],
   [/workshop/i, "Workshop"],
-  [/\b(demo|demonstration)\b/i, "Demo"],
+  [/\b(?:demos?|demonstrations?)\b/i, "Demo"],
   [/industry/i, "Industry track"],
   [/shared[ -]?task/i, "Shared task"],
   [/tutorial|extended abstract|doctoral consortium/i, "Tutorial or abstract"],
@@ -187,7 +197,11 @@ function inferEvidenceType(
   if (["acm", "ieee", "springer"].includes(known)) {
     return "publisher_proceedings";
   }
-  if (["pmlr", "cvf", "neurips", "usenix"].includes(known)) {
+  if (
+    ["pmlr", "cvf", "neurips", "iclr", "ijcai", "jmlr", "usenix"].includes(
+      known,
+    )
+  ) {
     return "official_proceedings";
   }
   if (known === "isca") return "official_program";
@@ -202,21 +216,77 @@ function inferEvidenceType(
   return undefined;
 }
 
+function nonMainTrack(text: string) {
+  const track = NON_MAIN_TRACKS.find(([pattern]) => pattern.test(text));
+  return track && { label: track[1] as string, main: false };
+}
+
 function inferTrack(page: string, url: string) {
   const combined = `${page} ${url}`;
-  for (const [pattern, label] of NON_MAIN_TRACKS) {
-    if (pattern.test(combined)) return { label, main: false };
-  }
+  const nonMain = nonMainTrack(combined);
+  if (nonMain) return nonMain;
   if (
     /\bmain(?: conference| track| program| programme)?\b|\bresearch track\b|\b(?:long|short) papers?\b/i.test(
       combined,
-    ) ||
-    ACL_ANTHOLOGY_MAIN_VOLUME.test(url)
+    )
   ) {
     return { label: "Main conference", main: true };
   }
   return undefined;
 }
+
+// Sources that state the track in the paper's ID or in a field of their own.
+// Only that statement counts for them; the page's prose is never searched.
+const SOURCES_WITH_STATED_TRACK = new Set([
+  "acl-anthology",
+  "neurips",
+  "iclr",
+  "ijcai",
+]);
+
+const MAIN_TRACK_FIELDS: Record<string, RegExp> = {
+  // NeurIPS pages name the track since volume 35. Volumes 1-34 name none and
+  // hold main-conference papers only; the first dataset track has its own site.
+  neurips:
+    /^(?:main conference track$|advances in neural information processing systems (?:\d|[12]\d|3[0-4])\b)/i,
+  iclr: /^conference$/i,
+  ijcai: /^main track$/i,
+};
+
+function statedTrack(inspection: EvidenceInspection) {
+  const field = inspection.trackField || "";
+  if (
+    ACL_ANTHOLOGY_MAIN_VOLUME.test(inspection.url) ||
+    MAIN_TRACK_FIELDS[inspection.sourceFamily]?.test(field)
+  ) {
+    return { label: "Main conference", main: true };
+  }
+  return nonMainTrack(`${field} ${inspection.url}`);
+}
+
+/**
+ * Blanks every copy of the title with spaces, so offsets into the page stay
+ * valid while the title's own words can no longer look like a track.
+ */
+function maskTitle(page: string, title: string) {
+  return titleVariants(title).reduce(
+    (text, variant) =>
+      text.replace(
+        new RegExp(
+          `(?<![\\p{L}\\p{N}])${variant
+            .split(" ")
+            .map(escapeRegExp)
+            .join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])`,
+          "giu",
+        ),
+        (match) => " ".repeat(match.length),
+      ),
+    page,
+  );
+}
+
+// Characters before a title that still belong to its entry on the page.
+const ENTRY_LEAD_CHARS = 120;
 
 function titleMatches(page: string, title: string) {
   const words = title
@@ -231,43 +301,41 @@ function titleMatches(page: string, title: string) {
   ];
 }
 
-function titleIndex(page: string, title: string) {
-  return titleMatches(page, title)[0]?.index ?? -1;
-}
-
 function inferEntryBoundTrack(params: {
   page: string;
   entryContext: string;
   titleIndex: number;
   title: string;
   url: string;
-  type: PublicationEvidence["type"];
-  sourceFamily: string;
 }) {
   const index = params.titleIndex;
-  const entryContext = params.entryContext;
-  const local = inferTrack(entryContext, params.url);
+  const page = maskTitle(params.page, params.title);
+  // Some sites name the page file after the title.
+  const url = titleMatches(params.url, params.title).length
+    ? new URL(".", params.url).href
+    : params.url;
+  const entryStart = Math.max(0, index - ENTRY_LEAD_CHARS);
+  const beforeTitle = page.slice(entryStart, index);
+  const afterTitle = page
+    .slice(index, entryStart + params.entryContext.length)
+    .split(/(?<!extended )\babstract\b/i)[0];
+  const local = inferTrack(`${beforeTitle} ${afterTitle}`, url);
   if (local?.main === false) return local;
 
-  const titleOffset = Math.max(0, titleIndex(entryContext, params.title));
-  const afterTitle = entryContext.slice(
-    titleOffset + params.title.length,
-    titleOffset + params.title.length + 500,
-  );
   const explicitEntryTrack =
     /\b(?:track|category|program(?:me)? entry)\s*[:—-]\s*(?:main(?: conference)?|research|technical)(?: track| program(?:me)?)?\b/i.test(
       afterTitle,
     );
   if (explicitEntryTrack) return { label: "Main conference", main: true };
 
-  const prefix = index < 0 ? params.page : params.page.slice(0, index);
+  const prefix = page.slice(0, index);
   const trackScopePattern =
     /\b(main|technical) (?:conference )?(?:program|programme)|\b(?:workshop|findings|demo(?:nstration)?|industry track|shared[ -]?task|tutorial|doctoral consortium)\b/gi;
   let nearestTrackScope = "";
   for (const match of prefix.matchAll(trackScopePattern)) {
     nearestTrackScope = match[0];
   }
-  const scoped = inferTrack(nearestTrackScope, params.url);
+  const scoped = inferTrack(nearestTrackScope, url);
   if (scoped?.main === false) return scoped;
 
   const sessionPattern = /\bsession\s+[\w.-]+/gi;
@@ -277,7 +345,7 @@ function inferEntryBoundTrack(params: {
 
   const headerMain =
     /\b(main|technical) (?:conference )?(?:program|programme)\b/i.test(
-      params.page.slice(0, 800),
+      page.slice(0, 800),
     );
   const nearestScopeIndex = prefix.lastIndexOf(nearestTrackScope);
   const nearestSessionIndex = prefix.lastIndexOf(nearestSession);
@@ -291,28 +359,8 @@ function inferEntryBoundTrack(params: {
   ) {
     return { label: "Main program", main: true };
   }
-  if (
-    params.sourceFamily !== "generic-official-web" &&
-    /\b(?:accepted )?(?:oral|poster|spotlight)\b/i.test(entryContext) &&
-    !NON_MAIN_TRACKS.some(([pattern]) =>
-      pattern.test(`${prefix} ${params.url}`),
-    )
-  ) {
-    return { label: "Main conference oral/poster", main: true };
-  }
-  if (
-    params.sourceFamily === "acl-anthology" &&
-    ACL_ANTHOLOGY_MAIN_VOLUME.test(params.url)
-  ) {
-    return local;
-  }
-  if (
-    params.sourceFamily === "openreview" &&
-    local?.main === true &&
-    /\b(?:accept(?:ed|ance)?|decision)\b/i.test(entryContext)
-  ) {
-    return local;
-  }
+  // "Oral", "poster" and "spotlight" are no evidence here: proceedings pages use
+  // the words in abstracts and menus, and some venues print posters separately.
   return undefined;
 }
 
@@ -775,7 +823,7 @@ function paperIdentityContext(
         ? nextMatchIndex
         : page.length;
     const context = page.slice(
-      Math.max(0, index - 120),
+      Math.max(0, index - ENTRY_LEAD_CHARS),
       Math.min(nextTitleIndex, index + match[0].length + 600),
     );
     const normalizedContext = normalizeDiscoveryTitle(context);
@@ -1029,15 +1077,15 @@ export function reconstructOfficialEvidence(
   const resolvedTrack =
     inspection.sourceFamily === "openreview"
       ? openReviewStatus?.track
-      : inferEntryBoundTrack({
-          page,
-          entryContext: context,
-          titleIndex: identity?.index ?? 0,
-          title: paper.title,
-          url: inspection.url,
-          type,
-          sourceFamily: inspection.sourceFamily,
-        });
+      : SOURCES_WITH_STATED_TRACK.has(inspection.sourceFamily)
+        ? statedTrack(inspection)
+        : inferEntryBoundTrack({
+            page,
+            entryContext: context,
+            titleIndex: identity?.index ?? 0,
+            title: paper.title,
+            url: inspection.url,
+          });
   const decision =
     inspection.sourceFamily === "openreview"
       ? openReviewStatus?.decision
@@ -1084,6 +1132,96 @@ export function reconstructOfficialEvidence(
     checkedAt: inspection.checkedAt,
     supports,
   };
+}
+
+/**
+ * Links to the records that both the agent and the provider name. They are
+ * built from the provider's record, never copied from the agent.
+ */
+function sharedRecordURLs(
+  paper: DiscoveryResult["verifiedMain"][number],
+  candidate: DiscoveryProviderCandidate,
+) {
+  const recordsByKey = (source: { urls: string[]; doi?: string }) =>
+    new Map(
+      [
+        ...source.urls,
+        ...(source.doi ? [`https://doi.org/${source.doi}`] : []),
+      ].map((url) => [discoveryRecordKey(url), url] as const),
+    );
+  const provided = recordsByKey(candidate);
+  return [...recordsByKey(paper).keys()].flatMap((key) => {
+    const url = key && provided.get(key);
+    return url ? [discoveryRecordURL(key) || url] : [];
+  });
+}
+
+const PREPRINT_SERVER =
+  /\b(?:arxiv|biorxiv|medrxiv|ssrn|corr|preprints?|research square|zenodo)\b/i;
+
+/**
+ * What a bibliographic index says about a paper that no official page
+ * confirmed. A matching record shows that the paper exists. It counts as
+ * published only when the index names the claimed venue, and never as main.
+ */
+function indexEvidence(
+  paper: DiscoveryResult["verifiedMain"][number],
+  candidates: DiscoveryProviderCandidate[],
+): PublicationEvidence | undefined {
+  const records = candidates.filter(
+    (candidate) =>
+      areLikelySamePaper(paper, { ...candidate, providerIDs: {} }) &&
+      (Boolean(paper.authors.length && candidate.authors.length) ||
+        Boolean(paper.doi && paper.doi === candidate.doi)),
+  );
+  const claimedVenue = new Set([
+    ...venueAliasKeys(paper),
+    ...venueAliasKeys(paper.leadingVenueAssessment),
+  ]);
+  const published = records.find(
+    ({ venueName }) =>
+      venueName &&
+      !PREPRINT_SERVER.test(venueName) &&
+      venueAliasesOverlap(claimedVenue, venueAliasKeys({ venueName })),
+  );
+  const record = published || records[0];
+  const recordKey =
+    record?.doi && discoveryRecordKey(`https://doi.org/${record.doi}`);
+  const url =
+    (recordKey && discoveryRecordURL(recordKey)) || record?.urls.at(-1);
+  if (!record || !url) return undefined;
+  return {
+    type: "scholarly_index",
+    sourceName: `Live scholarly provider: ${record.provider}`,
+    url,
+    observedTitle: paper.title,
+    observedVenue: published && paper.leadingVenueAssessment.venueName,
+    checkedAt: new Date().toISOString(),
+    supports: published ? ["identity", "published"] : ["identity"],
+  };
+}
+
+const VERIFICATION_WORKERS = 4;
+
+async function mapWithWorkers<T, R>(
+  items: T[],
+  run: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from(
+      { length: Math.min(VERIFICATION_WORKERS, items.length) },
+      async () => {
+        while (nextIndex < items.length) {
+          const index = nextIndex;
+          nextIndex += 1;
+          results[index] = await run(items[index]);
+        }
+      },
+    ),
+  );
+  return results;
 }
 
 async function inspectWithRetry(
@@ -1222,18 +1360,7 @@ export async function verifyDiscoveryEvidenceLive(params: {
       return { url, inspection, errors };
     }
   };
-  const inspectionResults: Array<Awaited<ReturnType<typeof inspectOne>>> = [];
-  let nextURLIndex = 0;
-  const workerCount = Math.min(4, urls.length);
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (nextURLIndex < urls.length) {
-        const index = nextURLIndex;
-        nextURLIndex += 1;
-        inspectionResults[index] = await inspectOne(urls[index]);
-      }
-    }),
-  );
+  const inspectionResults = await mapWithWorkers(urls, inspectOne);
   for (const result of inspectionResults) {
     if (result.inspection) {
       evidenceInspections.set(result.url, result.inspection);
@@ -1243,12 +1370,20 @@ export async function verifyDiscoveryEvidenceLive(params: {
   }
 
   const papersWithLiveEvidence = allPapers.map((paper) => {
-    const providerCandidate = params.providerCandidates?.find((candidate) =>
-      areLikelySamePaper(paper, {
-        ...candidate,
-        providerIDs: { [candidate.provider]: candidate.providerID },
-      }),
-    );
+    const providerMatches = (params.providerCandidates || [])
+      .filter((candidate) =>
+        areLikelySamePaper(paper, {
+          ...candidate,
+          providerIDs: { [candidate.provider]: candidate.providerID },
+        }),
+      )
+      .map((candidate) => ({
+        candidate,
+        urls: sharedRecordURLs(paper, candidate),
+      }));
+    const providerMatch =
+      providerMatches.find((match) => match.urls.length) || providerMatches[0];
+    const providerCandidate = providerMatch?.candidate;
     const isNovelty = ["preprint_only", "under_review_or_submission"].includes(
       paper.publicationClass,
     );
@@ -1290,9 +1425,7 @@ export async function verifyDiscoveryEvidenceLive(params: {
     const verifiedReviewURL = reconstructed.find((entry) =>
       entry.supports.includes("reviews_available"),
     )?.url;
-    const boundProviderURLs = providerCandidate
-      ? providerCandidate.urls.filter((url) => paper.urls.includes(url))
-      : [];
+    const boundProviderURLs = providerMatch?.urls ?? [];
     const providerEvidence: PublicationEvidence[] = providerCandidate
       ? boundProviderURLs.slice(0, 1).map((url) => ({
           type: "scholarly_index" as const,
@@ -1332,10 +1465,80 @@ export async function verifyDiscoveryEvidenceLive(params: {
     };
   });
 
+  // Many publishers block automated reading and most venues are not a known
+  // source, so a failed official check does not show that a paper is invented.
+  const lookUpTitle = async (title: string) => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return [];
+    try {
+      return await openAlexProvider.search(title.slice(0, 300), {
+        limit: 5,
+        fetch: withDiscoveryFetchTimeout(
+          params.fetch,
+          Math.min(15_000, remaining),
+          params.signal,
+        ),
+      });
+    } catch (error) {
+      if (params.signal?.aborted) throw error;
+      failures.push(
+        `OpenAlex could not be searched for “${title}”: ${error instanceof Error ? error.message : "unavailable"}`,
+      );
+      return [];
+    }
+  };
+  // An index can still list a submission under the venue that rejected it.
+  const rejectedIDs = new Set(
+    allPapers
+      .filter((paper) =>
+        paper.publicationEvidence.some(
+          ({ url }) =>
+            openReviewStatuses.get(url)?.decision?.accepted === false,
+        ),
+      )
+      .map((paper) => paper.candidateID),
+  );
+  const checkedPapers = await mapWithWorkers(
+    papersWithLiveEvidence,
+    async (paper) => {
+      if (
+        rejectedIDs.has(paper.candidateID) ||
+        paper.publicationEvidence.some(
+          ({ supports }) =>
+            supports.includes("published") || supports.includes("accepted"),
+        ) ||
+        ["preprint_only", "under_review_or_submission"].includes(
+          paper.publicationClass,
+        )
+      ) {
+        return paper;
+      }
+      const candidates = params.providerCandidates || [];
+      let evidence = indexEvidence(paper, candidates);
+      if (!evidence?.supports.includes("published")) {
+        evidence = indexEvidence(paper, [
+          ...candidates,
+          ...(await lookUpTitle(paper.title)),
+        ]);
+      }
+      if (!evidence) return paper;
+      const published = evidence.supports.includes("published");
+      return {
+        ...paper,
+        publicationClass: published
+          ? ("published_track_unknown" as const)
+          : ("unverified" as const),
+        evidenceConfidence: published ? ("low" as const) : ("none" as const),
+        publicationEvidence: [...paper.publicationEvidence, evidence],
+        urls: [...new Set([evidence.url, ...paper.urls])],
+      };
+    },
+  );
+
   // A paper that kept no verified URL would look malformed to the parser and
   // vanish as an "omitted" paper. Record it as excluded for unsupported
   // claims instead, so the failed verification stays visible.
-  const keepsTarget = (paper: (typeof papersWithLiveEvidence)[number]) =>
+  const keepsTarget = (paper: (typeof checkedPapers)[number]) =>
     paper.urls.length > 0 || Boolean(paper.doi);
   const verifiedPayload = {
     ...params.discovery,
@@ -1343,12 +1546,12 @@ export async function verifyDiscoveryEvidenceLive(params: {
       verifierVersion: 2,
       verifiedAt: new Date().toISOString(),
     },
-    verifiedMain: papersWithLiveEvidence.filter(keepsTarget),
+    verifiedMain: checkedPapers.filter(keepsTarget),
     otherPeerReviewed: [],
     noveltyRadar: [],
     excluded: [
       ...params.discovery.excluded,
-      ...papersWithLiveEvidence
+      ...checkedPapers
         .filter((paper) => !keepsTarget(paper))
         .map((paper) => ({
           title: paper.title,
@@ -1371,10 +1574,25 @@ export async function verifyDiscoveryEvidenceLive(params: {
     ],
   };
   try {
-    return parseDiscoveryResult(JSON.stringify(verifiedPayload), {
+    const verified = parseDiscoveryResult(JSON.stringify(verifiedPayload), {
       allowReviewLinks: true,
       allowLiveVerificationMarker: true,
     });
+    const omitted = verified.excluded
+      .filter(
+        (entry) =>
+          entry.reason === "unsupported_claim" &&
+          allPapers.some((paper) => paper.title === entry.title),
+      )
+      .map((entry) => `“${entry.title}”`);
+    if (!omitted.length) return verified;
+    const names = omitted.slice(0, 5).join(", ");
+    const rest = omitted.length > 5 ? ` and ${omitted.length - 5} more` : "";
+    const notice = `Not shown, because they could not be confirmed on an official page or in a bibliographic index: ${names}${rest}.`;
+    return {
+      ...verified,
+      limitations: [notice, ...verified.limitations].slice(0, 12),
+    };
   } catch {
     // The payload is this verifier's own JSON, so a parse failure means no
     // paper survived verification. Report that, not a malformed-JSON error.
