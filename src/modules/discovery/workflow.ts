@@ -8,6 +8,7 @@ import {
   areLikelySamePaper,
   discoveryRecordKey,
   discoveryRecordURL,
+  isPreprintRecordKey,
   normalizeDiscoveryTitle,
   stripSpelledOrdinalSequences,
 } from "./normalize";
@@ -16,8 +17,13 @@ import {
   fetchOpenReviewForumNotes,
   inspectOfficialEvidenceURL,
 } from "./providers/officialEvidence";
-import { openAlexProvider } from "./providers/scholarly";
-import { marksTitleAsRetracted } from "./retraction";
+import {
+  crossrefProvider,
+  getCrossrefRecord,
+  getOpenAlexRecord,
+  openAlexProvider,
+} from "./providers/scholarly";
+import { marksTitleAsRetracted, parseRetractedTitle } from "./retraction";
 import {
   type DiscoveryFetch,
   withDiscoveryFetchTimeout,
@@ -1276,45 +1282,263 @@ function sharedRecordURLs(
 const PREPRINT_SERVER =
   /\b(?:arxiv|biorxiv|medrxiv|ssrn|corr|preprints?|research square|zenodo)\b/i;
 
+/** Whether an index record and the agent's paper are the same work. */
+function isRecordOf(
+  paper: DiscoveryResult["verifiedMain"][number],
+  record: DiscoveryProviderCandidate,
+) {
+  const titles = [
+    record.title,
+    ...(record.subtitle ? [`${record.title}: ${record.subtitle}`] : []),
+  ];
+  // The DOI of a preprint names only one version of the paper.
+  const versions = [
+    paper,
+    ...(paper.doi && isPreprintRecordKey(paper.doi)
+      ? [{ ...paper, doi: undefined }]
+      : []),
+  ];
+  return versions.some((version) =>
+    titles.some((title) =>
+      areLikelySamePaper(version, { ...record, title, providerIDs: {} }),
+    ),
+  );
+}
+
+function indexRecords(
+  paper: DiscoveryResult["verifiedMain"][number],
+  candidates: DiscoveryProviderCandidate[],
+) {
+  return candidates.filter(
+    (candidate) =>
+      isRecordOf(paper, candidate) &&
+      (Boolean(paper.authors.length && candidate.authors.length) ||
+        Boolean(paper.doi && paper.doi === candidate.doi)),
+  );
+}
+
+function indexSource(
+  paper: DiscoveryResult["verifiedMain"][number],
+  record: DiscoveryProviderCandidate,
+) {
+  const recordKey =
+    record.doi && discoveryRecordKey(`https://doi.org/${record.doi}`);
+  const url =
+    (recordKey && discoveryRecordURL(recordKey)) ||
+    record.urls.at(-1) ||
+    paper.urls[0];
+  return (
+    url && {
+      type: "scholarly_index" as const,
+      sourceName: `Live scholarly provider: ${record.provider}`,
+      url,
+      observedTitle: paper.title,
+      checkedAt: new Date().toISOString(),
+    }
+  );
+}
+
+/** A record that marks the paper as retracted, or the notice of a retraction. */
+function indexRetraction(
+  paper: DiscoveryResult["verifiedMain"][number],
+  candidates: DiscoveryProviderCandidate[],
+): PublicationEvidence | undefined {
+  const record = candidates.find((candidate) => {
+    const marked = parseRetractedTitle(candidate.title);
+    if (!candidate.retracted && !marked) return false;
+    return isRecordOf(paper, {
+      ...candidate,
+      title: marked?.title ?? candidate.title,
+      // A notice has its own DOI and a later year.
+      ...(marked?.isNotice ? { year: paper.year, doi: paper.doi } : {}),
+    });
+  });
+  const source = record && indexSource(paper, record);
+  return source
+    ? { ...source, observedDecision: RETRACTED, supports: ["identity"] }
+    : undefined;
+}
+
 /**
  * What a bibliographic index says about a paper that no official page
  * confirmed. A matching record shows that the paper exists. It counts as
  * published only when the index names the claimed venue, and never as main.
+ * When no index that reports retractions answered, the paper may be retracted,
+ * so it does not count as published either.
  */
 function indexEvidence(
   paper: DiscoveryResult["verifiedMain"][number],
   candidates: DiscoveryProviderCandidate[],
+  retractionsChecked = true,
 ): PublicationEvidence | undefined {
-  const records = candidates.filter(
-    (candidate) =>
-      areLikelySamePaper(paper, { ...candidate, providerIDs: {} }) &&
-      (Boolean(paper.authors.length && candidate.authors.length) ||
-        Boolean(paper.doi && paper.doi === candidate.doi)),
-  );
+  const records = indexRecords(paper, candidates);
   const claimedVenue = new Set([
     ...venueAliasKeys(paper),
     ...venueAliasKeys(paper.leadingVenueAssessment),
   ]);
   const published = records.find(
     ({ venueName }) =>
+      retractionsChecked &&
       venueName &&
       !PREPRINT_SERVER.test(venueName) &&
       venueAliasesOverlap(claimedVenue, venueAliasKeys({ venueName })),
   );
   const record = published || records[0];
-  const recordKey =
-    record?.doi && discoveryRecordKey(`https://doi.org/${record.doi}`);
-  const url =
-    (recordKey && discoveryRecordURL(recordKey)) || record?.urls.at(-1);
-  if (!record || !url) return undefined;
+  const source = record && indexSource(paper, record);
+  if (!source) return undefined;
   return {
-    type: "scholarly_index",
-    sourceName: `Live scholarly provider: ${record.provider}`,
-    url,
-    observedTitle: paper.title,
+    ...source,
     observedVenue: published && paper.leadingVenueAssessment.venueName,
-    checkedAt: new Date().toISOString(),
     supports: published ? ["identity", "published"] : ["identity"],
+  };
+}
+
+// Crossref answers at most three requests at a time.
+const INDEX_WORKERS = 3;
+const INDEX_REQUEST_MS = 15_000;
+const INDEX_TOTAL_MS = 30_000;
+// A Crossref search takes several seconds. The rest of the time is for OpenAlex.
+const CROSSREF_SHARE = 2 / 3;
+
+/**
+ * Looks papers up in OpenAlex and Crossref during one run. All lookups share
+ * one time limit, and an index that stops answering is not asked again.
+ */
+function createIndexLookup(params: {
+  fetch?: DiscoveryFetch;
+  signal?: AbortSignal;
+  deadline: number;
+}) {
+  const started = Date.now();
+  const total = Math.min(params.deadline - started, INDEX_TOTAL_MS);
+  const deadlines = {
+    Crossref: started + total * CROSSREF_SHARE,
+    OpenAlex: started + total,
+  };
+  const stopped = new Set<string>();
+  const notices = new Set<string>();
+  const TIME_NOTICE =
+    "The check in bibliographic indexes took too long, so not all papers were checked. Search again later to check the rest.";
+
+  const ask = async (
+    index: keyof typeof deadlines,
+    request: (fetcher: DiscoveryFetch) => Promise<DiscoveryProviderCandidate[]>,
+  ) => {
+    if (stopped.has(index)) return undefined;
+    const isOver = () => Date.now() >= deadlines[index];
+    const endOfTime = () => {
+      // OpenAlex still has time after Crossref.
+      if (index === "OpenAlex") notices.add(TIME_NOTICE);
+      return undefined;
+    };
+    if (isOver()) return endOfTime();
+    try {
+      return await request(
+        withDiscoveryFetchTimeout(
+          params.fetch,
+          Math.min(INDEX_REQUEST_MS, deadlines[index] - Date.now()),
+          params.signal,
+        ),
+      );
+    } catch (error) {
+      if (params.signal?.aborted) throw error;
+      if (isOver()) return endOfTime();
+      // Asking again after a 429 or a timeout would only use up the daily limit
+      // or the time.
+      const { status } = error as { status?: number };
+      if (!status || status === 429) stopped.add(index);
+      notices.add(
+        `${index} ${status === 429 ? "accepts no more requests for now" : "did not answer every request"}, so not all papers were checked there. Search again later to check the rest.`,
+      );
+      return undefined;
+    }
+  };
+
+  return {
+    notices,
+    /**
+     * Adds records until one names the claimed venue and an index that reports
+     * retractions was asked. DOI lookups come first, because they are fast and
+     * free. OpenAlex allows few searches a day, so it is searched last.
+     */
+    async findRecords(
+      paper: DiscoveryResult["verifiedMain"][number],
+      known: DiscoveryProviderCandidate[],
+    ) {
+      // The record of a preprint does not report the retraction of the article.
+      const hasPublishedRecord = (records: DiscoveryProviderCandidate[]) =>
+        indexRecords(paper, records).some(
+          ({ retracted, venueName }) =>
+            retracted !== undefined &&
+            venueName &&
+            !PREPRINT_SERVER.test(venueName),
+        );
+      const title = paper.title.slice(0, 300);
+      let candidates = known;
+      let retractionsChecked = hasPublishedRecord(known);
+      const findDOI = () =>
+        [
+          paper.doi,
+          ...indexRecords(paper, candidates).flatMap((record) => [
+            record.doi,
+            ...record.urls.map(discoveryRecordKey),
+          ]),
+        ].find((key) => key?.startsWith("10.") && !isPreprintRecordKey(key));
+      const isSettled = () =>
+        Boolean(indexRetraction(paper, candidates)) ||
+        (retractionsChecked &&
+          indexEvidence(paper, candidates)?.supports.includes("published"));
+      const add = (
+        records: DiscoveryProviderCandidate[] | undefined,
+        isSearch: boolean,
+      ) => {
+        if (!records) return;
+        candidates = [...candidates, ...records];
+        retractionsChecked ||= isSearch || hasPublishedRecord(records);
+      };
+
+      const addByDOI = async (
+        index: keyof typeof deadlines,
+        doi: string | undefined,
+      ) => {
+        if (!doi || isSettled()) return;
+        const getRecord =
+          index === "OpenAlex" ? getOpenAlexRecord : getCrossrefRecord;
+        add(await ask(index, (get) => getRecord(doi, get)), false);
+      };
+
+      const doi = findDOI();
+      await addByDOI("OpenAlex", doi);
+      await addByDOI("Crossref", doi);
+      // A search cannot say more than the record of the paper's own DOI.
+      const hasOwnRecord =
+        Boolean(doi) && doi === paper.doi && hasPublishedRecord(candidates);
+      if (!hasOwnRecord && !isSettled()) {
+        const query = [title, ...paper.authors.slice(0, 2), paper.year];
+        add(
+          await ask("Crossref", (get) =>
+            crossrefProvider.search(query.join(" "), {
+              // Comments on a paper can rank above it and its retraction.
+              limit: 20,
+              fetch: get,
+            }),
+          ),
+          true,
+        );
+        // The two indexes often name a venue differently.
+        const found = findDOI();
+        if (found !== doi) await addByDOI("OpenAlex", found);
+      }
+      if (!hasPublishedRecord(candidates) && !isSettled()) {
+        add(
+          await ask("OpenAlex", (get) =>
+            openAlexProvider.search(title, { limit: 5, fetch: get }),
+          ),
+          true,
+        );
+      }
+      return { candidates, retractionsChecked };
+    },
   };
 }
 
@@ -1323,20 +1547,18 @@ const VERIFICATION_WORKERS = 4;
 async function mapWithWorkers<T, R>(
   items: T[],
   run: (item: T) => Promise<R>,
+  workers = VERIFICATION_WORKERS,
 ): Promise<R[]> {
   const results: R[] = [];
   let nextIndex = 0;
   await Promise.all(
-    Array.from(
-      { length: Math.min(VERIFICATION_WORKERS, items.length) },
-      async () => {
-        while (nextIndex < items.length) {
-          const index = nextIndex;
-          nextIndex += 1;
-          results[index] = await run(items[index]);
-        }
-      },
-    ),
+    Array.from({ length: Math.min(workers, items.length) }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await run(items[index]);
+      }
+    }),
   );
   return results;
 }
@@ -1583,28 +1805,6 @@ export async function verifyDiscoveryEvidenceLive(params: {
     };
   });
 
-  // Many publishers block automated reading and most venues are not a known
-  // source, so a failed official check does not show that a paper is invented.
-  const lookUpTitle = async (title: string) => {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) return [];
-    try {
-      return await openAlexProvider.search(title.slice(0, 300), {
-        limit: 5,
-        fetch: withDiscoveryFetchTimeout(
-          params.fetch,
-          Math.min(15_000, remaining),
-          params.signal,
-        ),
-      });
-    } catch (error) {
-      if (params.signal?.aborted) throw error;
-      failures.push(
-        `OpenAlex could not be searched for “${title}”: ${error instanceof Error ? error.message : "unavailable"}`,
-      );
-      return [];
-    }
-  };
   // OpenReview knows its own submissions best. An index can still list one under
   // the venue that rejected it, or a workshop paper under the conference. Papers
   // of a separate track do belong to the conference.
@@ -1623,41 +1823,53 @@ export async function verifyDiscoveryEvidenceLive(params: {
       )
       .map((paper) => paper.candidateID),
   );
+  const indexes = createIndexLookup({
+    fetch: params.fetch,
+    signal: params.signal,
+    deadline,
+  });
+  // Many publishers block automated reading and most venues are not a known
+  // source, so a failed official check does not show that a paper is invented.
   const checkedPapers = await mapWithWorkers(
     papersWithLiveEvidence,
     async (paper) => {
-      if (
+      const known = params.providerCandidates || [];
+      const isComplete =
         contradictedIDs.has(paper.candidateID) ||
+        isDisqualified(paper) ||
         paper.publicationEvidence.some(
           ({ supports }) =>
             supports.includes("published") || supports.includes("accepted"),
         ) ||
         ["preprint_only", "under_review_or_submission"].includes(
           paper.publicationClass,
-        )
-      ) {
-        return paper;
-      }
-      const candidates = params.providerCandidates || [];
-      let evidence = indexEvidence(paper, candidates);
-      if (!evidence?.supports.includes("published")) {
-        evidence = indexEvidence(paper, [
-          ...candidates,
-          ...(await lookUpTitle(paper.title)),
-        ]);
-      }
+        );
+      const { candidates, retractionsChecked } = isComplete
+        ? { candidates: known, retractionsChecked: true }
+        : await indexes.findRecords(paper, known);
+      const retraction = indexRetraction(paper, candidates);
+      const evidence =
+        retraction ||
+        (isComplete
+          ? undefined
+          : indexEvidence(paper, candidates, retractionsChecked));
       if (!evidence) return paper;
+      const withEvidence = {
+        ...paper,
+        publicationEvidence: [...paper.publicationEvidence, evidence],
+        urls: [...new Set([evidence.url, ...paper.urls])],
+      };
+      if (retraction) return withEvidence;
       const published = evidence.supports.includes("published");
       return {
-        ...paper,
+        ...withEvidence,
         publicationClass: published
           ? ("published_track_unknown" as const)
           : ("unverified" as const),
         evidenceConfidence: published ? ("low" as const) : ("none" as const),
-        publicationEvidence: [...paper.publicationEvidence, evidence],
-        urls: [...new Set([evidence.url, ...paper.urls])],
       };
     },
+    INDEX_WORKERS,
   );
 
   // A paper that kept no verified URL would look malformed to the parser and
@@ -1716,6 +1928,7 @@ export async function verifyDiscoveryEvidenceLive(params: {
           `Not shown, because they were retracted, withdrawn or rejected: ${listTitles(disqualified)}`,
         ]
       : []),
+    ...indexes.notices,
   ];
   try {
     const verified = parseDiscoveryResult(JSON.stringify(verifiedPayload), {

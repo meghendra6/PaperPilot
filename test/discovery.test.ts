@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import * as assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +21,11 @@ import {
   verifyDiscoveryEvidenceLive,
 } from "../src/modules/discovery/workflow";
 import { inspectOfficialEvidenceURL } from "../src/modules/discovery/providers/officialEvidence";
-import { openAlexProvider } from "../src/modules/discovery/providers/scholarly";
+import {
+  crossrefProvider,
+  openAlexProvider,
+} from "../src/modules/discovery/providers/scholarly";
+import type { DiscoveryProviderCandidate } from "../src/modules/discovery/types";
 import { buildDiscoveryNoteMarkdown } from "../src/modules/note/discoveryNote";
 import {
   buildDiscoveryEvidenceExtra,
@@ -4267,6 +4271,7 @@ test("an official page that confirms only the paper is completed by an index", a
           year: 2026,
           venueName,
           urls: ["https://openalex.org/W1"],
+          retracted: false,
         },
       ],
       fetch: openReviewFetch({
@@ -4463,6 +4468,7 @@ async function verifyOpenReviewSubmission(params: {
         year: 2023,
         venueName: "Neural Information Processing Systems",
         urls: ["https://openalex.org/W1"],
+        retracted: false,
       },
     ],
     fetch: openReviewFetch({
@@ -4619,4 +4625,407 @@ test("a mark in the title that the agent reports excludes the paper", () => {
     parsed.excluded.map(({ reason }) => reason),
     titles.map(() => "rejected_or_withdrawn"),
   );
+});
+
+const discoveryFixture = (name: string) =>
+  readFileSync(join(__dirname, "fixtures", "discovery", name), "utf8");
+
+type IndexRequest =
+  | "openalex-doi"
+  | "openalex-search"
+  | "crossref-doi"
+  | "crossref-search";
+
+/**
+ * Publishers block every page. An index without an answer has no record. "slow"
+ * is the same after 7 seconds, and "hang" waits until the request is cancelled.
+ */
+function indexFetch(answers: Partial<Record<IndexRequest, string | number>>) {
+  const requests: IndexRequest[] = [];
+  const fetcher = (async (input, init) => {
+    const url = new URL(String(input));
+    const index = {
+      "api.openalex.org": "openalex",
+      "api.crossref.org": "crossref",
+    }[url.hostname] as "openalex" | "crossref" | undefined;
+    if (!index) return new Response("Just a moment...", { status: 403 });
+    const isSearch =
+      url.searchParams.has("search") ||
+      url.searchParams.has("query.bibliographic");
+    const request: IndexRequest = `${index}-${isSearch ? "search" : "doi"}`;
+    requests.push(request);
+    const answer = answers[request];
+    if (answer === "hang" || answer === "slow") {
+      await new Promise<void>((resolve, reject) => {
+        if (answer === "slow") setTimeout(resolve, 7_000);
+        init?.signal?.addEventListener("abort", () =>
+          reject(init.signal?.reason),
+        );
+      });
+    }
+    if (typeof answer === "number") return new Response("", { status: answer });
+    if (answer && answer !== "slow") return new Response(answer);
+    return isSearch
+      ? new Response('{"results":[],"message":{"items":[]}}', { status: 200 })
+      : new Response("", { status: 404 });
+  }) as typeof fetch;
+  return { requests, fetch: fetcher };
+}
+
+const CHATGPT_PAPER = claimedPaper(
+  "Students’ Acceptance of ChatGPT in Higher Education: An Extended Unified Theory of Acceptance and Use of Technology",
+  ["Artur Strzelecki"],
+  2023,
+  "Innovative Higher Education",
+  "https://link.springer.com/article/10.1007/s10755-023-09686-1",
+);
+const ALPHAFOLD = claimedPaper(
+  "Highly accurate protein structure prediction with AlphaFold",
+  ["John Jumper", "Richard Evans"],
+  2021,
+  "Nature",
+  "https://www.nature.com/articles/s41586-021-03819-2",
+);
+const XGBOOST = {
+  ...claimedPaper(
+    "XGBoost: A Scalable Tree Boosting System",
+    ["Tianqi Chen", "Carlos Guestrin"],
+    2016,
+    "ACM SIGKDD International Conference on Knowledge Discovery and Data Mining",
+    "https://dl.acm.org/doi/10.1145/2939672.2939785",
+  ),
+  venueAcronym: "KDD",
+};
+
+test("a paper that an index reports as retracted is not shown", async () => {
+  const [notice, retracted] = await crossrefProvider.search("topic", {
+    fetch: indexFetch({
+      "crossref-search": discoveryFixture("provider-crossref-retracted.json"),
+    }).fetch,
+  });
+  const unmarked = { ...retracted, retracted: false };
+  const verify = (
+    providerCandidates: DiscoveryProviderCandidate[],
+    answers: Parameters<typeof indexFetch>[0] = {},
+    claim: Record<string, unknown> = CHATGPT_PAPER,
+  ) =>
+    verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(result([claim, ALPHAFOLD])),
+      providerCandidates,
+      fetch: indexFetch({
+        "openalex-search": discoveryFixture("provider-openalex-published.json"),
+        ...answers,
+      }).fetch,
+    });
+  const assertRetracted = async (
+    ...args: Parameters<typeof verify>
+  ): Promise<void> => {
+    const verified = await verify(...args);
+    assert.deepEqual(
+      [...verified.otherPeerReviewed, ...verified.noveltyRadar].map(
+        ({ title }) => title,
+      ),
+      [ALPHAFOLD.title],
+    );
+    assert.match(
+      verified.limitations[0],
+      /^Not shown, because they were retracted, withdrawn or rejected: “Students’ Acceptance of ChatGPT/,
+    );
+  };
+
+  await assertRetracted([retracted]);
+  // The notice is a record of its own, with a later year.
+  await assertRetracted([unmarked, notice]);
+  await assertRetracted([notice, unmarked]);
+  await assertRetracted([
+    { ...unmarked, title: `RETRACTED ARTICLE: ${retracted.title}` },
+  ]);
+  // Semantic Scholar and DBLP do not report retractions.
+  const silent = { ...retracted, provider: "dblp", retracted: undefined };
+  await assertRetracted([silent], {
+    "crossref-doi": JSON.stringify({
+      message: JSON.parse(discoveryFixture("provider-crossref-retracted.json"))
+        .message.items[1],
+    }),
+  });
+  // The link of a preprint does not hide the retraction of the article.
+  await assertRetracted(
+    [retracted],
+    {},
+    {
+      ...CHATGPT_PAPER,
+      doi: "10.48550/arxiv.2305.00001",
+      publicationClass: "preprint_only",
+      urls: ["https://arxiv.org/abs/2305.00001"],
+      publicationEvidence: [
+        {
+          type: "preprint_record",
+          sourceName: "arXiv",
+          url: "https://arxiv.org/abs/2305.00001",
+          observedTitle: CHATGPT_PAPER.title,
+          supports: ["identity"],
+        },
+      ],
+    },
+  );
+
+  // The same record without a retraction is shown.
+  const shown = await verify([unmarked]);
+  assert.equal(shown.otherPeerReviewed.length, 2);
+  // Another paper with the same first words is not touched by the notice.
+  const other = await verify([
+    unmarked,
+    { ...notice, title: "Retraction Note: Students’ Acceptance of ChatGPT" },
+  ]);
+  assert.equal(other.otherPeerReviewed.length, 2);
+});
+
+test("an official page does not hide a retraction that an index reports", async () => {
+  const { html, ...page } = OFFICIAL_PAGES["neurips-main"];
+  const venue = {
+    venueName: page.venueName,
+    venueAcronym: page.venueAcronym,
+  };
+  const claim = {
+    ...claimedPaper(
+      page.title,
+      page.authors,
+      page.year,
+      page.venueName,
+      page.url,
+    ),
+    ...venue,
+  };
+  const verify = (retracted: boolean) =>
+    verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(result([claim])),
+      providerCandidates: [
+        {
+          provider: "openalex",
+          providerID: "W1",
+          title: page.title,
+          authors: page.authors,
+          year: page.year,
+          urls: ["https://openalex.org/W1"],
+          retracted,
+        },
+      ],
+      fetch: (async () =>
+        new Response(html, {
+          headers: { "content-type": "text/html" },
+        })) as typeof fetch,
+    });
+  const verified = await verify(false);
+  assert.equal(
+    [...verified.verifiedMain, ...verified.otherPeerReviewed].length,
+    1,
+  );
+  await assert.rejects(verify(true), /retracted, withdrawn or rejected/);
+});
+
+test("a paper counts as published only when an index could report a retraction", async () => {
+  const silent: DiscoveryProviderCandidate = {
+    provider: "dblp",
+    providerID: "journals/ihe/Strzelecki23",
+    title: CHATGPT_PAPER.title,
+    authors: ["Artur Strzelecki"],
+    year: 2023,
+    venueName: "Innovative Higher Education",
+    urls: ["https://dblp.org/rec/journals/ihe/Strzelecki23"],
+  };
+  const verify = async (answers: Parameters<typeof indexFetch>[0]) => {
+    const verified = await verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(result([CHATGPT_PAPER])),
+      providerCandidates: [silent],
+      fetch: indexFetch(answers).fetch,
+    });
+    return {
+      status: verified.otherPeerReviewed[0].publicationClass,
+      limitations: verified.limitations.join(" "),
+    };
+  };
+  assert.equal((await verify({})).status, "published_track_unknown");
+  const unanswered = await verify({
+    "crossref-search": 503,
+    "openalex-search": 429,
+  });
+  assert.equal(unanswered.status, "unverified");
+  assert.match(unanswered.limitations, /Crossref did not answer every request/);
+  assert.match(unanswered.limitations, /OpenAlex accepts no more requests/);
+});
+
+test("index lookups save the small daily search limit of OpenAlex", async () => {
+  const verify = async (
+    claim: Record<string, unknown>,
+    answers: Parameters<typeof indexFetch>[0],
+  ) => {
+    const index = indexFetch(answers);
+    const verified = await verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(result([claim])),
+      fetch: index.fetch,
+    }).catch(() => undefined);
+    return {
+      requests: index.requests,
+      status: verified?.otherPeerReviewed[0].publicationClass,
+    };
+  };
+  const [openAlexRecord] = JSON.parse(
+    discoveryFixture("provider-openalex-published.json"),
+  ).results;
+  const crossref = discoveryFixture("provider-crossref-published.json");
+
+  // The DOI names the record, so no search is needed.
+  assert.deepEqual(
+    await verify(
+      { ...ALPHAFOLD, doi: "10.1038/s41586-021-03819-2" },
+      { "openalex-doi": JSON.stringify(openAlexRecord) },
+    ),
+    { requests: ["openalex-doi"], status: "published_track_unknown" },
+  );
+  // Without a DOI, Crossref is searched first. ACM titles come in two parts.
+  for (const claim of [ALPHAFOLD, XGBOOST]) {
+    assert.deepEqual(await verify(claim, { "crossref-search": crossref }), {
+      requests: ["crossref-search"],
+      status: "published_track_unknown",
+    });
+  }
+  // Another venue name in Crossref: the DOI finds the record in OpenAlex.
+  const otherName = JSON.parse(crossref);
+  otherName.message.items[1]["container-title"] = ["Springer Nature Reprints"];
+  assert.deepEqual(
+    await verify(ALPHAFOLD, {
+      "crossref-search": JSON.stringify(otherName),
+      "openalex-doi": JSON.stringify(openAlexRecord),
+    }),
+    {
+      requests: ["crossref-search", "openalex-doi"],
+      status: "published_track_unknown",
+    },
+  );
+  // A Crossref record needs the same title, year and author.
+  const claimAs = (title: string, authors: string[], year: number) =>
+    claimedPaper(title, authors, year, "Nature", ALPHAFOLD.urls[0]);
+  for (const claim of [
+    claimAs(ALPHAFOLD.title.replace("AlphaFold", "X"), ["John Jumper"], 2021),
+    claimAs(ALPHAFOLD.title, ["John Jumper"], 2015),
+    claimAs(ALPHAFOLD.title, ["Ada Other"], 2021),
+  ]) {
+    assert.deepEqual(await verify(claim, { "crossref-search": crossref }), {
+      requests: ["crossref-search", "openalex-search"],
+      status: undefined,
+    });
+  }
+});
+
+/** Lets requests time out without waiting for them. */
+async function runWithFakeTime<T>(context: TestContext, run: () => Promise<T>) {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const started = Date.now();
+  let settled = false;
+  const pending = run().finally(() => {
+    settled = true;
+  });
+  pending.catch(() => undefined);
+  while (!settled) {
+    for (let turn = 0; turn < 20; turn++) await new Promise(setImmediate);
+    if (!settled) context.mock.timers.tick(500);
+  }
+  const seconds = (Date.now() - started) / 1_000;
+  context.mock.timers.reset();
+  return { seconds, outcome: await pending.catch((error: Error) => error) };
+}
+
+const TWELVE_PAPERS = Array.from({ length: 12 }, (_value, index) =>
+  claimedPaper(
+    `Distinct Paper ${"ABCDEFGHIJKL"[index]}${index}`,
+    [`Ann Author${index}`],
+    2023,
+    "Nature",
+    `https://www.nature.com/articles/${index}`,
+  ),
+);
+
+test("an index that refuses or hangs is not asked again in the same run", async (context) => {
+  for (const [answer, limit] of [
+    [429, 3],
+    ["hang", 30],
+  ] as const) {
+    const index = indexFetch({ "openalex-search": answer });
+    const { seconds, outcome } = await runWithFakeTime(context, () =>
+      verifyDiscoveryEvidenceLive({
+        discovery: parseDiscoveryResult(result(TWELVE_PAPERS)),
+        fetch: index.fetch,
+        deadline: Date.now() + 600_000,
+      }),
+    );
+    const count = (request: IndexRequest) =>
+      index.requests.filter((entry) => entry === request).length;
+    assert.equal(count("crossref-search"), 12);
+    assert.ok(count("openalex-search") <= 3, String(answer));
+    assert.ok(seconds <= limit, `${answer}: ${seconds} s`);
+    assert.match(
+      String(outcome),
+      /OpenAlex .*not all papers were checked there/,
+    );
+  }
+});
+
+test("the index lookups of one run share one time limit", async (context) => {
+  for (const [crossref, openAlex] of [
+    ["hang", "hang"],
+    ["slow", "hang"],
+    ["slow", "slow"],
+  ]) {
+    const index = indexFetch({
+      "crossref-search": crossref,
+      "openalex-search": openAlex,
+    });
+    const { seconds, outcome } = await runWithFakeTime(context, () =>
+      verifyDiscoveryEvidenceLive({
+        discovery: parseDiscoveryResult(result(TWELVE_PAPERS)),
+        fetch: index.fetch,
+        deadline: Date.now() + 600_000,
+      }),
+    );
+    assert.ok(seconds <= 32, `${crossref}, ${openAlex}: ${seconds} s`);
+    assert.match(String(outcome), /not all papers were checked/);
+  }
+});
+
+test("a slow Crossref leaves time for OpenAlex", async (context) => {
+  for (const answer of ["slow", "hang"]) {
+    const index = indexFetch({
+      "crossref-search": answer,
+      "openalex-search": discoveryFixture("provider-openalex-published.json"),
+    });
+    const { outcome } = await runWithFakeTime(context, () =>
+      verifyDiscoveryEvidenceLive({
+        discovery: parseDiscoveryResult(
+          result([...TWELVE_PAPERS.slice(0, 11), ALPHAFOLD]),
+        ),
+        fetch: index.fetch,
+        deadline: Date.now() + 600_000,
+      }),
+    );
+    assert.ok(!(outcome instanceof Error), String(outcome));
+    assert.equal(outcome.otherPeerReviewed[0].title, ALPHAFOLD.title);
+    assert.equal(
+      index.requests.filter((entry) => entry === "openalex-search").length,
+      12,
+    );
+  }
+});
+
+test("cancelling stops the index lookups", async () => {
+  const controller = new AbortController();
+  const index = indexFetch({ "crossref-search": "hang" });
+  const pending = verifyDiscoveryEvidenceLive({
+    discovery: parseDiscoveryResult(result(TWELVE_PAPERS)),
+    fetch: index.fetch,
+    signal: controller.signal,
+  });
+  while (!index.requests.length) await new Promise(setImmediate);
+  controller.abort(new Error("Cancelled by the user."));
+  await assert.rejects(pending, /Cancelled by the user/);
+  assert.ok(index.requests.length <= 3);
 });

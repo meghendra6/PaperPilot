@@ -439,6 +439,8 @@ export function deduplicateProviderCandidates(
         doi: existing.doi || candidate.doi,
         venueName: existing.venueName || candidate.venueName,
         urls: [...new Set([...existing.urls, ...candidate.urls])],
+        retracted:
+          existing.retracted || (candidate.retracted ?? existing.retracted),
       };
       continue;
     }

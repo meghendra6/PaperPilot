@@ -1,0 +1,57 @@
+{
+  "message": {
+    "items": [
+      {
+        "DOI": "10.1145/2939672.2939785",
+        "URL": "https://doi.org/10.1145/2939672.2939785",
+        "title": ["XGBoost"],
+        "subtitle": ["A Scalable Tree Boosting System"],
+        "published": {
+          "date-parts": [[2016, 8, 13]]
+        },
+        "container-title": [
+          "Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining"
+        ],
+        "author": [
+          {
+            "given": "Tianqi",
+            "family": "Chen"
+          },
+          {
+            "given": "Carlos",
+            "family": "Guestrin"
+          }
+        ]
+      },
+      {
+        "DOI": "10.1038/s41586-021-03819-2",
+        "URL": "https://doi.org/10.1038/s41586-021-03819-2",
+        "title": [
+          "Highly accurate protein structure prediction with AlphaFold"
+        ],
+        "published": {
+          "date-parts": [[2021, 7, 15]]
+        },
+        "container-title": ["Nature"],
+        "author": [
+          {
+            "given": "John",
+            "family": "Jumper"
+          },
+          {
+            "given": "Richard",
+            "family": "Evans"
+          },
+          {
+            "given": "Alexander",
+            "family": "Pritzel"
+          },
+          {
+            "given": "Tim",
+            "family": "Green"
+          }
+        ]
+      }
+    ]
+  }
+}

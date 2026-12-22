@@ -1,0 +1,35 @@
+{
+  "id": "https://openalex.org/W3010930696",
+  "title": "Hydroxychloroquine and azithromycin as a treatment of COVID-19: results of an open-label non-randomized clinical trial",
+  "publication_year": 2020,
+  "doi": "https://doi.org/10.1016/j.ijantimicag.2020.105949",
+  "is_retracted": true,
+  "authorships": [
+    {
+      "author": {
+        "display_name": "Philippe Gautret"
+      }
+    },
+    {
+      "author": {
+        "display_name": "Jean‐Christophe Lagier"
+      }
+    },
+    {
+      "author": {
+        "display_name": "Philippe Parola"
+      }
+    },
+    {
+      "author": {
+        "display_name": "Van Thuan Hoang"
+      }
+    }
+  ],
+  "primary_location": {
+    "landing_page_url": "https://doi.org/10.1016/j.ijantimicag.2020.105949",
+    "source": {
+      "display_name": "International Journal of Antimicrobial Agents"
+    }
+  }
+}

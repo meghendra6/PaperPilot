@@ -18,9 +18,12 @@ import {
 import {
   crossrefProvider,
   dblpProvider,
+  getCrossrefRecord,
+  getOpenAlexRecord,
   openAlexProvider,
   semanticScholarProvider,
 } from "../src/modules/discovery/providers/scholarly";
+import { deduplicateProviderCandidates } from "../src/modules/discovery/normalize";
 import {
   buildStructuredSeedQueries,
   searchCandidateProviders,
@@ -541,6 +544,96 @@ test("OpenAlex, DBLP, and Crossref fixtures normalize through their provider con
   assert.equal(dblp[0].authors[0], "Grace Author");
   assert.equal(crossref[0].doi, "10.1000/crossref");
   assert.equal(crossref[0].year, 2023);
+});
+
+test("Crossref and OpenAlex records report retractions, Semantic Scholar does not", async () => {
+  const answer = (name: string) =>
+    (async () => new Response(fixture(name), { status: 200 })) as typeof fetch;
+  const [notice, retracted] = await crossrefProvider.search("topic", {
+    fetch: answer("provider-crossref-retracted.json"),
+  });
+  assert.equal(notice.retracted, false);
+  assert.equal(retracted.retracted, true);
+  const [split] = await crossrefProvider.search("topic", {
+    fetch: answer("provider-crossref-published.json"),
+  });
+  assert.equal(split.retracted, false);
+  assert.equal(split.title, "XGBoost");
+  assert.equal(split.subtitle, "A Scalable Tree Boosting System");
+  const [record] = await getOpenAlexRecord(
+    "10.1016/j.ijantimicag.2020.105949",
+    answer("provider-openalex-by-doi.json"),
+  );
+  assert.equal(record.retracted, true);
+  assert.equal(record.doi, "10.1016/j.ijantimicag.2020.105949");
+  const [unknown] = await semanticScholarProvider.search("topic", {
+    fetch: answer("provider-semantic-scholar.json"),
+  });
+  assert.equal(unknown.retracted, undefined);
+});
+
+test("only a retraction, removal or withdrawal counts as retracted in Crossref", async () => {
+  const flags = await crossrefProvider.search("topic", {
+    fetch: (async () =>
+      new Response(
+        JSON.stringify({
+          message: {
+            items: [
+              ["erratum"],
+              ["expression_of_concern"],
+              ["partial_retraction"],
+              ["erratum", "withdrawal"],
+              ["removal"],
+            ].map((types, index) => ({
+              DOI: `10.1000/${index}`,
+              title: [`H<sub>2</sub>O &amp; <i>Example</i> ${index}`],
+              "updated-by": types.map((type) => ({ type })),
+            })),
+          },
+        }),
+        { status: 200 },
+      )) as typeof fetch,
+  });
+  assert.deepEqual(
+    flags.map((entry) => entry.retracted),
+    [false, false, false, true, true],
+  );
+  assert.equal(flags[0].title, "H2O & Example 0");
+});
+
+test("a DOI that an index does not know is no error", async () => {
+  const answer = (status: number) =>
+    (async () => new Response("{}", { status })) as typeof fetch;
+  assert.deepEqual(await getOpenAlexRecord("10.1000/none", answer(404)), []);
+  assert.deepEqual(await getCrossrefRecord("10.1000/none", answer(404)), []);
+  await assert.rejects(getOpenAlexRecord("10.1000/none", answer(429)), /429/);
+});
+
+test("merged candidates keep the retraction flag in any order", () => {
+  const candidate = (provider: string, retracted?: boolean) => ({
+    provider,
+    providerID: provider,
+    title: "Example Paper",
+    authors: ["Ada Author"],
+    year: 2024,
+    doi: "10.1000/example",
+    urls: [],
+    retracted,
+  });
+  for (const [flags, expected] of [
+    [[undefined, true], true],
+    [[true, false], true],
+    [[false, true], true],
+    [[undefined, false], false],
+    [[false, undefined], false],
+    [[undefined, undefined], undefined],
+  ] as const) {
+    const [merged, ...rest] = deduplicateProviderCandidates(
+      flags.map((flag, index) => candidate(`index-${index}`, flag)),
+    );
+    assert.deepEqual(rest, []);
+    assert.equal(merged.retracted, expected, String(flags));
+  }
 });
 
 test("a broken IJCAI page does not block the track check", async () => {
