@@ -12,6 +12,7 @@ import type { OutputOrigin } from "../src/modules/studio/outputProvenance";
 import {
   fitBackup,
   omittedHistoryNotice,
+  restoredHistoryNotice,
   parseDocumentBackup,
 } from "../src/modules/studio/backup";
 import type { StudioProjectContext } from "../src/modules/studio/projectBundle";
@@ -700,9 +701,54 @@ test("a backup keeps each current file and the newest history that fits", async 
     /current version of every file.*large\.docx \(3 versions before version 4\)/,
   );
   assert.equal(omittedHistoryNotice(undefined), "");
+
+  // The current versions alone do not fit, so the archived file is left out.
+  const active = structuredClone(manifest);
+  const left = fitBackup(active, 5_000);
+  assert.deepEqual(left, [
+    { documentID: small.id, name: "notes.md", versions: 2 },
+    { documentID: large.id, name: "large.docx", versions: 4, before: 5 },
+  ]);
+  assert.deepEqual(active.documents.map(revisions), [[5]]);
+  assert.match(
+    omittedHistoryNotice(left),
+    /every file that is not archived\. It leaves out these archived files: notes\.md\. It leaves out the oldest versions of large\.docx \(4 versions/,
+  );
+  assert.match(
+    restoredHistoryNotice(left),
+    /not complete\. It left out these archived files: notes\.md\..*Only the original project/,
+  );
+  assert.equal(restoredHistoryNotice(undefined), "");
   assert.throws(
-    () => fitBackup(structuredClone(manifest), 5_000),
-    /need 0\.1 MiB.*can hold 0 MiB.*Largest: large\.docx \(0\.0 MiB\), notes\.md/,
+    () => fitBackup(structuredClone(manifest), 3_000),
+    /need 0\.1 MiB.*can hold 0 MiB.*Largest: large\.docx \(0\.0 MiB\)\. Archive files/,
+  );
+});
+
+test("text that is deleted between autosaves stays in the history", async () => {
+  const { repository, wait } = fixture();
+  const doc = await repository.create("p", "draft.md", encode("Title"), "You");
+  const autosave = async (revision: number, text: string) => {
+    wait(5);
+    return repository.save(
+      "p",
+      doc.id,
+      revision,
+      encode(text),
+      "You",
+      "edit",
+      [],
+      true,
+    );
+  };
+  await autosave(1, "a".repeat(3000));
+  await autosave(2, "a".repeat(3100));
+  // Ordinary editing still replaces the previous autosave.
+  assert.deepEqual(revisions(await autosave(3, "a".repeat(2950))), [1, 4]);
+  assert.deepEqual(revisions(await autosave(4, "x")), [1, 4, 5]);
+  assert.equal(
+    (await repository.read("p", doc.id, 4)).base64,
+    encode("a".repeat(2950)),
   );
 });
 
@@ -723,6 +769,10 @@ test("a project whose history exceeds 96 MiB still exports and restores", async 
     { documentID: doc.id, name: "paper.docx", versions: 1, before: 2 },
   ]);
   const restored = await repository.restoreDocuments("copy", text);
+  assert.match(
+    restoredHistoryNotice(restored.omitted),
+    /paper\.docx \(1 version before version 2\)/,
+  );
   assert.deepEqual(revisions(restored.documents[0]), [2, 3, 4, 5]);
   assert.equal((await repository.read("copy", doc.id)).base64, bytes(5));
 

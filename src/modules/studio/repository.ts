@@ -231,14 +231,16 @@ export class StudioRepository {
   }
 
   /** The version that the next autosave may replace, if there is one. */
-  private replaceableAutosave(doc: StudioDocument) {
+  private replaceableAutosave(doc: StudioDocument, bytes: number) {
     const last = doc.versions.at(-1)!;
     if (!last.autosave) return undefined;
     const age = Date.parse(this.now()) - Date.parse(last.autosave);
     // A rename or an archive change after this version is an explicit action.
     return last.revision === doc.revision &&
       age >= 0 &&
-      age < AUTOSAVE_PERIOD_MS
+      age < AUTOSAVE_PERIOD_MS &&
+      // Text that was deleted, perhaps by accident, stays in the history.
+      last.bytes - bytes <= Math.max(200, last.bytes / 10)
       ? last
       : undefined;
   }
@@ -282,7 +284,9 @@ export class StudioRepository {
         );
       // Inserting a figure or table is an explicit action.
       const coalesce = autosave && !insertions.length;
-      const replaced = coalesce ? this.replaceableAutosave(doc) : undefined;
+      const replaced = coalesce
+        ? this.replaceableAutosave(doc, documentByteLength(base64))
+        : undefined;
       doc.revision += 1;
       const history = [
         ...(doc.versions.at(-1)?.insertions ?? []),
@@ -443,7 +447,7 @@ export class StudioRepository {
         revision: current.revision,
       };
       await this.publish(manifest);
-      return manifest;
+      return { ...manifest, omitted: backup.omitted };
     });
   }
 

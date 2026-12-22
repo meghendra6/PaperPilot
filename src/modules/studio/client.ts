@@ -214,7 +214,7 @@ backupInput.addEventListener("change", () => {
     if (!file) return;
     if (file.size > MAX_BACKUP_TEXT)
       throw new Error("Document backups must be at most 96 MiB.");
-    await request(
+    const { notice } = await request<{ notice: string }>(
       restoringProject ? "backup.project.restore" : "backup.restore",
       { text: await file.text() },
     );
@@ -222,9 +222,16 @@ backupInput.addEventListener("change", () => {
     active = undefined;
     await refresh();
     backupDialog.close();
-    status.textContent = restoringProject
-      ? "Project documents and conversation history restored. Historical research records are in imports/project-context…json; bind Zotero sources explicitly before using them as current evidence."
-      : "Document backup restored with original versions and archive state.";
+    status.textContent = [
+      restoringProject
+        ? "Project documents and conversation history restored. Historical research records are in imports/project-context…json; bind Zotero sources explicitly before using them as current evidence."
+        : notice
+          ? "Document backup restored with archive state."
+          : "Document backup restored with original versions and archive state.",
+      notice,
+    ]
+      .filter(Boolean)
+      .join(" ");
   })
     .catch(showError)
     .finally(() => {
@@ -1278,7 +1285,9 @@ async function openDocument(id: string, asSource = false) {
     await save();
     const result = await request<{ document: StudioDocument; base64: string }>(
       "read",
-      { id },
+      // What a user left in a document stays in its history. Otherwise the
+      // next autosave could replace it.
+      { id, keep: true },
     );
     destroyEditor();
     active = result.document;

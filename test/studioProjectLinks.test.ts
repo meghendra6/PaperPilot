@@ -230,3 +230,23 @@ test("a macOS file name matches a link typed with composed letters", () => {
     `![그림](../${encodeURIComponent("그림")}.png)`,
   );
 });
+
+test("a definition with escaped quotes or attributes still follows a rename", () => {
+  const draft = [
+    '[a]: figs/plot.png "The \\"best\\" run"',
+    "[b]: figs/plot.png {width=50%}",
+    "[c]: figs/plot.png 'One' {#fig .wide}",
+    "[d]: figs/plot.png was hard to read {sic}",
+  ].join("\n");
+  assert.equal(
+    rewriteProjectLinks(
+      draft,
+      "paper.md",
+      "paper.md",
+      "figs/plot.png",
+      "figs/final.png",
+      ["paper.md", "figs/plot.png"],
+    ),
+    draft.replace(/^(\[[abc]\]: figs\/)plot/gm, "$1final"),
+  );
+});

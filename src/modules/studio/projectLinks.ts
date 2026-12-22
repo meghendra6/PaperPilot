@@ -89,10 +89,11 @@ function links(name: string, text: string): Link[] {
       const raw = match[1] ?? match[2];
       add(match.index! + match[0].indexOf(raw), raw, "markdown");
     }
-    // A definition holds a destination and an optional title, nothing else.
+    // A definition holds a destination, an optional title and optional Pandoc
+    // attributes, nothing else.
     // "[^1]: Smith, A." is a footnote and "[P1]: I think" is prose.
     for (const match of mask.matchAll(
-      /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:\r?\n[ \t]*)?(?:<([^>\n]+)>|([^\s<]\S*))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$/gm,
+      /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:\r?\n[ \t]*)?(?:<([^>\n]+)>|([^\s<]\S*))(?:[ \t]+(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\((?:\\.|[^)\\\n])*\)))?(?:[ \t]*\{[^}\n]*\})?[ \t]*$/gm,
     )) {
       const raw = match[1] ?? match[2];
       const from = match[0].indexOf(raw, match[0].indexOf("]:") + 2);

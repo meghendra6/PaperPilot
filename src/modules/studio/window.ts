@@ -16,7 +16,7 @@ import { StudioProjectLifecycle } from "./projectLifecycle";
 import { quiescePersistedStudioProcesses } from "./nativeProcess";
 import { documentHash } from "./documentHash";
 import { wellFormedDocx } from "./docxPackage";
-import { omittedHistoryNotice } from "./backup";
+import { omittedHistoryNotice, restoredHistoryNotice } from "./backup";
 import { referencePassages } from "./referenceEvidence";
 import { openVerifiedResearchWorkspaceEvidence } from "../researchWorkspace/evidenceNavigation";
 import {
@@ -173,7 +173,12 @@ async function openStudioWindow(projectID: string) {
                     throw new Error(
                       "Restore into a new project without existing research records.",
                     );
-                  result = await assistant.restoreProjectBundle(payload.text);
+                  result = {
+                    notice: restoredHistoryNotice(
+                      (await assistant.restoreProjectBundle(payload.text))
+                        .omitted,
+                    ),
+                  };
                   break;
                 case "assets.pdf-worker":
                   result = (
@@ -198,10 +203,12 @@ async function openStudioWindow(projectID: string) {
                   break;
                 }
                 case "backup.restore":
-                  result = await files.restoreDocuments(
-                    projectID,
-                    payload.text,
-                  );
+                  result = {
+                    notice: restoredHistoryNotice(
+                      (await files.restoreDocuments(projectID, payload.text))
+                        .omitted,
+                    ),
+                  };
                   break;
                 case "compiler.build":
                   result = await compiler.build(
@@ -281,6 +288,7 @@ async function openStudioWindow(projectID: string) {
                     projectID,
                     payload.id,
                     payload.revision,
+                    payload.keep === true,
                   );
                   break;
                 case "create":

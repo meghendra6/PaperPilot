@@ -17,13 +17,16 @@ export interface StudioDocumentBackup {
   omitted?: OmittedHistory[];
 }
 
-/** Older versions of one document that did not fit the backup. */
+/** Versions of one document that did not fit the backup. */
 export interface OmittedHistory {
   documentID: string;
   name: string;
   versions: number;
-  /** The oldest version of the recent history that the backup holds. */
-  before: number;
+  /**
+   * The oldest version of the recent history that the backup holds. It is
+   * missing when the backup leaves out the whole archived document.
+   */
+  before?: number;
 }
 
 const utf8Bytes = (value: unknown) =>
@@ -31,8 +34,9 @@ const utf8Bytes = (value: unknown) =>
 
 /**
  * Drops the oldest versions from a catalog that is about to be exported, until
- * its files fit. The current version of every document always stays, and each
- * document keeps an unbroken recent history.
+ * its files fit. The current version of every document stays, and each document
+ * keeps an unbroken recent history. Only when the current versions alone do not
+ * fit are archived documents left out, starting with the oldest.
  */
 export function fitBackup(manifest: StudioManifest, limit: number) {
   const size = (version: StudioVersion) =>
@@ -59,9 +63,24 @@ export function fitBackup(manifest: StudioManifest, limit: number) {
       documents: manifest.documents.map((doc) => ({ ...doc, versions: [] })),
     });
   for (const version of kept) used += size(version);
+  const dropped = new Set<StudioDocument>();
+  const archived = manifest.documents
+    .filter((doc) => doc.archived && doc.id !== pointer?.documentID)
+    .sort(
+      (a, b) =>
+        Date.parse(a.versions.at(-1)!.savedAt) -
+        Date.parse(b.versions.at(-1)!.savedAt),
+    );
+  while (used > limit && archived.length) {
+    const doc = archived.shift()!;
+    dropped.add(doc);
+    kept.delete(doc.versions.at(-1)!);
+    used -= size(doc.versions.at(-1)!);
+  }
   if (used > limit) {
     const mebibytes = (bytes: number) => bytes / 1024 / 1024;
     const largest = manifest.documents
+      .filter((doc) => !dropped.has(doc))
       .map((doc) => ({ name: doc.name, bytes: doc.versions.at(-1)!.bytes }))
       .sort((a, b) => b.bytes - a.bytes)
       .slice(0, 3)
@@ -70,10 +89,11 @@ export function fitBackup(manifest: StudioManifest, limit: number) {
     const needed = Math.ceil(mebibytes(used * 0.75) * 10) / 10;
     const capacity = Math.floor(mebibytes(limit * 0.75) * 10) / 10;
     throw new Error(
-      `The current files need ${needed} MiB, but this backup can hold ${capacity} MiB. Largest: ${largest.join(", ")}. Export each file on its own instead.`,
+      `The current files need ${needed} MiB, but this backup can hold ${capacity} MiB. Largest: ${largest.join(", ")}. Archive files that the backup can leave out, or export each file on its own.`,
     );
   }
   const older = manifest.documents
+    .filter((doc) => !dropped.has(doc))
     .flatMap((doc) => {
       let time = Infinity;
       return doc.versions
@@ -95,28 +115,77 @@ export function fitBackup(manifest: StudioManifest, limit: number) {
     used += bytes;
     kept.add(version);
   }
-  return [...cut].map(([doc, before]): OmittedHistory => {
-    const total = doc.versions.length;
-    doc.versions = doc.versions.filter((version) => kept.has(version));
-    return {
+  manifest.documents = manifest.documents.filter((doc) => !dropped.has(doc));
+  return [
+    ...[...dropped].map((doc) => ({
       documentID: doc.id,
       name: doc.name,
-      versions: total - doc.versions.length,
-      before,
-    };
-  });
+      versions: doc.versions.length,
+    })),
+    ...[...cut].map(([doc, before]): OmittedHistory => {
+      const total = doc.versions.length;
+      doc.versions = doc.versions.filter((version) => kept.has(version));
+      return {
+        documentID: doc.id,
+        name: doc.name,
+        versions: total - doc.versions.length,
+        before,
+      };
+    }),
+  ];
+}
+
+function listOmitted(entries: OmittedHistory[]) {
+  const listed = entries
+    .slice(0, 5)
+    .map((entry) =>
+      entry.before === undefined
+        ? entry.name
+        : `${entry.name} (${entry.versions} ${entry.versions === 1 ? "version" : "versions"} before version ${entry.before})`,
+    );
+  if (entries.length > 5) listed.push(`${entries.length - 5} more files`);
+  return listed.join(", ");
+}
+
+/** Names whole archived files and older versions in separate sentences. */
+function omittedSentences(omitted: OmittedHistory[], leavesOut: string) {
+  const files = omitted.filter((entry) => entry.before === undefined);
+  const history = omitted.filter((entry) => entry.before !== undefined);
+  return [
+    ...(files.length
+      ? [`${leavesOut} these archived files: ${listOmitted(files)}.`]
+      : []),
+    ...(history.length
+      ? [`${leavesOut} the oldest versions of ${listOmitted(history)}.`]
+      : []),
+  ].join(" ");
 }
 
 export function omittedHistoryNotice(omitted: OmittedHistory[] = []) {
   if (!omitted.length) return "";
-  const listed = omitted
-    .slice(0, 5)
-    .map(
-      (entry) =>
-        `${entry.name} (${entry.versions} ${entry.versions === 1 ? "version" : "versions"} before version ${entry.before})`,
+  const files = omitted.some((entry) => entry.before === undefined);
+  return `The backup is saved, but not everything fits in 96 MiB. It has the current version of every file${files ? " that is not archived" : ""}. ${omittedSentences(omitted, "It leaves out")} They remain in this project, so keep the project if you need them.`;
+}
+
+/** What a restored backup lacks, for the user who may delete the original. */
+export function restoredHistoryNotice(omitted: OmittedHistory[] = []) {
+  if (!omitted.length) return "";
+  return `This backup was not complete. ${omittedSentences(omitted, "It left out")} Only the original project has them.`;
+}
+
+/** The list is informative, so an unreadable entry does not stop a restore. */
+function readOmitted(value: unknown): OmittedHistory[] | undefined {
+  const entries = (Array.isArray(value) ? value : [])
+    .slice(0, 10_000)
+    .filter(
+      (entry): entry is OmittedHistory =>
+        typeof entry?.name === "string" &&
+        entry.name.length <= 240 &&
+        typeof entry.documentID === "string" &&
+        Number.isSafeInteger(entry.versions) &&
+        (entry.before === undefined || Number.isSafeInteger(entry.before)),
     );
-  if (omitted.length > 5) listed.push(`${omitted.length - 5} more files`);
-  return `The backup is saved, but the full history does not fit in 96 MiB. It has the current version of every file. It leaves out the oldest versions of ${listed.join(", ")}. They remain in this project, so keep the project if you need them.`;
+  return entries.length ? entries : undefined;
 }
 
 export function parseDocumentBackup(text: string): StudioDocumentBackup {
@@ -145,5 +214,6 @@ export function parseDocumentBackup(text: string): StudioDocumentBackup {
     }
   if (Object.keys(data.blobs).some((id) => !expected.has(id)))
     throw new Error("The backup contains unreferenced blobs.");
+  data.omitted = readOmitted(data.omitted);
   return data;
 }
