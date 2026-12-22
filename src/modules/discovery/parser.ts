@@ -9,6 +9,7 @@ import {
   normalizeWhitespace,
   stripSpelledOrdinalSequences,
 } from "./normalize";
+import { hasRetractionMark } from "./retraction";
 import { extractJsonCandidates } from "../ai/jsonCandidates";
 import type {
   AgentSearchPlan,
@@ -624,9 +625,16 @@ function inferredNonMainClass(
   return undefined;
 }
 
-function hasDisqualifyingDecision(paper: DiscoveredPaper) {
-  return paper.publicationEvidence.some((entry) =>
-    /reject|withdraw|retract/.test(entry.observedDecision?.toLowerCase() || ""),
+/** Whether the paper is rejected, withdrawn or retracted. */
+export function isDisqualified(paper: DiscoveredPaper) {
+  return (
+    paper.publicationClass === "rejected_or_withdrawn" ||
+    hasRetractionMark(paper.title) ||
+    paper.publicationEvidence.some((entry) =>
+      /reject|withdraw|retract/.test(
+        entry.observedDecision?.toLowerCase() || "",
+      ),
+    )
   );
 }
 
@@ -675,7 +683,7 @@ export function isPrimaryLaneEligible(paper: DiscoveredPaper) {
     paper.evidenceConfidence === "high" &&
     hasQualifyingOfficialEvidence(paper) &&
     !inferredNonMainClass(paper) &&
-    !hasDisqualifyingDecision(paper) &&
+    !isDisqualified(paper) &&
     (venue.judgment === "leading" ||
       (venue.judgment === "plausibly_leading" && venue.confidence === "high"))
   );
@@ -842,9 +850,7 @@ function normalizeResult(
         publicationClass: nonMainClass || "published_track_unknown",
       };
     }
-    if (paper.publicationClass === "rejected_or_withdrawn") {
-      excluded.push({ title: paper.title, reason: "rejected_or_withdrawn" });
-    } else if (hasDisqualifyingDecision(paper)) {
+    if (isDisqualified(paper)) {
       excluded.push({ title: paper.title, reason: "rejected_or_withdrawn" });
     } else if (isPrimaryLaneEligible(paper)) {
       verifiedMain.push(paper);

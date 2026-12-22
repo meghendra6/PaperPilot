@@ -1,4 +1,5 @@
 import {
+  isDisqualified,
   parseDiscoveryResult,
   venueAliasesOverlap,
   venueAliasKeys,
@@ -16,6 +17,7 @@ import {
   inspectOfficialEvidenceURL,
 } from "./providers/officialEvidence";
 import { openAlexProvider } from "./providers/scholarly";
+import { marksTitleAsRetracted } from "./retraction";
 import {
   type DiscoveryFetch,
   withDiscoveryFetchTimeout,
@@ -267,22 +269,26 @@ function statedTrack(inspection: EvidenceInspection) {
   return nonMainTrack(`${field} ${inspection.url}`);
 }
 
+/** One pattern per spelling of the title, tolerant of punctuation and spaces. */
+function titlePatterns(title: string) {
+  return titleVariants(title).map(
+    (variant) =>
+      `(?<![\\p{L}\\p{N}])${variant
+        .split(" ")
+        .map(escapeRegExp)
+        .join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])`,
+  );
+}
+
 /**
  * Blanks every copy of the title with spaces, so offsets into the page stay
  * valid while the title's own words can no longer look like a track.
  */
 function maskTitle(page: string, title: string) {
-  return titleVariants(title).reduce(
-    (text, variant) =>
-      text.replace(
-        new RegExp(
-          `(?<![\\p{L}\\p{N}])${variant
-            .split(" ")
-            .map(escapeRegExp)
-            .join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])`,
-          "giu",
-        ),
-        (match) => " ".repeat(match.length),
+  return titlePatterns(title).reduce(
+    (text, pattern) =>
+      text.replace(new RegExp(pattern, "giu"), (match) =>
+        " ".repeat(match.length),
       ),
     page,
   );
@@ -344,7 +350,7 @@ function inferEntryBoundTrack(params: {
   const beforeTitle = page.slice(entryStart, index);
   const afterTitle = page
     .slice(index, entryStart + params.entryContext.length)
-    .split(/(?<!extended )\babstract\b/i)[0];
+    .split(ABSTRACT_HEADING)[0];
   const local = inferTrack(`${beforeTitle} ${afterTitle}`, url);
   if (local?.main === false) return local;
   const titleLabels = titleTrackLabels(params.title);
@@ -393,22 +399,57 @@ function inferEntryBoundTrack(params: {
   return undefined;
 }
 
-function inferDecision(page: string) {
+const RETRACTED = "Retracted or withdrawn";
+
+/** Whether the page that the agent cites for a paper marks it as retracted. */
+function isRetractedOnPage(
+  paper: DiscoveryResult["verifiedMain"][number],
+  inspection: EvidenceInspection,
+) {
+  const { pageTitle = "", searchableText, sourceFamily } = inspection;
+  if (
+    inspection.hasRetractionNotice &&
+    pageMatchesPaperTitle(pageTitle, paper.title)
+  ) {
+    return true;
+  }
+  // Any user can write in an OpenReview forum, but not in its title.
+  const page =
+    sourceFamily === "openreview"
+      ? pageTitle
+      : `${pageTitle} | ${searchableText}`;
+  return titlePatterns(paper.title).some((pattern) =>
+    marksTitleAsRetracted(page, pattern),
+  );
+}
+
+const ABSTRACT_HEADING = /(?<!extended )\babstract\b/i;
+
+function inferDecision(context: string, titleOffset: number) {
   // The identity window holds the paper's own title and abstract, where
   // "rejection" or "withdrawal" is often the subject (rejection sampling,
-  // learning to reject). Only an explicit status label or retraction notice
-  // counts as a negative decision.
+  // learning to reject, studies of retracted papers). Only an explicit status
+  // label or retraction notice counts as a negative decision. In the abstract
+  // only a sentence that starts with "This paper has been ..." is a notice.
+  const lead = context.slice(0, titleOffset);
+  const [entry] = context.slice(titleOffset).split(ABSTRACT_HEADING);
+  const beforeAbstract = lead + entry;
   if (
     /\b(?:decision|status)\s*[:\u2013\u2014-]\s*(?:reject(?:ed|ion)?|withdrawn?|retracted?)\b/i.test(
-      page,
+      beforeAbstract,
     ) ||
     /\b(?:this|the) (?:paper|article|work) (?:has been|was|is) (?:retracted|withdrawn)\b/i.test(
-      page,
+      beforeAbstract,
+    ) ||
+    /(?:^abstract\W*|[.!?] )this (?:paper|article|work) (?:has been|was|is) (?:retracted|withdrawn)\b/i.test(
+      context.slice(beforeAbstract.length),
     )
   ) {
     return { label: "Rejected or withdrawn", accepted: false };
   }
-  if (/\b(accept(?:ed|ance)?|published|archival proceedings)\b/i.test(page)) {
+  if (
+    /\b(accept(?:ed|ance)?|published|archival proceedings)\b/i.test(context)
+  ) {
     return { label: "Accepted or published", accepted: true };
   }
   return undefined;
@@ -1054,6 +1095,24 @@ export function reconstructOfficialEvidence(
   const page = [inspection.pageTitle, inspection.searchableText]
     .filter(Boolean)
     .join(" ");
+  const source = {
+    sourceName:
+      inspection.sourceFamily === "generic-official-web"
+        ? `Official source (${inspection.hostname})`
+        : inspection.sourceFamily,
+    url: inspection.url,
+    observedTitle: paper.title,
+    checkedAt: inspection.checkedAt,
+  };
+  // A page can always speak against its paper: a wrong rejection hides one
+  // paper, but a missed one would present a retracted paper as published.
+  const rejection = (observedDecision: string): PublicationEvidence => ({
+    ...source,
+    type: inferEvidenceType(inspection) || "official_decision",
+    observedDecision,
+    supports: ["identity"],
+  });
+  if (isRetractedOnPage(paper, inspection)) return rejection(RETRACTED);
   let identity: ReturnType<typeof paperIdentityContext>;
   if (inspection.registrarIdentity) {
     if (!registrarIdentityConfirms(paper, inspection.registrarIdentity)) {
@@ -1081,6 +1140,18 @@ export function reconstructOfficialEvidence(
     );
     if (!identity) return undefined;
   }
+  // identity is only absent on the registrar path, which is openreview-only,
+  // so the non-openreview branches below always see a resolved context.
+  const context = identity?.context ?? "";
+  const decision =
+    inspection.sourceFamily === "openreview"
+      ? options.openReviewStatus?.decision
+      : inferDecision(
+          context,
+          Math.min(identity?.index ?? 0, ENTRY_LEAD_CHARS),
+        );
+  if (inspection.sourceFamily !== "openreview" && decision?.accepted === false)
+    return rejection(decision.label);
   const statusClaims =
     inspection.sourceFamily === "openreview"
       ? options.openReviewStatus &&
@@ -1126,9 +1197,6 @@ export function reconstructOfficialEvidence(
     // decision surface and remains ambiguous.
     return undefined;
   }
-  // identity is only absent on the registrar path, which is openreview-only,
-  // so the non-openreview branches below always see a resolved context.
-  const context = identity?.context ?? "";
   const openReviewStatus =
     inspection.sourceFamily === "openreview"
       ? options.openReviewStatus
@@ -1145,10 +1213,6 @@ export function reconstructOfficialEvidence(
             title: paper.title,
             url: inspection.url,
           });
-  const decision =
-    inspection.sourceFamily === "openreview"
-      ? openReviewStatus?.decision
-      : inferDecision(context);
   const supports: PublicationEvidence["supports"] = ["identity"];
   if (
     decision?.accepted ||
@@ -1174,13 +1238,8 @@ export function reconstructOfficialEvidence(
     supports.push("reviews_available");
   }
   return {
+    ...source,
     type,
-    sourceName:
-      inspection.sourceFamily === "generic-official-web"
-        ? `Official source (${inspection.hostname})`
-        : inspection.sourceFamily,
-    url: inspection.url,
-    observedTitle: paper.title,
     observedVenue: venue,
     observedTrack: resolvedTrack?.label,
     observedDecision:
@@ -1188,7 +1247,6 @@ export function reconstructOfficialEvidence(
       (type === "official_program" && resolvedTrack?.main === true
         ? "Listed in official program"
         : undefined),
-    checkedAt: inspection.checkedAt,
     supports,
   };
 }
@@ -1513,11 +1571,12 @@ export async function verifyDiscoveryEvidenceLive(params: {
       publicationEvidence: isNovelty
         ? paper.publicationClass === "under_review_or_submission"
           ? [...reconstructed, ...providerEvidence]
-          : boundProviderURLs.length
-            ? providerEvidence.filter((entry) =>
-                boundProviderURLs.includes(entry.url),
-              )
-            : []
+          : [
+              ...reconstructed.filter(
+                (entry) => entry.observedDecision === RETRACTED,
+              ),
+              ...providerEvidence,
+            ]
         : reconstructed.length
           ? reconstructed
           : [],
@@ -1639,6 +1698,25 @@ export async function verifyDiscoveryEvidenceLive(params: {
       ]),
     ],
   };
+  const listTitles = (values: string[]) => {
+    const titles = [...new Set(values)];
+    const names = titles.slice(0, 5).map((title) => `“${title}”`);
+    const rest =
+      titles.length > names.length
+        ? ` and ${titles.length - names.length} more`
+        : "";
+    return `${names.join(", ")}${rest}.`;
+  };
+  const disqualified = checkedPapers
+    .filter(isDisqualified)
+    .map((paper) => paper.title);
+  const notices = [
+    ...(disqualified.length
+      ? [
+          `Not shown, because they were retracted, withdrawn or rejected: ${listTitles(disqualified)}`,
+        ]
+      : []),
+  ];
   try {
     const verified = parseDiscoveryResult(JSON.stringify(verifiedPayload), {
       allowReviewLinks: true,
@@ -1650,14 +1728,16 @@ export async function verifyDiscoveryEvidenceLive(params: {
           entry.reason === "unsupported_claim" &&
           allPapers.some((paper) => paper.title === entry.title),
       )
-      .map((entry) => `“${entry.title}”`);
-    if (!omitted.length) return verified;
-    const names = omitted.slice(0, 5).join(", ");
-    const rest = omitted.length > 5 ? ` and ${omitted.length - 5} more` : "";
-    const notice = `Not shown, because they could not be confirmed on an official page or in a bibliographic index: ${names}${rest}.`;
+      .map((entry) => entry.title);
+    if (omitted.length) {
+      notices.unshift(
+        `Not shown, because they could not be confirmed on an official page or in a bibliographic index: ${listTitles(omitted)}`,
+      );
+    }
+    if (!notices.length) return verified;
     return {
       ...verified,
-      limitations: [notice, ...verified.limitations].slice(0, 12),
+      limitations: [...notices, ...verified.limitations].slice(0, 12),
     };
   } catch {
     // The payload is this verifier's own JSON, so a parse failure means no
@@ -1665,6 +1745,7 @@ export async function verifyDiscoveryEvidenceLive(params: {
     throw new Error(
       [
         "No paper could be verified against official sources, so the discovery result did not include any usable papers.",
+        ...notices,
         ...failures.slice(0, 2),
       ].join(" "),
     );

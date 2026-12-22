@@ -4534,3 +4534,89 @@ test("an index cannot overrule what OpenReview says about its submission", async
     );
   }
 });
+
+test("a retracted ACL paper is not shown, and the user is told", async () => {
+  const page = OFFICIAL_PAGES["acl-retracted"];
+  const withoutMark = page.html.split("[RETRACTED] ").join("");
+  const box = "<b>This paper has been retracted.</b>";
+  assert.ok(withoutMark.includes(box));
+  for (const html of [
+    page.html,
+    page.html.replace(box, ""),
+    withoutMark,
+    withoutMark.replace(
+      box,
+      '<b>This paper has been <a href="/faq/#removal">removed</a>.</b>',
+    ),
+    withoutMark
+      .replace(box, "")
+      .split(page.title)
+      .join(`${page.title} (Retracted)`),
+  ]) {
+    await assert.rejects(
+      verifyOfficialPage("acl-retracted", { html }),
+      /Not shown, because they were retracted, withdrawn or rejected: “Prosodic segmentation for parsing spoken dialogue”/,
+    );
+  }
+  // The same page is a good one when it carries neither mark nor box.
+  const verified = await verifyOfficialPage("acl-retracted", {
+    html: withoutMark.replace(box, ""),
+  });
+  assert.equal(verified.verifiedMain[0]?.title, page.title);
+});
+
+test("a paper about retractions is not a retracted paper", async () => {
+  const page = OFFICIAL_PAGES["acl-main-demonstration-title"];
+  for (const title of [
+    "Retracted Papers in Natural Language Processing",
+    "Retraction: The Other Face of Research Collaboration",
+    "Why Was This Paper Retracted? A Corpus Study",
+    "Citing Work after It Was Retracted",
+  ]) {
+    const verified = await verifyOfficialPage("acl-main-demonstration-title", {
+      title,
+      html: page.html
+        .split(page.title)
+        .join(title)
+        .replace(
+          "In-context learning is",
+          "We study papers that were retracted. The paper was retracted in half of the cases. In-context learning is",
+        ),
+    });
+    assert.equal(verified.verifiedMain[0]?.title, title);
+  }
+});
+
+test("a mark in the title that the agent reports excludes the paper", () => {
+  const titles = [
+    "[RETRACTED] Example Paper",
+    "RETRACTED ARTICLE: Example Paper",
+    "WITHDRAWN: Example Paper",
+    "Example Paper (Retracted)",
+    "Example Paper - RETRACTED",
+    "Retraction Note: Example Paper",
+    "Retraction notice to “Example Paper”",
+  ];
+  const parsed = parseDiscoveryResult(
+    result([
+      paper(),
+      ...titles.map((title, index) =>
+        paper({
+          title,
+          candidateID: `retracted-${index}`,
+          year: 2000 + 3 * index,
+        }),
+      ),
+    ]),
+  );
+  assert.deepEqual(
+    [...parsed.verifiedMain, ...parsed.otherPeerReviewed].map(
+      ({ title }) => title,
+    ),
+    ["Verified Paper"],
+  );
+  assert.deepEqual(
+    parsed.excluded.map(({ reason }) => reason),
+    titles.map(() => "rejected_or_withdrawn"),
+  );
+});
