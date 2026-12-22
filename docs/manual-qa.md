@@ -1291,6 +1291,8 @@ Additional Studio checks:
   fields from multiple files, repeat and reorder sources, then refresh with APA
   and Vancouver. Reopen/export and verify fields and bibliography sources in Word.
   Numeric text snapshots remain independent of the Word-field workflow.
+- Save a file as DOCX in macOS TextEdit, import it, type a sentence, save, export
+  and open the result in Word. The original text and the sentence must be there.
 
 Additional browser evidence on 2026-10-22: local Typst 0.15.1, Tectonic 0.17.0 and
 MyST 1.11.0 produced PDFs from saved Studio sources. Bundled PDF.js rendered two

@@ -1,7 +1,13 @@
 import { academicDraft } from "./academicDraft";
 import { SuperDoc, DOCX } from "@paperpilot/studio-editor";
 import { isCommentMutation } from "./docxEvents";
-import { closeBlankNote, isOpenNoteBlank, onNoteEdit } from "./docxNotes";
+import {
+  closeBlankNote,
+  isBlank,
+  isOpenNoteBlank,
+  onNoteEdit,
+} from "./docxNotes";
+import { hasContent, openableDocx, writeDocx } from "./docxPackage";
 import { docxStructure } from "./docxStructure";
 import type {
   StudioDocument,
@@ -1165,6 +1171,7 @@ function destroyEditor() {
 
 async function mountDocx(bytes?: Uint8Array<ArrayBufferLike>) {
   const owner = generation;
+  let importError: unknown;
   return new Promise<void>((resolve, reject) => {
     const deadline = window.setTimeout(
       () =>
@@ -1191,15 +1198,35 @@ async function mountDocx(bytes?: Uint8Array<ArrayBufferLike>) {
         },
       },
       document: bytes
-        ? new Blob([bytes as BlobPart], { type: DOCX })
+        ? new Blob([openableDocx(bytes) as BlobPart], { type: DOCX })
         : undefined,
       telemetry: { enabled: false },
       user: { id: "paperpilot-local", name: "You" },
       contained: true,
       zoom: { mode: "fit-width" },
+      onEditorBeforeCreate: ({ editor: created }) => {
+        // SuperDoc starts to report exceptions only after the import.
+        created.on("exception", ({ error }: { error: unknown }) => {
+          importError ??= error;
+        });
+      },
       onReady: () => {
         clearTimeout(deadline);
         if (owner !== generation) return;
+        if (
+          importError &&
+          isBlank(editor?.activeEditor) &&
+          bytes &&
+          hasContent(bytes)
+        ) {
+          destroyEditor();
+          reject(
+            new Error(
+              "This Word document could not be opened. The saved file is unchanged. Save it again as DOCX in Word, then import the new file.",
+            ),
+          );
+          return;
+        }
         ready = true;
         onNoteEdit(editor?.activeEditor, changed);
         if (structure.element.open) {
@@ -1420,15 +1447,7 @@ async function openDocument(id: string, asSource = false) {
 }
 
 async function currentBytes() {
-  if (editor) {
-    const blob = await editor.export({
-      exportType: ["docx"],
-      triggerDownload: false,
-    });
-    if (!(blob instanceof Blob))
-      throw new Error("The editor did not produce a DOCX file.");
-    return toBase64(new Uint8Array(await blob.arrayBuffer()));
-  }
+  if (editor) return toBase64(await writeDocx(editor));
   if (textEditor) return toBase64(new TextEncoder().encode(textEditor.text()));
   throw new Error("This document cannot be edited here.");
 }

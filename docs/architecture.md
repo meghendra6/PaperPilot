@@ -101,6 +101,11 @@ come from the parser rather than line breaks inside quoted cells. JSONL retains
 empty objects.
 The pinned editor build patch preserves both endnote export and the link button's
 accessible name across normal and headless selection updates.
+`docxPackage.ts` stands between stored DOCX bytes and SuperDoc. Before opening, it
+adds the styles and relationships parts that SuperDoc needs for writing when a
+generator such as macOS TextEdit left them out. When SuperDoc cannot write a
+document, it returns the opened file without an error; `writeDocx` rejects that
+result, so the edits stay marked unsaved and no revision is stored.
 
 `StudioAIService` owns project conversation records, captured context revisions,
 review decisions and cancellation. Archive summaries carry first and last turn
