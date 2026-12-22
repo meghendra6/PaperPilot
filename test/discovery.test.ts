@@ -4352,3 +4352,61 @@ test("main claims that fail the track check are not dropped by the lane limit", 
   assert.equal(verified.otherPeerReviewed.length, 10);
   assert.deepEqual(verified.excluded, []);
 });
+
+test("a link's query supplies no track, year or DOI", async () => {
+  const query = "?ref=aclanthology.org/2023.acl-long.1/";
+  const workshop = await verifyOfficialPage("acl-workshop-oral-title", {
+    url: OFFICIAL_PAGES["acl-workshop-oral-title"].url + query,
+  });
+  assert.deepEqual(workshop.verifiedMain, []);
+  assert.equal(
+    workshop.otherPeerReviewed[0].publicationClass,
+    "verified_workshop",
+  );
+  const datasets = await verifyOfficialPage("neurips-datasets-track", {
+    url: OFFICIAL_PAGES["neurips-datasets-track"].url + query,
+  });
+  assert.deepEqual(datasets.verifiedMain, []);
+
+  const { url } = OFFICIAL_PAGES["jmlr-article"];
+  const sameYear = await verifyOfficialPage("jmlr-article", {
+    url: `${url}?from=search`,
+  });
+  assert.equal(sameYear.otherPeerReviewed.length, 1);
+  await assert.rejects(
+    verifyOfficialPage("jmlr-article", { url: `${url}?y=1999`, year: 1999 }),
+    /usable papers/i,
+  );
+});
+
+test("a track label in a program's title keeps the paper out of the main lane", async () => {
+  const verify = (title: string) =>
+    verifyOfficialPage("neurips-main", {
+      url: "https://iscaconf.org/isca2023/program/",
+      title,
+      authors: ["Ann Author", "Bob Writer"],
+      year: 2023,
+      venueName: "International Symposium on Computer Architecture",
+      venueAcronym: "ISCA",
+      html: `<title>ISCA 2023 Main Program</title><body>ISCA 2023 Main Program. International Symposium on Computer Architecture 2023. Session 3B: Memory systems. ${title}. Ann Author, Bob Writer. Session 4: Other</body>`,
+    });
+  for (const title of [
+    "Fast Cache Simulation (Demo)",
+    "Fast Cache Simulation (Extended Abstract)",
+    "[Demo] Fast Cache Simulation",
+    "Fast Cache Simulation: Workshop Overview",
+    "Fast Cache Simulation - Demo Paper",
+    "Tutorial: Fast Cache Simulation",
+  ]) {
+    await assert.rejects(verify(title), /usable papers/i, title);
+  }
+  // Here the words belong to the subject of the paper.
+  for (const title of [
+    "Fast Cache Simulation for Servers",
+    "Learning Cache Policies from Demonstrations",
+    "Caching in Industry: A Decade of Lessons from Large Fleets",
+  ]) {
+    const verified = await verify(title);
+    assert.equal(verified.verifiedMain[0]?.title, title);
+  }
+});

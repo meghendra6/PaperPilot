@@ -44,9 +44,10 @@ const NON_MAIN_TRACKS = [
 ] as const;
 
 // Main-conference volumes: `-long`/`-short`, and `-main` (EMNLP 2020-2024,
-// ACL 2020, NAACL 2021, EACL, AACL, COLING, LREC-COLING).
+// ACL 2020, NAACL 2021, EACL, AACL, COLING, LREC-COLING). The patterns start at
+// the host, because anyone can write another paper's ID into a link's query.
 const ACL_ANTHOLOGY_MAIN_VOLUME =
-  /aclanthology\.org\/(?:\d{4}\.)?(?:acl|emnlp|naacl|eacl|aacl|coling|lrec)-(?:long|short|main)\./i;
+  /^https:\/\/(?:www\.)?aclanthology\.org\/(?:\d{4}\.)?(?:acl|emnlp|naacl|eacl|aacl|coling|lrec)-(?:long|short|main)\./i;
 const ACL_ANTHOLOGY_CONFERENCES = new Set([
   "acl",
   "naacl",
@@ -72,10 +73,12 @@ const LEGACY_ACL_ANTHOLOGY_EVENTS: Record<string, string> = {
 /** The conference series an ACL Anthology paper URL belongs to, if known. */
 function aclAnthologyEvent(url: string) {
   const modern = url.match(
-    /aclanthology\.org\/\d{4}\.(?:findings-)?([a-z]+)[-.]/i,
+    /^https:\/\/(?:www\.)?aclanthology\.org\/\d{4}\.(?:findings-)?([a-z]+)[-.]/i,
   );
   if (modern) return modern[1].toLowerCase();
-  const legacy = url.match(/aclanthology\.org\/([A-Z])\d{2}-\d/);
+  const legacy = url.match(
+    /^https:\/\/(?:www\.)?aclanthology\.org\/([A-Z])\d{2}-\d/,
+  );
   return legacy ? LEGACY_ACL_ANTHOLOGY_EVENTS[legacy[1]] : undefined;
 }
 
@@ -301,6 +304,29 @@ function titleMatches(page: string, title: string) {
   ];
 }
 
+/**
+ * Track labels that a program prints as part of the title. "(Demo)" states the
+ * track. A short part such as "Tutorial: ..." or "...: Workshop Overview" can
+ * also be a subtitle, so it only speaks against the main track.
+ */
+function titleTrackLabels(title: string) {
+  const isShort = (part: string) => part.trim().split(/\s+/).length <= 3;
+  const bracketed = [...title.matchAll(/[([]([^)\]]*)[)\]]/g)].map(
+    ([, part]) => part,
+  );
+  const parts = title.split(/\s*[:\u2014]\s*|\s+[\u2013-]\s+/);
+  return {
+    stated: bracketed.filter(isShort).map(nonMainTrack).find(Boolean),
+    possible:
+      parts.length > 1 &&
+      [parts[0], parts[parts.length - 1]]
+        .filter(isShort)
+        .some((part) =>
+          NON_MAIN_TRACKS.some(([pattern]) => part.search(pattern) === 0),
+        ),
+  };
+}
+
 function inferEntryBoundTrack(params: {
   page: string;
   entryContext: string;
@@ -321,6 +347,8 @@ function inferEntryBoundTrack(params: {
     .split(/(?<!extended )\babstract\b/i)[0];
   const local = inferTrack(`${beforeTitle} ${afterTitle}`, url);
   if (local?.main === false) return local;
+  const titleLabels = titleTrackLabels(params.title);
+  if (titleLabels.stated) return titleLabels.stated;
 
   const explicitEntryTrack =
     /\b(?:track|category|program(?:me)? entry)\s*[:—-]\s*(?:main(?: conference)?|research|technical)(?: track| program(?:me)?)?\b/i.test(
@@ -352,6 +380,7 @@ function inferEntryBoundTrack(params: {
   if (
     nearestSession &&
     headerMain &&
+    !titleLabels.possible &&
     scoped?.main === true &&
     nearestScopeIndex >= 0 &&
     nearestSessionIndex > nearestScopeIndex &&
@@ -1015,10 +1044,12 @@ export function reconstructOfficialEvidence(
     ) {
       return undefined;
     }
+    // A year or DOI in the query is the link's own text, not the site's.
+    const [address] = inspection.url.split("?");
     identity = paperIdentityContext(
-      `${page} ${inspection.url}`,
+      `${page} ${address}`,
       paper,
-      `${inspection.pageTitle || ""} ${inspection.url}`,
+      `${inspection.pageTitle || ""} ${address}`,
     );
     if (!identity) return undefined;
   }

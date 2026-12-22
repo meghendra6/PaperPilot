@@ -76,7 +76,8 @@ language; existing Zotero notes and verbatim source material remain unchanged.
   - venue identity must agree across the bounded plan, candidate metadata, leading-venue assessment, and inspected publication page
   - an open-world generic source must prove venue-owned program/proceedings authority; an arbitrary public author, lab, or project page is not official evidence
   - generic venue sites require a corroborating link from a successfully reconstructed known publisher/proceedings source; a venue-looking hostname is not ownership proof
-  - track wording must be bound to the target paper's structured entry or a recognized official source; nearby rows, the title, the abstract and a URL built from the title cannot supply any track status
+  - track wording must be bound to the target paper's structured entry or a recognized official source; nearby rows, the abstract, a URL built from the title and the query of a link cannot supply any track status
+  - a track label that a program prints with the title, such as `(Demo)`, `Tutorial: ...` or `...: Workshop Overview`, keeps the paper out of `verifiedMain`; no title can support the main track
   - ACL Anthology pages are judged only by the volume ID and the page's `Volume` field, NeurIPS, ICLR and IJCAI proceedings pages only by their track field; NeurIPS volumes 1-34 state no track and count as main conference
   - oral, poster and spotlight count as main track only in an official OpenReview decision
   - live verification reconstructs identity, venue, track, decision, and review support from the inspected page; agent-supplied evidence claims are never retained on their own
