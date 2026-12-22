@@ -375,8 +375,13 @@ function arrayRecords(value: unknown) {
  */
 function claimDoubt(claim: UnknownRecord) {
   // Also set without the model's own label, when a quote against the claim was
-  // found. Ledgers saved up to 1.0.3 have only this status.
-  if (claim.verificationStatus === "conflicting") return "conflicting";
+  // found. Ledgers saved up to 1.0.3 have only this status, and a quote against
+  // the claim that was not found is their only trace of the model's doubt.
+  if (
+    claim.verificationStatus === "conflicting" ||
+    (!claim.modelStatus && arrayRecords(claim.contradictions).length)
+  )
+    return "conflicting";
   switch (claim.modelStatus) {
     case "conflicting":
     case "unverified":

@@ -1,6 +1,9 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { SaveCoordinator } from "../src/modules/studio/saveCoordinator";
+import {
+  SaveCoordinator,
+  removedCharacters,
+} from "../src/modules/studio/saveCoordinator";
 
 test("concurrent save and navigation waiters share a drain, including edits made during a write", async () => {
   let revision = 1;
@@ -141,4 +144,17 @@ test("a save counts as an autosave only while no action of the user waits for it
   revision = 6;
   await finish(coordinator.save(true, true));
   assert.deepEqual(kinds.slice(3), ["autosave", "requested", "autosave"]);
+});
+
+test("replaced text is counted, although the document keeps its length", () => {
+  const section = "The section that the user wrote. ".repeat(20);
+  const before = `Intro. ${section}End.`;
+  const pasted = "x".repeat(section.length);
+  assert.equal(removedCharacters(before, `Intro. ${pasted}End.`), 660);
+  assert.equal(removedCharacters(before, "Intro. End."), 660);
+  assert.equal(removedCharacters(before, before), 0);
+  assert.equal(removedCharacters(before, `${before} More.`), 0);
+  assert.equal(removedCharacters("aaa", "aa"), 1);
+  assert.equal(removedCharacters("", before), 0);
+  assert.equal(removedCharacters(before, ""), before.length);
 });

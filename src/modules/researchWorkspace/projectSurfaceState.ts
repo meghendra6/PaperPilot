@@ -103,12 +103,13 @@ export function captureSurfaceState(
     dirty: controls
       .filter(
         (entry) =>
-          entry.node.dataset.dirty === "true" &&
+          Boolean(entry.node.dataset.dirty) &&
           (entry.node as HTMLInputElement).type !== "file",
       )
       .map((entry) => ({
         key: entry.key,
         index: entry.index,
+        mark: entry.node.dataset.dirty,
         toggle: isToggle(entry.node),
         value: (entry.node as HTMLInputElement).value,
         checked: Boolean((entry.node as HTMLInputElement).checked),
@@ -169,7 +170,7 @@ export function restoreSurfaceState(
       if (node.value === entry.value) continue;
       node.value = entry.value;
     }
-    node.dataset.dirty = "true";
+    node.dataset.dirty = entry.mark;
     openEnclosingDetails(node);
   }
   if (!state.focusWasInPanels) return;

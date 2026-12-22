@@ -231,9 +231,9 @@ const translations: Record<string, readonly [string, string]> = {
   "Addressed by paper": ["논문에서 다룬 정도", "论文涉及程度"],
   "Discovery map": ["선행 연구 지도", "先前研究图谱"],
   "Prior work": ["선행 연구", "先前研究"],
-  "Prior work was not searched.": [
-    "선행 연구를 검색하지 않았습니다.",
-    "未搜索先前研究。",
+  "No prior-work search was run for the current research question.": [
+    "현재 연구 질문으로 선행 연구를 검색하지 않았습니다.",
+    "未针对当前研究问题搜索先前研究。",
   ],
   "A prior-work search was tried but gave no verified result.": [
     "선행 연구 검색을 시도했지만 검증된 결과를 얻지 못했습니다.",
@@ -535,7 +535,7 @@ export function describePriorWorkGap(
   return {
     statement: t(
       gap === "not_searched"
-        ? "Prior work was not searched."
+        ? "No prior-work search was run for the current research question."
         : "A prior-work search was tried but gave no verified result.",
     ),
     consequence: t(

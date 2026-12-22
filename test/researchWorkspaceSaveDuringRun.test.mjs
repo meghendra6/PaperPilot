@@ -536,6 +536,9 @@ test("a warning about the running analysis goes away with that run", async (t) =
   view.enter("Inclusion criteria, one per line", "Adults");
   await view.press("Save screening protocol");
   assert.match(view.status(), /^warning: Screening protocol saved\./);
+  // A refused action was refused only because of the run.
+  await view.press("Open analysis tools");
+  assert.match(view.status(), /^error: Finish or cancel the active project/);
   const ended = view.runEnded();
   engine.fail("Codex is not signed in");
   await ended;

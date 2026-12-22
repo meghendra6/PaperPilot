@@ -845,14 +845,17 @@ test("Steps 3 to 7 keep the missing prior work visible after the reader continue
     const view = renderedSection(state);
     assert.match(
       view.activeStep,
-      /Prior work was not searched\. This Critical Read has not checked the paper's novelty/,
+      /No prior-work search was run for the current research question\. This Critical Read has not checked the paper's novelty/,
     );
-    assert.match(view.cards[2], /Prior work was not searched\./);
+    assert.match(
+      view.cards[2],
+      /No prior-work search was run for the current research question\./,
+    );
     assert.match(view.cards[2], /choose Revise from here/);
     for (const card of view.cards.slice(3))
       assert.match(
         card,
-        /Limits and uncertainty\n(?:.*\n)*?Prior work was not searched\./,
+        /Limits and uncertainty\n(?:.*\n)*?No prior-work search was run for the current research question\./,
       );
     state = completeCriticalReadStep({
       state: markCriticalReadStepRunning(state, "My assessment"),
@@ -861,7 +864,10 @@ test("Steps 3 to 7 keep the missing prior work visible after the reader continue
   }
   assert.equal(state.phase, "complete");
   const report = renderedSection(state);
-  assert.match(report.text, /Prior work was not searched\./);
+  assert.match(
+    report.text,
+    /No prior-work search was run for the current research question\./,
+  );
   assert.ok(report.button("Save report to note"));
 });
 
@@ -913,11 +919,11 @@ test("a revised Step 4 shows that prior work is missing while Step 3 is open aga
   assert.equal(revised.steps[2].status, "ready");
   assert.match(
     renderedSection(revised).activeStep,
-    /Prior work was not searched\. This Critical Read has not checked/,
+    /No prior-work search was run for the current research question\. This Critical Read has not checked/,
   );
   assert.doesNotMatch(
     renderedSection(reviseCriticalReadStep(state, 2)).activeStep,
-    /Prior work was not searched/,
+    /No prior-work search was run/,
   );
 });
 
@@ -941,5 +947,5 @@ test("the pane states a discarded search result after the reader continues", () 
   );
   assert.match(view.cards[3], /Limits and uncertainty\n(?:.*\n)*?.*discarded/);
   assert.match(view.activeStep, /search result was discarded/);
-  assert.doesNotMatch(view.text, /Prior work was not searched/);
+  assert.doesNotMatch(view.text, /No prior-work search was run/);
 });

@@ -202,6 +202,18 @@ test("references that are imported again match the sources of an older draft", a
       /\(Beethoven, 2008\)/,
     ],
   ];
+  cases.push(
+    [
+      { family: "Berg", given: "Jan", "non-dropping-particle": "v.d." },
+      { family: "Berg", given: "Jan" },
+      /\(v\.d\. Berg, 2008\)/,
+    ],
+    [
+      { family: "Hoff", given: "Jacobus", "dropping-particle": "van 't" },
+      { family: "Hoff", given: "Jacobus" },
+      /\(Hoff, 2008\)/,
+    ],
+  );
   for (const [name, short, citation] of cases) {
     const title = "Vitamin\u00a0D and bone";
     // Version 1.0.3 stored short names.

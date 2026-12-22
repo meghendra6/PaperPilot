@@ -38,9 +38,10 @@ privileged Zotero operations cross a bounded, project-bound message bridge.
   insertion, navigation or AI change never carry the mark. The mark is removed
   before anything names the version: opening the document, Save after an
   autosave, the open version list, an AI question, a build, a kernel start or an
-  insertion receipt. An autosave whose file is more than 200 bytes smaller
-  than the largest autosave of the period does not replace the previous one, so
-  deleted text stays in the history. Versions stored by 1.0.3
+  insertion receipt. An autosave does not replace the previous one when more
+  than 200 characters were deleted or replaced since then, or when its file is
+  more than 200 bytes smaller than the largest autosave of the period, so longer
+  removed text stays in the history. Versions stored by 1.0.3
   and earlier have no mark. No version is deleted automatically.
 - Document backups and project bundles hold the current version of every document
   and the newest history that fits in 96 MiB of JSON text. A document's history is

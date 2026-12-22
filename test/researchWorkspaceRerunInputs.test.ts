@@ -694,11 +694,67 @@ test("a draft imported from a file stays in its field when the page is drawn aga
   await window.until("import", () => window.draftField().value === DRAFT);
   await window.analyze();
   assert.equal(window.draftField().value, DRAFT);
+  assert.equal(window.draftField().dataset.dirty, "true");
   await window.build();
+  // The checklist holds the draft now, so it does not count as unsaved.
+  assert.equal(window.draftField().value, DRAFT);
+  assert.equal(window.draftField().dataset.dirty, "saved");
   assert.deepEqual((await window.checklists()).at(-1), [
     "complete",
     "chapter.md",
     DRAFT.length,
     1,
   ]);
+});
+
+test("Rerun of a citation stance result does not ask to replace another one", async (t) => {
+  const window = await openProject(t, undefined, ["A", "B", "C"]);
+  const { papers, projectID } = window;
+  const repository = storage.getResearchWorkspaceProjectRepository();
+  await facade.extractResearchWorkspaceCitationContexts({ papers, projectID });
+  const stance = (count: number, status: "stale" | "complete") =>
+    repository.createArtifact(projectID, {
+      type: "citation-stance",
+      title: "Citation Stance",
+      status,
+      ...(status === "stale" ? { staleReasons: ["source-changed"] } : {}),
+      sourceIDs: papers.slice(0, count).map((entry) => entry.sourceID),
+      lineage: {
+        inputs: papers.slice(0, count).map((entry) => ({
+          sourceID: entry.sourceID,
+          contentFingerprint: entry.contentFingerprint.value,
+          contextProjectionFingerprint: "context",
+        })),
+        operation: "citation-stance",
+        operationVersion: "1",
+        promptVersion: "1",
+        parserVersion: "1",
+        evidenceVerifierVersion: "1",
+        providerMode: "local",
+        scopeFingerprint: "scope",
+        runID: `run-${count}`,
+      },
+      payload: {},
+      completedAt: "2026-08-30T12:00:00.000Z",
+    });
+  await stance(3, "stale");
+  await window.show();
+  await window.decide("C", "exclude");
+  await stance(2, "complete");
+  const contexts = (await window.artifacts("citation-context")).length;
+  window.root
+    .querySelector<HTMLElement>('[aria-label="Rerun Citation Stance"]')!
+    .click();
+  await window.until(
+    "contexts",
+    async () =>
+      (await window.artifacts("citation-context")).length === contexts + 1,
+  );
+  assert.deepEqual(window.prompts, []);
+  assert.deepEqual(
+    (await window.artifacts("citation-stance"))
+      .map((entry) => entry.status)
+      .sort(),
+    ["complete", "stale"],
+  );
 });

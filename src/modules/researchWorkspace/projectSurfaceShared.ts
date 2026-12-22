@@ -274,8 +274,16 @@ export function warnRunningAnalysis(
   message: string,
 ) {
   if (!isResearchWorkspaceOwnerActive({ kind: "project", projectID })) return;
-  setMessage(root, message, "warning");
-  // It is about this run only, so the page drops it when the run ends.
+  setRunMessage(root, message, "warning");
+}
+
+/** A line that is true only until the run ends. The next refresh drops it. */
+export function setRunMessage(
+  root: HTMLElement,
+  message: string,
+  kind: string,
+) {
+  setMessage(root, message, kind);
   const node = root.querySelector<HTMLElement>("[data-project-message]");
   if (node) node.dataset.runWarning = "true";
 }

@@ -786,7 +786,7 @@ test("prompts for Steps 4 to 7 state missing prior work and forbid implying a ch
   for (const [state, statement, record] of [
     [
       continueWithoutPriorWork(atPriorWorkStep()),
-      /^Prior work was not searched in this Critical Read\./m,
+      /^No prior-work search was run for the current research question\./m,
       '"priorWork":"not_searched"',
     ],
     [
@@ -813,7 +813,8 @@ test("prompts for Steps 4 to 7 state missing prior work and forbid implying a ch
 });
 
 test("a revised Step 4 to 7 learns that prior work is missing while Step 3 is open again", () => {
-  const notSearched = /^Prior work was not searched in this Critical Read\./m;
+  const notSearched =
+    /^No prior-work search was run for the current research question\./m;
   const complete = finishAfterPriorWork(
     continueWithoutPriorWork(atPriorWorkStep()),
   );
@@ -863,19 +864,19 @@ test("the report and its saved note state missing prior work in every response l
   for (const [responseLanguage, skippedText, failedText, consequence] of [
     [
       "English",
-      "Prior work was not searched.",
+      "No prior-work search was run for the current research question.",
       "A prior-work search was tried but gave no verified result.",
       "has not checked the paper's novelty",
     ],
     [
       "Korean",
-      "선행 연구를 검색하지 않았습니다.",
+      "현재 연구 질문으로 선행 연구를 검색하지 않았습니다.",
       "선행 연구 검색을 시도했지만 검증된 결과를 얻지 못했습니다.",
       "신규성이나 기존 연구와의 비교를 확인하지 않았습니다.",
     ],
     [
       "Chinese",
-      "未搜索先前研究。",
+      "未针对当前研究问题搜索先前研究。",
       "已尝试搜索先前研究，但未得到已验证的结果。",
       "未核查论文的新颖性",
     ],
@@ -1040,7 +1041,7 @@ test("the report states a discarded search result that Steps 4 to 6 may still us
       /^An earlier prior-work search result in this Critical Read was discarded/m,
     );
     assert.match(prompt, /Never state or imply that prior work, novelty/);
-    assert.doesNotMatch(prompt, /Prior work was not searched/);
+    assert.doesNotMatch(prompt, /No prior-work search was run/);
 
     const complete = finishAfterPriorWork(continued);
     for (const [responseLanguage, statement, consequence, wrong] of [
@@ -1048,19 +1049,19 @@ test("the report states a discarded search result that Steps 4 to 6 may still us
         "English",
         "An earlier prior-work search result was discarded, and no verified result replaced it.",
         "Steps completed before that may still refer to it.",
-        "Prior work was not searched.",
+        "No prior-work search was run for the current research question.",
       ],
       [
         "Korean",
         "이전 선행 연구 검색 결과는 폐기되었고, 이를 대신할 검증된 결과가 없습니다.",
         "그 전에 완료한 단계에는 폐기된 결과를 언급한 내용이 남아 있을 수 있습니다.",
-        "선행 연구를 검색하지 않았습니다.",
+        "현재 연구 질문으로 선행 연구를 검색하지 않았습니다.",
       ],
       [
         "Chinese",
         "较早的先前研究搜索结果已弃用，之后没有得到已验证的结果。",
         "在此之前完成的步骤可能仍会提到该结果。",
-        "未搜索先前研究。",
+        "未针对当前研究问题搜索先前研究。",
       ],
     ]) {
       const report = buildCriticalReadReportMarkdown({

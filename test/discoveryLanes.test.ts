@@ -214,6 +214,25 @@ test("Add to collection never writes a claimed venue into Zotero", async (t) => 
   assert.match(fields.extra, /Publication class: unverified/);
   assert.doesNotMatch(JSON.stringify(fields), /Example Conference/);
 
+  // A DOI of the agent is saved only when the index gave the same one.
+  const withDOI = { ...paper, doi: "10.5555/claimed.1" };
+  fields = {};
+  libraryItems = [];
+  await add(withDOI);
+  assert.doesNotMatch(JSON.stringify(fields), /10\.5555/);
+  fields = {};
+  await add({
+    ...withDOI,
+    publicationEvidence: [
+      {
+        ...paper.publicationEvidence![0],
+        url: "https://doi.org/10.5555/CLAIMED.1",
+      },
+    ],
+  });
+  assert.equal(fields.DOI, "10.5555/claimed.1");
+  assert.match(fields.extra, /Suggested DOI.*10\.5555\/claimed\.1/);
+
   // A verified venue is still saved.
   fields = {};
   libraryItems = [];

@@ -52,6 +52,7 @@ import {
   releaseTypedText,
   selectionWithPapers,
   setMessage,
+  setRunMessage,
   surfaceSelections,
   textInput,
   warnRunningAnalysis,
@@ -189,8 +190,10 @@ async function rerunSources(
       `${refusal} It needs ${papersLabel(plan.minSources)}.${excluded.length ? ` You excluded ${excluded.join(", ")}. Change that on the Papers tab first.` : ""}`,
     );
   if (excluded.length) {
+    // Rerun of a stance result extracts the contexts again. It replaces none.
     const current = artifacts.some(
       (entry) =>
+        artifact.lineage.operation !== "citation-stance" &&
         entry.status === "complete" &&
         entry.lineage.operation === artifact.lineage.operation &&
         entry.sourceIDs.length === included.length &&
@@ -671,7 +674,7 @@ async function renderProject(
       ).find((node) => node.textContent?.trim() === plan.buttonLabel);
       panel?.scrollIntoView?.({ block: "start" });
       if (!target || target.disabled) {
-        setMessage(
+        setRunMessage(
           root,
           `${plan.buttonLabel} is unavailable until its saved inputs are current.`,
           "warning",
@@ -692,8 +695,10 @@ async function renderProject(
       return;
     }
     if (isResearchWorkspaceOwnerActive({ kind: "project", projectID }))
-      throw new Error(
+      return setRunMessage(
+        root,
         "Finish or cancel the active project analysis before rerunning an artifact.",
+        "error",
       );
     setMessage(root, `Preparing the sources of “${artifact.title}”…`);
     const sources = await rerunSources(root, projectID, artifact, plan);
@@ -724,7 +729,11 @@ async function renderProject(
   /** Adds the Zotero selection (read once) and opens the tools with it. */
   const addSelection = async () => {
     if (isResearchWorkspaceOwnerActive({ kind: "project", projectID }))
-      throw new Error("Finish or cancel the active project analysis first.");
+      return setRunMessage(
+        root,
+        "Finish or cancel the active project analysis first.",
+        "error",
+      );
     // Always the window's current selection. Papers read for an earlier
     // selection are never added in its place.
     const selection = selectionWithPapers(root);
@@ -1012,8 +1021,10 @@ function renderAnalysisScope(
       "Open analysis tools",
       async () => {
         if (isResearchWorkspaceOwnerActive({ kind: "project", projectID }))
-          throw new Error(
+          return setRunMessage(
+            root,
             "Finish or cancel the active project analysis before changing its scope.",
+            "error",
           );
         const sourceIDs = selected().map((entry) => entry.sourceID);
         if (!sourceIDs.length)

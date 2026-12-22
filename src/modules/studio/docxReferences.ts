@@ -73,11 +73,14 @@ function earlierNames({ last = "", first }: WordPerson) {
   return {
     lasts: [
       last,
-      last.replace(/^(?:\p{Ll}+(?:['’-]|\s+))+/u, ""),
-      last.replace(/^.*(?<!\p{L})\p{Ll}+(?:['’-]|\s+)/u, ""),
+      last.replace(/^(?:\p{Ll}[\p{Ll}.]*(?:['’-]|\s+))+/u, ""),
+      last.replace(/^.*(?<!\p{L})\p{Ll}[\p{Ll}.]*(?:['’-]|\s+)/u, ""),
       last.replace(/(?<=(?:^|\s)\p{Ll}+)-/gu, " "),
     ],
-    firsts: [first, first.replace(/,.*$|(?:\s+\p{Ll}+['’]?)+(?:,.*)?$/u, "")],
+    firsts: [
+      first,
+      first.replace(/,.*$|(?:\s+['’]?\p{Ll}[\p{Ll}.]*['’-]?)+(?:,.*)?$/u, ""),
+    ],
   };
 }
 

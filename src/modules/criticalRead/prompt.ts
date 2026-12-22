@@ -460,7 +460,8 @@ const STEP_TASKS: Record<CriticalReadStepID, string> = {
 };
 
 const PRIOR_WORK_GAPS: Record<CriticalReadPriorWorkStatement, string> = {
-  not_searched: "Prior work was not searched in this Critical Read.",
+  not_searched:
+    "No prior-work search was run for the current research question.",
   no_verified_result:
     "A prior-work search was tried in this Critical Read but gave no verified result.",
   result_discarded:

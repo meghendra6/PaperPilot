@@ -261,6 +261,18 @@ function normalizeWhitespace(value: string) {
   return value.replace(/\s+/g, " ").trim();
 }
 
+/** Leaves out a DOI that only the search agent gave for an unverified paper. */
+function confirmedDOI(paper: RecommendedPaper) {
+  const doi = paper.doi && normalizeDiscoveryDOI(paper.doi);
+  return doi &&
+    (!isPublicationUnverified(paper) ||
+      paper.publicationEvidence?.some(
+        (entry) => normalizeDiscoveryDOI(entry.url) === doi,
+      ))
+    ? doi
+    : undefined;
+}
+
 export function normalizeDOI(value: string) {
   return normalizeDiscoveryDOI(value) ?? "";
 }
@@ -531,8 +543,8 @@ export function buildDiscoveryEvidenceExtra(
   }
   return [
     "Paper Pilot discovery evidence:",
-    paper.doi && normalizeDiscoveryDOI(paper.doi)
-      ? `Suggested DOI (not applied to existing metadata): ${normalizeDiscoveryDOI(paper.doi)}`
+    confirmedDOI(paper)
+      ? `Suggested DOI (not applied to existing metadata): ${confirmedDOI(paper)}`
       : undefined,
     paper.venue && !isPublicationUnverified(paper)
       ? `Suggested venue (not applied to existing metadata): ${paper.venue}`
@@ -1184,8 +1196,9 @@ export async function addRecommendationToCollection(params: {
     if (params.paper.venue && !isPublicationUnverified(params.paper)) {
       item.setField("publicationTitle", params.paper.venue);
     }
-    if (params.paper.doi) {
-      item.setField("DOI", normalizeDOI(params.paper.doi));
+    const doi = confirmedDOI(params.paper);
+    if (doi) {
+      item.setField("DOI", doi);
     }
     const safeURL =
       params.includeReviewURL === false

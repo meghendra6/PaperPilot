@@ -16,7 +16,7 @@ import type {
   StudioInsertion,
 } from "./contracts";
 import { MAX_DOCUMENT_BYTES } from "./contracts";
-import { SaveCoordinator } from "./saveCoordinator";
+import { SaveCoordinator, removedCharacters } from "./saveCoordinator";
 import { sourceEditor } from "./sourceEditor";
 import { dataEditor } from "./dataEditor";
 import type { TextSurface } from "./dom";
@@ -1298,6 +1298,7 @@ async function openDocument(id: string, asSource = false) {
     documentTools.hidden = true;
     toolsButton.setAttribute("aria-expanded", "false");
     editRevision = savedEditRevision = 0;
+    savedText = undefined;
     dirty(false);
     const bytes = fromBase64(result.base64);
     if (/\.docx$/i.test(active.name)) {
@@ -1478,6 +1479,16 @@ async function currentBytes() {
   throw new Error("This document cannot be edited here.");
 }
 
+/** The text of the last stored version, or undefined after opening. */
+let savedText: string | undefined;
+
+function currentText() {
+  const doc = editor?.activeEditor?.state.doc;
+  return doc
+    ? doc.textBetween(0, doc.content.size, "\n")
+    : (textEditor?.text() ?? "");
+}
+
 const saveCoordinator = new SaveCoordinator(
   () => Boolean(active && ready && savedEditRevision !== editRevision),
   async (autosave) => {
@@ -1488,6 +1499,14 @@ const saveCoordinator = new SaveCoordinator(
     const insertions = [...pendingInsertions];
     status.textContent = "Saving…";
     const base64 = await currentBytes();
+    const text = currentText();
+    // The repository compares file sizes, which hide text that was replaced.
+    if (
+      autosave &&
+      savedText !== undefined &&
+      removedCharacters(savedText, text) > 200
+    )
+      await request("keep", { id: captured.id });
     const updated = await request<StudioDocument>("save", {
       id: captured.id,
       expectedRevision: captured.revision,
@@ -1500,6 +1519,7 @@ const saveCoordinator = new SaveCoordinator(
         "Document changed during saving. The saved version is preserved.",
       );
     active = updated;
+    savedText = text;
     const recorded = new Set(insertions.map((entry) => entry.id));
     pendingInsertions = pendingInsertions.filter(
       (entry) => !recorded.has(entry.id),

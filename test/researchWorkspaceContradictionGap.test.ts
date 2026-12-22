@@ -448,6 +448,7 @@ test("a ledger claim in doubt is no support, whatever became of the quote agains
         [...found, ...missing],
       ),
       claim("Older contradicted claim", undefined, "conflicting", found),
+      claim("Older disputed claim", undefined, "partially_verified", missing),
       claim("Unquoted claim", "conflicting", "unverified", [], missing),
     ],
   };
@@ -479,6 +480,7 @@ test("a ledger claim in doubt is no support, whatever became of the quote agains
     ["Contradicted claim", "conflicting"],
     ["Quoted against", "conflicting"],
     ["Older contradicted claim", "conflicting"],
+    ["Older disputed claim", "conflicting"],
   ])
     assert.ok(
       gaps.includes(
@@ -491,7 +493,7 @@ test("a ledger claim in doubt is no support, whatever became of the quote agains
       "The current claim ledger contains “Unquoted claim” without a locally verified evidence locator.",
     ),
   );
-  assert.equal(gaps.length, 7);
+  assert.equal(gaps.length, 8);
   // Studio lists the same statements as passages.
   details.artifacts = [ledger];
   assert.deepEqual(

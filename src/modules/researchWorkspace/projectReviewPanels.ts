@@ -163,6 +163,14 @@ export function renderCitationHealthPanel(
           capturedPapers,
           generation,
         );
+        // The checklist holds this draft now, so the window is not held for it.
+        if (draftText.value.trim() && draftText.value.length <= 16_000)
+          for (const field of Array.from(
+            root.querySelectorAll<HTMLElement>(
+              ".pprw-citation-health-panel textarea, .pprw-citation-health-panel input[type='text']",
+            ),
+          ) as HTMLElement[])
+            if (field.dataset.dirty) field.dataset.dirty = "saved";
       } catch (error) {
         setMessage(
           root,

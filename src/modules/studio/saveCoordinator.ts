@@ -39,3 +39,17 @@ export class SaveCoordinator {
     return this.flight;
   }
 }
+
+/** Counts the characters between the first and the last change of a text. */
+export function removedCharacters(before: string, after: string) {
+  const shared = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shared && before[start] === after[start]) start++;
+  let end = 0;
+  while (
+    end < shared - start &&
+    before[before.length - 1 - end] === after[after.length - 1 - end]
+  )
+    end++;
+  return before.length - start - end;
+}
