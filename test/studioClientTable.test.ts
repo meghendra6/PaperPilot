@@ -153,3 +153,34 @@ test("a malformed CSV file opens in source view, and Editor view tries the table
   await page.until(() => page.find("button", "Editor view"));
   assert.equal(notice(), undefined);
 });
+
+test("one edited cell saves the other bytes of a table unchanged", async (t) => {
+  const row = "001,한글 é 🙂,=1+1\r\n";
+  const page = await openInStudio(
+    t,
+    "data.csv",
+    `id,note,formula\r\n${row.repeat(3_000)}`,
+  );
+  const { from } = page.window.Uint8Array;
+  let callbacks = 0;
+  page.window.Uint8Array.from = function (...rest: unknown[]) {
+    if (rest.length > 1) callbacks++;
+    return from.apply(this, rest);
+  };
+  await page.click("button", "Source view");
+  await page.until(() => page.find(".source-surface"));
+  await page.click("button", "Editor view");
+  const cell = await page.until(() =>
+    page.find<HTMLTextAreaElement>('textarea[aria-label="Row 2, id"]'),
+  );
+  // Reading a large file must not call a function for every byte.
+  assert.equal(callbacks, 0);
+  cell.value = "002";
+  cell.dispatchEvent(new page.window.Event("input"));
+  await page.click("button", "Save");
+  await page.until(() => page.file.revision === 2);
+  assert.equal(
+    page.file.text,
+    `id,note,formula\r\n${row}${row.replace("001", "002")}${row.repeat(2_998)}`,
+  );
+});

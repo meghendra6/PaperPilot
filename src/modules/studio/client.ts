@@ -28,6 +28,7 @@ import { dataEditor } from "./dataEditor";
 import type { TextSurface } from "./dom";
 import { notebookEditor } from "./notebookEditor";
 import { parseNotebook } from "./notebook";
+import { fromBase64, toBase64 } from "./base64";
 import { documentHash } from "./documentHash";
 import { projectGraph } from "./projectGraph";
 import type { StudioRepository } from "./repository";
@@ -904,17 +905,6 @@ function autosave() {
     return;
   }
   void save(true, true).catch(showError);
-}
-
-function toBase64(bytes: Uint8Array<ArrayBufferLike>) {
-  let binary = "";
-  for (let index = 0; index < bytes.length; index += 32768)
-    binary += String.fromCharCode(...bytes.subarray(index, index + 32768));
-  return btoa(binary);
-}
-
-function fromBase64(base64: string) {
-  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 }
 
 async function refresh() {
