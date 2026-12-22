@@ -53,13 +53,9 @@ export function parseClaudeOutput(stdout: string) {
       streamed += event.event.delta.text;
     if (event.type === "result") {
       failed = Boolean(event.is_error);
-      if (event.is_error)
-        errors.push(
-          typeof event.result === "string"
-            ? event.result
-            : "Claude returned an error result.",
-        );
-      else if (
+      if (event.is_error) {
+        if (typeof event.result === "string") errors.push(event.result);
+      } else if (
         event.structured_output &&
         typeof event.structured_output === "object"
       )
@@ -76,6 +72,9 @@ export function parseClaudeOutput(stdout: string) {
     sessionID,
     structuredOutput,
     failed,
-    errorText: errors.join("\n"),
+    errorText:
+      errors.join("\n") || (failed ? "Claude returned an error result." : ""),
+    /** Missing when only Paper Pilot's own sentence describes the failure. */
+    providerError: errors.join("\n") || undefined,
   };
 }

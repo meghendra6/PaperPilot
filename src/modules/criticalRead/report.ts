@@ -1,8 +1,11 @@
 import {
   createCriticalReadLocalizer,
+  describePriorWorkGap,
   getCriticalReadStepCopy,
 } from "./localization";
+import { getCriticalReadPriorWorkGap } from "./workflow";
 import type { CriticalReadState } from "./types";
+import { getDiscoveryDisplayLanes } from "../discovery/lanes";
 import type { DiscoveredPaper } from "../discovery/types";
 
 function formatBullets(values: string[], empty = "Not recorded") {
@@ -26,7 +29,15 @@ export function buildCriticalReadReportMarkdown(params: {
       .split("\n")
       .map((line) => `  ${line}`)
       .join("\n")}`;
+  const priorWorkGap = getCriticalReadPriorWorkGap(params.state);
+  const gap = priorWorkGap
+    ? describePriorWorkGap(priorWorkGap, params.responseLanguage)
+    : undefined;
   const sections = params.state.steps.map((step) => {
+    const limitations = [
+      ...(gap && step.id > 3 ? [gap.statement] : []),
+      ...(step.output?.limitations ?? []),
+    ];
     const discovery = step.discovery;
     const discoveryPaper = (lane: string, paper: DiscoveredPaper) =>
       [
@@ -37,19 +48,14 @@ export function buildCriticalReadReportMarkdown(params: {
             `    - ${t("Evidence")} (${entry.supports.map((support) => t(support)).join(", ")}): ${entry.url}`,
         ),
       ].join("\n");
+    const lanes = discovery ? getDiscoveryDisplayLanes(discovery) : [];
     const discovered = discovery
       ? [
-          `- ${t("Verified main-conference papers")}: ${discovery.verifiedMain.length}`,
-          `- ${t("Other peer-reviewed work")}: ${discovery.otherPeerReviewed.length}`,
-          `- ${t("Frontier / novelty radar")}: ${discovery.noveltyRadar.length}`,
-          ...discovery.verifiedMain.map((paper) =>
-            discoveryPaper(t("Verified main"), paper),
+          ...lanes.map(
+            ({ label, papers }) => `- ${t(label)}: ${papers.length}`,
           ),
-          ...discovery.otherPeerReviewed.map((paper) =>
-            discoveryPaper(t("Other peer-reviewed"), paper),
-          ),
-          ...discovery.noveltyRadar.map((paper) =>
-            discoveryPaper(t("Novelty radar"), paper),
+          ...lanes.flatMap(({ paperLabel, papers }) =>
+            papers.map((paper) => discoveryPaper(t(paperLabel), paper)),
           ),
           ...discovery.limitations.map(
             (limitation) => `  - ${t("Limitation")}: ${limitation}`,
@@ -91,8 +97,8 @@ export function buildCriticalReadReportMarkdown(params: {
       step.output?.sourceLocators.length
         ? `### ${t("Source locations")}\n\n${bullets(step.output.sourceLocators)}`
         : undefined,
-      step.output?.limitations.length
-        ? `### ${t("Limits and uncertainty")}\n\n${bullets(step.output.limitations)}`
+      limitations.length
+        ? `### ${t("Limits and uncertainty")}\n\n${bullets(limitations)}`
         : undefined,
       step.output?.methodChecks?.length
         ? `### ${t("Method checks")}\n\n${step.output.methodChecks
@@ -133,6 +139,9 @@ export function buildCriticalReadReportMarkdown(params: {
             .join("\n")}`
         : undefined,
       discovered ? `### ${t("Discovery map")}\n\n${discovered}` : undefined,
+      gap && step.id === 3
+        ? `### ${t("Prior work")}\n\n${gap.statement} ${gap.consequence}`
+        : undefined,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -182,6 +191,7 @@ export function buildCriticalReadReportMarkdown(params: {
     t(
       "This report preserves the reader's independent judgments separately from Paper Pilot synthesis. Public-review insights are not used inside the seven-step analysis; a permitted reviewer perspective may appear afterward as a distinct section.",
     ),
+    gap ? `**${gap.statement}** ${gap.consequence}` : undefined,
     ...sections,
     reviewerPerspective,
   ]

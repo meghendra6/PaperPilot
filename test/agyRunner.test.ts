@@ -302,5 +302,11 @@ test("agy polling requires both a successful result and confirmed exit, keeping 
   const denied = await readAgyRunProgress(paths);
   assert.equal(denied.providerFailed, true);
   assert.match(denied.diagnosticOutput, /login required/);
+  assert.equal(denied.providerError, "login required");
   assert.equal(denied.parsedOutput, "");
+  // Without a result, stderr is the only text that explains the failure.
+  files.set("out", "");
+  const silent = await readAgyRunProgress(paths);
+  assert.equal(silent.providerFailed, true);
+  assert.equal(silent.providerError, undefined);
 });

@@ -8,7 +8,13 @@ import {
 } from "./facade";
 import { candidateBindingState } from "./persistence/candidates";
 import type { ResearchWorkspaceProjectDetails } from "./projectController";
-import { button, setMessage, textInput } from "./projectSurfaceShared";
+import {
+  button,
+  reportSaveError,
+  setMessage,
+  textInput,
+  warnRunningAnalysis,
+} from "./projectSurfaceShared";
 
 export function renderProjectCandidateInbox(
   doc: Document,
@@ -26,8 +32,8 @@ export function renderProjectCandidateInbox(
       "Keep promising papers before a PDF is available. Linking uses the exact existing Zotero item or PDF you select; it does not download files or create library items.",
     ),
   );
-  const initialRevision = details.candidatesRevision;
-  if (initialRevision === undefined) {
+  const candidatesRevision = details.candidatesRevision;
+  if (candidatesRevision === undefined) {
     panel.append(
       element(
         doc,
@@ -38,7 +44,6 @@ export function renderProjectCandidateInbox(
     );
     return panel;
   }
-  let candidatesRevision = initialRevision;
   if (details.candidates?.some((candidate) => candidate.binding))
     panel.append(
       button(doc, "Refresh linked PDF status", async () => {
@@ -119,17 +124,26 @@ export function renderProjectCandidateInbox(
       `Review note for ${candidate.metadata.title}`,
       candidate.userNote ?? "",
     );
+    let shown = {
+      revision: candidatesRevision,
+      note: candidate.userNote ?? "",
+    };
     row.append(
       userNote,
       button(doc, "Save note", async () => {
-        const saved = await updateResearchWorkspaceCandidateNote({
-          projectID: details.project.projectID,
-          candidateID: candidate.candidateID,
-          expectedRevision: candidatesRevision,
-          userNote: userNote.value,
-        });
-        candidatesRevision = saved.revision;
-        setMessage(root, "Candidate note saved.");
+        try {
+          const note = userNote.value.trim();
+          const saved = await updateResearchWorkspaceCandidateNote({
+            projectID: details.project.projectID,
+            candidateID: candidate.candidateID,
+            shown,
+            userNote: note,
+          });
+          shown = { revision: saved.revision, note };
+          setMessage(root, "Candidate note saved.");
+        } catch (error) {
+          await reportSaveError(root, error, refresh);
+        }
       }),
     );
     const linkSelection = async (pdf: boolean) => {
@@ -159,19 +173,27 @@ export function renderProjectCandidateInbox(
           ? "Loading and linking the selected PDF…"
           : "Linking the selected Zotero item…",
       );
-      if (pdf)
-        await bindResearchWorkspaceCandidatePDF({
+      let added = false;
+      if (pdf) {
+        const { members } = await bindResearchWorkspaceCandidatePDF({
           projectID: details.project.projectID,
           candidateID: candidate.candidateID,
           attachmentID: selected.id,
         });
-      else
+        added = members.length > details.members.length;
+      } else
         await linkResearchWorkspaceCandidateItem({
           projectID: details.project.projectID,
           candidateID: candidate.candidateID,
           itemID: selected.id,
         });
       await refresh();
+      if (added)
+        warnRunningAnalysis(
+          root,
+          details.project.projectID,
+          "PDF linked. It changes which papers this project includes, so the running analysis may not complete. If it stops, run it again.",
+        );
     };
     row.append(
       button(doc, "Link selected Zotero item", () => linkSelection(false)),

@@ -291,7 +291,7 @@ test("dashboard admits only current, exact, individually verified evidence", () 
   assert.equal(dashboard.coverage.directContradictions, 1);
   assert.equal(dashboard.coverage.nonComparable, 1);
   assert.equal(dashboard.coverage.uncertain, 1);
-  assert.equal(dashboard.coverage.multiSourceSupport, 3);
+  assert.equal(dashboard.coverage.multiSourceSupport, 2);
   assert(
     dashboard.relationships.some(
       (entry) => entry.classification === "direct-contradiction",
@@ -330,6 +330,245 @@ test("dashboard admits only current, exact, individually verified evidence", () 
     dashboard.gaps.every(
       (entry) => entry.scopeLabel === "current-project-snapshot",
     ),
+  );
+});
+
+test("a found quote does not turn a statement the model doubts into support", () => {
+  const details = fixture();
+  const [one, , three] = details.sources;
+  const synthesis = details.artifacts.find(
+    (entry) => entry.artifactID === "artifact-synthesis",
+  )!;
+  const ledger = details.artifacts.find(
+    (entry) => entry.artifactID === "artifact-ledger",
+  )!;
+  const quotes = [evidence(one), evidence(three)];
+  synthesis.payload = {
+    claims: [
+      {
+        statement: "Stated finding",
+        support: "verified",
+        quoteVerified: true,
+        evidence: quotes,
+      },
+      {
+        statement: "Unsettled finding",
+        support: "insufficient",
+        quoteVerified: true,
+        evidence: quotes,
+      },
+      // 1.0.3 saved no separate result of the quote check.
+      { statement: "Older finding", support: "verified", evidence: quotes },
+    ],
+    agreements: [
+      {
+        statement: "Concluded agreement",
+        support: "inferred",
+        quoteVerified: true,
+        evidence: quotes,
+      },
+    ],
+    contradictions: [
+      {
+        statement: "Concluded contrast",
+        support: "inferred",
+        quoteVerified: true,
+        evidence: quotes,
+      },
+    ],
+  };
+  ledger.payload = {
+    claims: ["verified", "unverified", "conflicting"].map((modelStatus) => ({
+      text: `Claim called ${modelStatus}`,
+      modelStatus,
+      verificationStatus: modelStatus,
+      support: [evidence(one)],
+      contradictions: [],
+    })),
+  };
+  const dashboard = buildContradictionGapDashboard({
+    details,
+    generatedAt: NOW,
+  });
+  const statements = dashboard.atoms.map((entry) => entry.statement).join("\n");
+  for (const supported of [
+    "Stated finding",
+    "Older finding",
+    "Concluded contrast",
+    "Claim called verified",
+  ])
+    assert.ok(statements.includes(supported), supported);
+  for (const doubted of [
+    "Unsettled finding",
+    "Concluded agreement",
+    "Claim called unverified",
+    "Claim called conflicting",
+  ]) {
+    assert.ok(!statements.includes(doubted), doubted);
+    assert.ok(
+      dashboard.gaps.some(
+        (entry) =>
+          entry.kind === "missing-verified-evidence" &&
+          entry.statement.includes(doubted),
+      ),
+      doubted,
+    );
+  }
+});
+
+test("a ledger claim in doubt is no support, whatever became of the quote against it", () => {
+  const details = fixture();
+  const [one] = details.sources;
+  const ledger = details.artifacts.find(
+    (entry) => entry.artifactID === "artifact-ledger",
+  )!;
+  const found = [evidence(one)];
+  const missing = [evidence(one, false)];
+  const claim = (
+    text: string,
+    modelStatus: string | undefined,
+    verificationStatus: string,
+    contradictions: unknown[] = [],
+    support: unknown[] = found,
+  ) => ({ text, modelStatus, verificationStatus, support, contradictions });
+  ledger.payload = {
+    claims: [
+      claim("Accepted claim", "verified", "verified"),
+      claim("Partial claim", "partially_verified", "partially_verified"),
+      claim("Doubted claim", "unverified", "unverified", missing),
+      claim("Disputed claim", "conflicting", "conflicting", missing),
+      claim("Contradicted claim", "conflicting", "conflicting", found),
+      claim("Quoted against", "verified", "conflicting", found),
+      // 1.0.3 kept no model label.
+      claim(
+        "Older claim",
+        undefined,
+        "partially_verified",
+        [],
+        [...found, ...missing],
+      ),
+      claim("Older contradicted claim", undefined, "conflicting", found),
+      claim("Older disputed claim", undefined, "partially_verified", missing),
+      claim("Unquoted claim", "conflicting", "unverified", [], missing),
+    ],
+  };
+  const dashboard = buildContradictionGapDashboard({
+    details,
+    generatedAt: NOW,
+  });
+  const listed = [
+    "Accepted claim",
+    "Contrary evidence for: Contradicted claim",
+    "Contrary evidence for: Older contradicted claim",
+    "Contrary evidence for: Quoted against",
+    "Older claim",
+  ];
+  assert.deepEqual(
+    dashboard.atoms
+      .filter((atom) => atom.sourceArtifactID === "artifact-ledger")
+      .map((atom) => atom.statement)
+      .sort(),
+    listed,
+  );
+  const gaps = dashboard.gaps
+    .filter((gap) => gap.kind === "missing-verified-evidence")
+    .map((gap) => gap.statement);
+  for (const [text, label] of [
+    ["Partial claim", "partially verified"],
+    ["Doubted claim", "unverified"],
+    ["Disputed claim", "conflicting"],
+    ["Contradicted claim", "conflicting"],
+    ["Quoted against", "conflicting"],
+    ["Older contradicted claim", "conflicting"],
+    ["Older disputed claim", "conflicting"],
+  ])
+    assert.ok(
+      gaps.includes(
+        `The current claim ledger quotes the paper for “${text}” but calls the claim ${label}.`,
+      ),
+      text,
+    );
+  assert.ok(
+    gaps.includes(
+      "The current claim ledger contains “Unquoted claim” without a locally verified evidence locator.",
+    ),
+  );
+  assert.equal(gaps.length, 8);
+  // Studio lists the same statements as passages.
+  details.artifacts = [ledger];
+  assert.deepEqual(
+    referencePassages(details, "pp_1_ITEM-A")
+      .map((passage) => passage.statement)
+      .sort(),
+    listed,
+  );
+});
+
+test("a contrast between papers is a comparison, not multi-source support", () => {
+  const details = fixture();
+  const [one, , three] = details.sources;
+  const synthesis = details.artifacts.find(
+    (entry) => entry.artifactID === "artifact-synthesis",
+  )!;
+  details.artifacts = [synthesis];
+  const both = [evidence(one), evidence(three)];
+  const build = (payload: unknown) => {
+    synthesis.payload = payload;
+    return buildContradictionGapDashboard({ details, generatedAt: NOW });
+  };
+  for (const support of ["insufficient", "inferred", "verified", undefined]) {
+    const dashboard = build({
+      claims: [{ statement: "Shared", support: "verified", evidence: both }],
+      agreements: [],
+      contradictions: [{ statement: "They disagree", support, evidence: both }],
+    });
+    assert.deepEqual(
+      dashboard.supportGroups.map((group) => group.statement),
+      ["Shared"],
+    );
+    assert.equal(dashboard.coverage.multiSourceSupport, 1);
+    assert.deepEqual(
+      dashboard.relationships.map((entry) => [
+        entry.topic,
+        entry.classification,
+      ]),
+      [["They disagree", "uncertain"]],
+    );
+    // Studio shows one side's quote, so it names the statement a comparison.
+    assert.deepEqual(
+      referencePassages(details, "pp_1_ITEM-A")
+        .map((passage) => passage.statement)
+        .sort(),
+      ["Shared", "Uncertain comparison: They disagree"],
+    );
+  }
+
+  // The quote behind a contrast does not raise a claim with the same words.
+  const mixed = build({
+    claims: [
+      { statement: "Same words", support: "verified", evidence: [both[0]] },
+    ],
+    agreements: [],
+    contradictions: [
+      { statement: "Same words", support: "verified", evidence: both },
+    ],
+  });
+  assert.deepEqual(mixed.supportGroups, []);
+  assert.equal(mixed.relationships.length, 1);
+
+  // A contrast with one found quote stays visible as a gap.
+  const oneSided = build({
+    claims: [],
+    agreements: [],
+    contradictions: [
+      { statement: "They disagree", support: "verified", evidence: [both[0]] },
+    ],
+  });
+  assert.deepEqual(
+    oneSided.gaps
+      .filter((gap) => gap.kind === "single-source")
+      .map((gap) => gap.statement),
+    ["They disagree"],
   );
 });
 

@@ -25,7 +25,9 @@ function fixture() {
     },
     ensureDirectory: async () => {},
     listDirectory: async () => [],
-    remove: async () => {},
+    remove: async (path) => {
+      disk.delete(path);
+    },
   };
   const repository = new StudioRepository("/owned", files, id);
   const ports: CompilerPorts = {
@@ -150,6 +152,49 @@ test("failed and canceled builds retain diagnostics without adding a PDF, and st
   assert.equal(canceled.status, "canceled");
   assert.equal(f.stopped(), 1);
   assert.equal((await f.repository.list("project")).documents.length, 1);
+});
+
+test("autosaves during a build keep every version that the build reads and reports", async () => {
+  const f = fixture();
+  const autosave = (id: string, revision: number, text: string) =>
+    f.repository.save(
+      "project",
+      id,
+      revision,
+      encode(text),
+      "You",
+      "edit",
+      [],
+      true,
+    );
+  const source = await f.repository.create(
+    "project",
+    "draft.typ",
+    encode("first"),
+    "You",
+  );
+  const data = await f.repository.create(
+    "project",
+    "table.csv",
+    encode("1"),
+    "You",
+  );
+  await autosave(source.id, 1, "second");
+  await autosave(data.id, 1, "2");
+  const { prepare } = f.ports;
+  f.ports.prepare = async (compiler) => {
+    await autosave(source.id, 2, "third");
+    await autosave(data.id, 2, "3");
+    return prepare(compiler);
+  };
+  const result = await f.service.build(source.id, 2);
+  assert.equal(result.status, "complete", result.log);
+  assert.equal(f.disk.get("/job/workspace/draft.typ"), encode("second"));
+  assert.equal(f.disk.get("/job/workspace/table.csv"), encode("2"));
+  for (const input of result.inputs) {
+    assert.equal(input.revision, 2);
+    await f.repository.read("project", input.id, input.revision);
+  }
 });
 
 test("build reads frozen byte versions after rename and archive metadata changes", async () => {

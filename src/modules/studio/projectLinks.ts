@@ -5,6 +5,8 @@ interface Link {
   from: number;
   to: number;
   path: string;
+  /** The destination as decoded from the text, relative to the document. */
+  written: string;
   suffix: string;
   syntax: "markdown" | "tex" | "typst";
 }
@@ -73,6 +75,7 @@ function links(name: string, text: string): Link[] {
         from,
         to: from + raw.length,
         path: resolved,
+        written: path,
         suffix,
         syntax,
       });
@@ -86,11 +89,15 @@ function links(name: string, text: string): Link[] {
       const raw = match[1] ?? match[2];
       add(match.index! + match[0].indexOf(raw), raw, "markdown");
     }
+    // A definition holds a destination, an optional title and optional Pandoc
+    // attributes, nothing else.
+    // "[^1]: Smith, A." is a footnote and "[P1]: I think" is prose.
     for (const match of mask.matchAll(
-      /^\s*\[[^\]\n]+\]:\s*(?:<([^>\n]+)>|([^\s]+))/gm,
+      /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:\r?\n[ \t]*)?(?:<([^>\n]+)>|([^\s<]\S*))(?:[ \t]+(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\((?:\\.|[^)\\\n])*\)))?(?:[ \t]*\{[^}\n]*\})?[ \t]*$/gm,
     )) {
       const raw = match[1] ?? match[2];
-      add(match.index! + match[0].lastIndexOf(raw), raw, "markdown");
+      const from = match[0].indexOf(raw, match[0].indexOf("]:") + 2);
+      add(match.index! + from, raw, "markdown");
     }
   } else if (/\.tex$/i.test(name)) {
     const mask = text.replace(/(?<!\\)%[^\n]*/g, (value) =>
@@ -118,34 +125,56 @@ export function projectLinkTargets(name: string, text: string) {
   return [...new Set(links(name, text).map((link) => link.path))];
 }
 
+/** Whether a link names a project document. TeX may leave the extension out. */
+function pointsToDocument(link: Link, documents: string[]) {
+  // macOS file names and typed links can compose the same letters differently.
+  const path = link.path.normalize();
+  return documents.some((entry) => {
+    const name = entry.normalize();
+    return (
+      name === path ||
+      (link.syntax === "tex" &&
+        name.startsWith(path) &&
+        /^\.[^./]+$/.test(name.slice(path.length)))
+    );
+  });
+}
+
+/** `documents` holds every document name of the project before the rename. */
 export function rewriteProjectLinks(
   text: string,
   oldName: string,
   newName: string,
   oldTarget: string,
   newTarget: string,
+  documents: string[],
 ) {
   let output = text;
+  /** The path to write, or undefined when the link needs no change. */
+  const destination = (link: Link) => {
+    const target = link.path === oldTarget ? newTarget : link.path;
+    return resolvePath(newName, link.written) === target ||
+      !pointsToDocument(link, documents)
+      ? undefined
+      : relativeAssetPath(newName, target);
+  };
   // Inline links and reference definitions are collected in separate passes.
   // Apply edits from the end so every offset still addresses the original text.
   const edits = links(oldName, text).sort((a, b) => b.from - a.from);
   for (const [index, link] of edits.entries()) {
     const right = edits[index - 1];
+    const relative = destination(link);
     if (
       right &&
       link.to > right.from &&
-      (oldName !== newName ||
-        link.path === oldTarget ||
-        right.path === oldTarget)
+      (relative !== undefined || destination(right) !== undefined)
     )
       throw new Error(
         "Overlapping link destinations in " +
           oldName +
           ". Separate the links before renaming.",
       );
-    const target = link.path === oldTarget ? newTarget : link.path;
-    if (target === link.path && oldName === newName) continue;
-    const relative = relativeAssetPath(newName, target);
+    if (relative === undefined) continue;
     let replacement: string;
     if (link.syntax === "markdown")
       replacement =

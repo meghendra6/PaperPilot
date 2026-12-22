@@ -348,6 +348,7 @@ export async function readClaudeRunProgress(paths: {
             .filter(Boolean)
             .join("\n")
         : [stderr, parsed.errorText].filter(Boolean).join("\n"),
+    providerError: parsed.providerError,
     parsedOutput: parsed.text,
     resumeSessionId: parsed.sessionID,
     structuredOutput: parsed.structuredOutput,

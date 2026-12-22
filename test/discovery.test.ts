@@ -1,9 +1,10 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import * as assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  migrateDiscoveryResult,
   parseDiscoveryResult,
   parsePublicReviewInsight,
 } from "../src/modules/discovery/parser";
@@ -12,6 +13,7 @@ import { inferDiscoveryIntent } from "../src/modules/discovery/prompt";
 import {
   areLikelySamePaper,
   deduplicateDiscoveredPapers,
+  discoveryRecordKey,
   normalizeDiscoveryTitle,
 } from "../src/modules/discovery/normalize";
 import {
@@ -19,6 +21,11 @@ import {
   verifyDiscoveryEvidenceLive,
 } from "../src/modules/discovery/workflow";
 import { inspectOfficialEvidenceURL } from "../src/modules/discovery/providers/officialEvidence";
+import {
+  crossrefProvider,
+  openAlexProvider,
+} from "../src/modules/discovery/providers/scholarly";
+import type { DiscoveryProviderCandidate } from "../src/modules/discovery/types";
 import { buildDiscoveryNoteMarkdown } from "../src/modules/note/discoveryNote";
 import {
   buildDiscoveryEvidenceExtra,
@@ -65,6 +72,73 @@ function paper(overrides: Record<string, unknown> = {}) {
     ...value,
     providerIDs: overrides.providerIDs || { index: String(value.candidateID) },
   };
+}
+
+interface OfficialPage {
+  url: string;
+  title: string;
+  authors: string[];
+  year: number;
+  venueName: string;
+  venueAcronym: string;
+  html: string;
+}
+
+// Shortened copies of real proceedings pages, fetched in December 2026.
+const OFFICIAL_PAGES = JSON.parse(
+  readFileSync(
+    join(__dirname, "fixtures", "discovery", "official-pages.json"),
+    "utf8",
+  ),
+) as Record<string, OfficialPage>;
+
+/** Verifies the agent's claim that a real page shows a main-conference paper. */
+async function verifyOfficialPage(
+  name: string,
+  overrides: Partial<OfficialPage> = {},
+) {
+  const page = { ...OFFICIAL_PAGES[name], ...overrides };
+  const venue = {
+    venueName: page.venueName,
+    venueAcronym: page.venueAcronym,
+  };
+  return verifyDiscoveryEvidenceLive({
+    discovery: parseDiscoveryResult(
+      result([
+        paper({
+          title: page.title,
+          authors: page.authors,
+          year: page.year,
+          ...venue,
+          urls: [page.url],
+          publicationEvidence: [
+            {
+              type: "official_proceedings",
+              sourceName: "Official proceedings",
+              url: page.url,
+              observedTitle: page.title,
+              observedVenue: page.venueName,
+              observedTrack: "Main Conference",
+              observedDecision: "Published",
+              supports: ["identity", "published", "accepted", "main_track"],
+            },
+          ],
+          leadingVenueAssessment: {
+            ...venue,
+            fields: ["machine learning"],
+            judgment: "leading",
+            confidence: "high",
+            basis: "Flagship archival venue of the field.",
+          },
+        }),
+      ]),
+    ),
+    fetch: (async () =>
+      new Response(page.html, {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      })) as typeof fetch,
+  });
 }
 
 function result(papers: unknown[]) {
@@ -2337,6 +2411,86 @@ test("provider evidence uses the shared bound URL even when it is listed second"
   assert.equal(verified.noveltyRadar[0].publicationEvidence[0]?.url, arxivURL);
 });
 
+test("the radar keeps a preprint in every link form of the provider's record", async () => {
+  // OpenAlex lists this paper as http://arxiv.org/abs/2603.13243.
+  const [candidate] = await openAlexProvider.search("diffusion", {
+    fetch: (async () =>
+      new Response(
+        readFileSync(
+          join(
+            __dirname,
+            "fixtures",
+            "discovery",
+            "provider-openalex-preprint.json",
+          ),
+          "utf8",
+        ),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )) as typeof fetch,
+  });
+  const verify = (url: string) =>
+    verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(
+        result([
+          paper({
+            title: candidate.title,
+            authors: candidate.authors,
+            year: candidate.year,
+            publicationClass: "preprint_only",
+            urls: [url],
+            publicationEvidence: [],
+          }),
+        ]),
+      ),
+      providerCandidates: [candidate],
+      fetch: (async () => new Response("", { status: 404 })) as typeof fetch,
+    });
+  for (const url of [
+    "https://arxiv.org/abs/2603.13243",
+    "https://arxiv.org/abs/2603.13243v2",
+    "https://www.arxiv.org/pdf/2603.13243v1.pdf",
+    "https://arxiv.org/html/2603.13243",
+    "https://doi.org/10.48550/arXiv.2603.13243",
+  ]) {
+    const [entry] = (await verify(url)).noveltyRadar;
+    assert.deepEqual(entry?.urls, ["https://arxiv.org/abs/2603.13243"], url);
+    assert.equal(entry.publicationEvidence[0].type, "scholarly_index");
+  }
+  // The same title with another paper's arXiv ID is not the provider's record.
+  await assert.rejects(
+    verify("https://arxiv.org/abs/2603.13244"),
+    /usable papers/i,
+  );
+});
+
+test("record keys join the links of one preprint and keep others apart", () => {
+  for (const [left, right] of [
+    [
+      "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=5074652",
+      "https://doi.org/10.2139/ssrn.5074652",
+    ],
+    [
+      "https://www.biorxiv.org/content/10.1101/2023.01.02.522517v2.full",
+      "http://dx.doi.org/10.1101/2023.01.02.522517",
+    ],
+    [
+      "https://arxiv.org/pdf/cs/0112017v1",
+      "https://doi.org/10.48550/arXiv.cs/0112017",
+    ],
+    ["http://venue.example.org/paper-1", "https://venue.example.org/paper-1"],
+  ]) {
+    assert.equal(discoveryRecordKey(left), discoveryRecordKey(right), left);
+  }
+  assert.notEqual(
+    discoveryRecordKey("https://arxiv.org/abs/2401.00001"),
+    discoveryRecordKey("https://arxiv.org/abs/2401.00002"),
+  );
+  assert.notEqual(
+    discoveryRecordKey("https://venue.example.org/paper?id=1"),
+    discoveryRecordKey("https://venue.example.org/paper?id=2"),
+  );
+});
+
 test("malformed DOI text cannot bypass author and year identity", () => {
   assert.throws(
     () =>
@@ -2452,7 +2606,7 @@ test("live verification discards unbound agent landing URLs", async () => {
     discovery,
     fetch: (async () =>
       new Response(
-        "<title>Verified Paper</title><main>Verified Paper — A. Author — 2026 — Example Conference — Poster</main>",
+        "<title>Verified Paper</title><main>Verified Paper — A. Author — 2026 — Example Conference — Track: Main Conference</main>",
         { status: 200, headers: { "content-type": "text/html" } },
       )) as typeof fetch,
   });
@@ -2488,7 +2642,7 @@ test("provider partial-failure limitations survive live verification", async () 
     ],
     fetch: (async () =>
       new Response(
-        "<title>Verified Paper</title><main>Verified Paper — A. Author — 2026 — Example Conference — Poster</main>",
+        "<title>Verified Paper</title><main>Verified Paper — A. Author — 2026 — Example Conference — Track: Main Conference</main>",
         { status: 200, headers: { "content-type": "text/html" } },
       )) as typeof fetch,
   });
@@ -2814,7 +2968,7 @@ test("short paper titles verify only with exact token and identity corroboration
     sourceFamily: "pmlr",
     pageTitle: "DINO",
     searchableText:
-      "DINO — Alice Author — 2026 — DOI: 10.1234/dino — Example Conference — Poster",
+      "DINO — Alice Author — 2026 — DOI: 10.1234/dino — Example Conference — Track: Main Conference",
     linkedHostnames: [],
     contentType: "text/html",
     checkedAt: "2026-08-14T00:00:00.000Z",
@@ -3048,10 +3202,10 @@ test("a nearby previous row and abstract prose cannot supply main-track evidence
   }
 });
 
-test("known official oral and poster decisions require a non-workshop scope", async () => {
+test("only an official decision turns oral or poster into a main track", async () => {
   for (const [url, label] of [
     ["https://openreview.net/forum?id=paper", "Poster"],
-    ["https://proceedings.neurips.cc/paper/2026/hash/paper.html", "Oral"],
+    ["https://www.usenix.org/conference/example26/presentation/paper", "Oral"],
     ["https://proceedings.mlr.press/v300/paper.html", "Poster"],
   ] as const) {
     const discovery = parseDiscoveryResult(
@@ -3092,7 +3246,19 @@ test("known official oral and poster decisions require a non-workshop scope", as
               { status: 200, headers: { "content-type": "text/html" } },
             )) as typeof fetch),
     });
-    assert.equal(verified.verifiedMain.length, 1, url);
+    // Only the OpenReview decision note names the track. On a proceedings page
+    // the same word can belong to a separate poster track.
+    assert.equal(
+      verified.verifiedMain.length,
+      url.includes("openreview") ? 1 : 0,
+      url,
+    );
+    if (!url.includes("openreview")) {
+      assert.equal(
+        verified.otherPeerReviewed[0].publicationClass,
+        "published_track_unknown",
+      );
+    }
 
     const workshop = await verifyDiscoveryEvidenceLive({
       discovery,
@@ -3883,4 +4049,1084 @@ test("accented and ASCII author spellings are the same discovery identity", () =
     ),
     true,
   );
+});
+
+test("the ACL volume decides the track, not words in the title or abstract", async () => {
+  const main = await verifyOfficialPage("acl-main-demonstration-title");
+  assert.equal(main.verifiedMain[0]?.publicationClass, "verified_main");
+
+  const workshop = await verifyOfficialPage("acl-workshop-oral-title");
+  assert.deepEqual(workshop.verifiedMain, []);
+  assert.equal(
+    workshop.otherPeerReviewed[0].publicationClass,
+    "verified_workshop",
+  );
+});
+
+test("a title or a URL made from the title is not read as a track label", async () => {
+  const verified = await verifyOfficialPage("cvf-main-industry-title");
+  assert.equal(
+    verified.otherPeerReviewed[0].publicationClass,
+    "published_track_unknown",
+  );
+});
+
+test("a NeurIPS page is judged by the track field next to its title", async () => {
+  const main = await verifyOfficialPage("neurips-main");
+  assert.equal(main.verifiedMain[0]?.publicationClass, "verified_main");
+
+  const datasets = await verifyOfficialPage("neurips-datasets-track");
+  assert.deepEqual(datasets.verifiedMain, []);
+  assert.equal(
+    datasets.otherPeerReviewed[0].publicationClass,
+    "published_track_unknown",
+  );
+});
+
+test("a NeurIPS page without a track field is main only up to volume 34", async () => {
+  const early = await verifyOfficialPage("neurips-volume-without-track");
+  assert.equal(early.verifiedMain[0]?.publicationClass, "verified_main");
+
+  const withoutField = await verifyOfficialPage("neurips-main", {
+    html: OFFICIAL_PAGES["neurips-main"].html.replace(
+      '<span class="paper-track">Main Conference Track</span>',
+      "",
+    ),
+  });
+  assert.deepEqual(withoutField.verifiedMain, []);
+  assert.equal(
+    withoutField.otherPeerReviewed[0].publicationClass,
+    "published_track_unknown",
+  );
+});
+
+test("ICLR and IJCAI pages are judged by their own track fields", async () => {
+  for (const name of ["iclr-main", "ijcai-main"]) {
+    const verified = await verifyOfficialPage(name);
+    assert.equal(verified.verifiedMain[0]?.publicationClass, "verified_main");
+  }
+  const survey = await verifyOfficialPage("ijcai-survey-track");
+  assert.deepEqual(survey.verifiedMain, []);
+  assert.equal(
+    survey.otherPeerReviewed[0].publicationClass,
+    "published_track_unknown",
+  );
+});
+
+test("a JMLR page verifies a publication but no main-conference track", async () => {
+  const verified = await verifyOfficialPage("jmlr-article");
+  assert.deepEqual(verified.verifiedMain, []);
+  const [article] = verified.otherPeerReviewed;
+  assert.equal(article.publicationClass, "published_track_unknown");
+  assert.equal(article.publicationEvidence[0].type, "official_proceedings");
+});
+
+/**
+ * Official pages answer as publishers really do: Nature sends more than the
+ * readable size, others block the request. OpenAlex answers normally.
+ */
+const unreadablePagesFetch = (async (input) =>
+  String(input).startsWith("https://api.openalex.org/")
+    ? new Response(
+        readFileSync(
+          join(
+            __dirname,
+            "fixtures",
+            "discovery",
+            "provider-openalex-published.json",
+          ),
+          "utf8",
+        ),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    : String(input).startsWith("https://www.nature.com/")
+      ? new Response("x".repeat(600_000), {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        })
+      : new Response("Just a moment...", { status: 403 })) as typeof fetch;
+
+function claimedPaper(
+  title: string,
+  authors: string[],
+  year: number,
+  venueName: string,
+  url: string,
+) {
+  return paper({
+    candidateID: title,
+    title,
+    authors,
+    year,
+    venueName,
+    urls: [url],
+    publicationEvidence: [
+      {
+        type: "publisher_proceedings",
+        sourceName: "Publisher",
+        url,
+        observedTitle: title,
+        observedVenue: venueName,
+        observedTrack: "Main Conference",
+        observedDecision: "Published",
+        supports: ["identity", "published", "accepted", "main_track"],
+      },
+    ],
+    leadingVenueAssessment: {
+      venueName,
+      fields: ["example field"],
+      judgment: "leading",
+      confidence: "high",
+      basis: "Selective archival venue of the field.",
+    },
+  });
+}
+
+test("a real paper stays visible when its official page cannot be verified", async () => {
+  const nature = claimedPaper(
+    "Highly accurate protein structure prediction with AlphaFold",
+    ["John Jumper", "Richard Evans"],
+    2021,
+    "Nature",
+    "https://www.nature.com/articles/s41586-021-03819-2",
+  );
+  const otherVenue = claimedPaper(
+    "Group Normalization",
+    ["Yuxin Wu", "Kaiming He"],
+    2018,
+    "European Conference on Computer Vision",
+    "https://link.springer.com/chapter/10.1007/978-3-030-01261-8_1",
+  );
+  const invented = claimedPaper(
+    "An Invented Paper Without Any Record",
+    ["Nobody Known"],
+    2024,
+    "Nature",
+    "https://www.nature.com/articles/s41586-024-99999-9",
+  );
+  const verified = await verifyDiscoveryEvidenceLive({
+    discovery: parseDiscoveryResult(result([nature, otherVenue, invented])),
+    fetch: unreadablePagesFetch,
+  });
+
+  assert.deepEqual(verified.verifiedMain, []);
+  const [published, unconfirmed, ...rest] = verified.otherPeerReviewed;
+  assert.deepEqual(rest, []);
+  // The index names the claimed venue.
+  assert.equal(published.title, nature.title);
+  assert.equal(published.publicationClass, "published_track_unknown");
+  assert.equal(published.evidenceConfidence, "low");
+  assert.deepEqual(published.urls, [
+    "https://doi.org/10.1038/s41586-021-03819-2",
+  ]);
+  assert.deepEqual(
+    published.publicationEvidence.map(({ type, supports }) => ({
+      type,
+      supports,
+    })),
+    [{ type: "scholarly_index", supports: ["identity", "published"] }],
+  );
+  // The index lists the paper at another venue than the agent claimed.
+  assert.equal(unconfirmed.title, otherVenue.title);
+  assert.equal(unconfirmed.publicationClass, "unverified");
+  assert.equal(unconfirmed.evidenceConfidence, "none");
+  // No page and no index knows this one: it is named, not listed.
+  assert.match(
+    verified.limitations[0],
+    /^Not shown, .*“An Invented Paper Without Any Record”\.$/,
+  );
+
+  const restored = migrateDiscoveryResult(JSON.parse(JSON.stringify(verified)));
+  assert.deepEqual(
+    restored?.otherPeerReviewed.map((entry) => entry.publicationClass),
+    ["published_track_unknown", "unverified"],
+  );
+});
+
+test("an official page that confirms only the paper is completed by an index", async () => {
+  const forum = "https://openreview.net/forum?id=no-decision";
+  const claim = paper({
+    urls: [forum],
+    publicationEvidence: [
+      {
+        type: "official_decision",
+        sourceName: "OpenReview",
+        url: forum,
+        observedTitle: "Verified Paper",
+        observedVenue: "Example Conference",
+        observedDecision: "Accept",
+        supports: ["identity", "published", "accepted", "main_track"],
+      },
+    ],
+  });
+  const verify = (venueName: string | undefined, decision?: string) =>
+    verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(result([claim])),
+      providerCandidates: [
+        {
+          provider: "openalex",
+          providerID: "https://openalex.org/W1",
+          title: "Verified Paper",
+          authors: ["A. Author"],
+          year: 2026,
+          venueName,
+          urls: ["https://openalex.org/W1"],
+          retracted: false,
+        },
+      ],
+      fetch: openReviewFetch({
+        forumID: "no-decision",
+        page: "<title>Verified Paper</title><main>Verified Paper — A. Author — 2026 — Example Conference</main>",
+        officialReview: true,
+        decision,
+      }),
+    });
+
+  const [published] = (await verify("Example Conference")).otherPeerReviewed;
+  assert.equal(published.publicationClass, "published_track_unknown");
+  assert.deepEqual(
+    published.publicationEvidence.map((entry) => entry.type),
+    ["official_decision", "scholarly_index"],
+  );
+  // A preprint record names no venue that published the paper.
+  const [unconfirmed] = (await verify("arXiv")).otherPeerReviewed;
+  assert.equal(unconfirmed.publicationClass, "unverified");
+  // An official rejection outranks whatever an index says.
+  await assert.rejects(
+    verify("Example Conference", "Reject"),
+    /usable papers/i,
+  );
+});
+
+test("an agent cannot place an unverified paper in a lane by itself", () => {
+  const claim = {
+    ...claimedPaper(
+      "Group Normalization",
+      ["Yuxin Wu"],
+      2018,
+      "European Conference on Computer Vision",
+      "https://link.springer.com/chapter/10.1007/978-3-030-01261-8_1",
+    ),
+    publicationClass: "unverified",
+    publicationEvidence: [
+      {
+        type: "scholarly_index",
+        sourceName: "Live scholarly provider: openalex",
+        url: "https://openalex.org/W2795783309",
+        observedTitle: "Group Normalization",
+        supports: ["identity"],
+      },
+    ],
+  };
+  const parsed = parseDiscoveryResult(result([paper(), claim]));
+  assert.deepEqual(parsed.otherPeerReviewed, []);
+  assert.equal(parsed.excluded[0].reason, "unsupported_claim");
+});
+
+test("main claims that fail the track check are not dropped by the lane limit", async () => {
+  const { url, html, title, ...page } = OFFICIAL_PAGES["jmlr-article"];
+  const titles = Array.from(
+    { length: 10 },
+    (_value, index) => `${title} Part ${index + 1}`,
+  );
+  const verified = await verifyDiscoveryEvidenceLive({
+    discovery: parseDiscoveryResult(
+      result(
+        titles.map((entry, index) => ({
+          ...claimedPaper(
+            entry,
+            page.authors,
+            page.year,
+            page.venueName,
+            `${url}?part=${index + 1}`,
+          ),
+          venueAcronym: page.venueAcronym,
+        })),
+      ),
+    ),
+    fetch: (async (input) =>
+      new Response(
+        html
+          .split(title)
+          .join(
+            titles[Number(new URL(String(input)).searchParams.get("part")) - 1],
+          ),
+        { status: 200, headers: { "content-type": "text/html" } },
+      )) as typeof fetch,
+  });
+  assert.equal(verified.otherPeerReviewed.length, 10);
+  assert.deepEqual(verified.excluded, []);
+});
+
+test("a link's query supplies no track, year or DOI", async () => {
+  const query = "?ref=aclanthology.org/2023.acl-long.1/";
+  const workshop = await verifyOfficialPage("acl-workshop-oral-title", {
+    url: OFFICIAL_PAGES["acl-workshop-oral-title"].url + query,
+  });
+  assert.deepEqual(workshop.verifiedMain, []);
+  assert.equal(
+    workshop.otherPeerReviewed[0].publicationClass,
+    "verified_workshop",
+  );
+  const datasets = await verifyOfficialPage("neurips-datasets-track", {
+    url: OFFICIAL_PAGES["neurips-datasets-track"].url + query,
+  });
+  assert.deepEqual(datasets.verifiedMain, []);
+
+  const { url } = OFFICIAL_PAGES["jmlr-article"];
+  const sameYear = await verifyOfficialPage("jmlr-article", {
+    url: `${url}?from=search`,
+  });
+  assert.equal(sameYear.otherPeerReviewed.length, 1);
+  await assert.rejects(
+    verifyOfficialPage("jmlr-article", { url: `${url}?y=1999`, year: 1999 }),
+    /usable papers/i,
+  );
+});
+
+test("a track label in a program's title keeps the paper out of the main lane", async () => {
+  const verify = (title: string) =>
+    verifyOfficialPage("neurips-main", {
+      url: "https://iscaconf.org/isca2023/program/",
+      title,
+      authors: ["Ann Author", "Bob Writer"],
+      year: 2023,
+      venueName: "International Symposium on Computer Architecture",
+      venueAcronym: "ISCA",
+      html: `<title>ISCA 2023 Main Program</title><body>ISCA 2023 Main Program. International Symposium on Computer Architecture 2023. Session 3B: Memory systems. ${title}. Ann Author, Bob Writer. Session 4: Other</body>`,
+    });
+  for (const title of [
+    "Fast Cache Simulation (Demo)",
+    "Fast Cache Simulation (Extended Abstract)",
+    "[Demo] Fast Cache Simulation",
+    "Fast Cache Simulation: Workshop Overview",
+    "Fast Cache Simulation - Demo Paper",
+    "Tutorial: Fast Cache Simulation",
+  ]) {
+    await assert.rejects(verify(title), /usable papers/i, title);
+  }
+  // Here the words belong to the subject of the paper.
+  for (const title of [
+    "Fast Cache Simulation for Servers",
+    "Learning Cache Policies from Demonstrations",
+    "Caching in Industry: A Decade of Lessons from Large Fleets",
+  ]) {
+    const verified = await verify(title);
+    assert.equal(verified.verifiedMain[0]?.title, title);
+  }
+});
+
+/** An OpenReview submission that OpenAlex lists as a paper of the conference. */
+async function verifyOpenReviewSubmission(params: {
+  venue: string;
+  venueID: string;
+  decision?: string;
+  fullName?: boolean;
+}) {
+  const forum = "https://openreview.net/forum?id=submission";
+  const venue = params.fullName
+    ? {
+        venueName: "Conference on Neural Information Processing Systems",
+        venueAcronym: "NeurIPS",
+      }
+    : { venueName: "NeurIPS" };
+  return verifyDiscoveryEvidenceLive({
+    discovery: parseDiscoveryResult(
+      result([
+        paper({
+          year: 2023,
+          urls: [forum],
+          ...venue,
+          leadingVenueAssessment: {
+            ...venue,
+            fields: ["machine learning"],
+            judgment: "leading",
+            confidence: "high",
+            basis: "Flagship archival venue of the field.",
+          },
+          publicationEvidence: [
+            {
+              type: "official_decision",
+              sourceName: "OpenReview",
+              url: forum,
+              observedTitle: "Verified Paper",
+              observedVenue: venue.venueName,
+              observedTrack: "Main Conference",
+              observedDecision: "Accept",
+              supports: ["identity", "published", "accepted", "main_track"],
+            },
+          ],
+        }),
+      ]),
+    ),
+    providerCandidates: [
+      {
+        provider: "openalex",
+        providerID: "W1",
+        title: "Verified Paper",
+        authors: ["A. Author"],
+        year: 2023,
+        venueName: "Neural Information Processing Systems",
+        urls: ["https://openalex.org/W1"],
+        retracted: false,
+      },
+    ],
+    fetch: openReviewFetch({
+      forumID: "submission",
+      page: `<title>Verified Paper | OpenReview</title><main>Verified Paper — A. Author — Published: 2023 — ${params.venue}</main>`,
+      invitationPrefix: params.venueID,
+      ...params,
+    }),
+  });
+}
+
+test("a separate OpenReview track is published, but not at the main conference", async () => {
+  for (const [venue, venueID] of [
+    [
+      "NeurIPS 2023 Datasets and Benchmarks Poster",
+      "NeurIPS.cc/2023/Track/Datasets_and_Benchmarks",
+    ],
+    ["NeurIPS 2023 Position Paper Track", "NeurIPS.cc/2023/Position_Paper"],
+  ]) {
+    for (const fullName of [false, true]) {
+      const verified = await verifyOpenReviewSubmission({
+        venue,
+        venueID,
+        fullName,
+        decision: "Accept (Poster)",
+      });
+      assert.deepEqual(verified.verifiedMain, [], venue);
+      assert.equal(
+        verified.otherPeerReviewed[0].publicationClass,
+        "published_track_unknown",
+        venue,
+      );
+    }
+  }
+  const main = await verifyOpenReviewSubmission({
+    venue: "NeurIPS 2023 poster",
+    venueID: "NeurIPS.cc/2023/Conference",
+    decision: "Accept (poster)",
+  });
+  assert.equal(main.verifiedMain[0]?.publicationClass, "verified_main");
+});
+
+test("an index cannot overrule what OpenReview says about its submission", async () => {
+  for (const [venue, venueID, decision] of [
+    [
+      "NeurIPS 2023 Workshop MATH-AI Poster",
+      "NeurIPS.cc/2023/Workshop/MATH-AI",
+      "Accept (poster)",
+    ],
+    ["Submitted to NeurIPS 2023", "NeurIPS.cc/2023/Conference", "Reject"],
+    [
+      "Submitted to NeurIPS 2023",
+      "NeurIPS.cc/2023/Conference/Rejected_Submission",
+    ],
+    [
+      "NeurIPS 2023 Conference Desk Rejected Submission",
+      "NeurIPS.cc/2023/Conference/Desk_Rejected_Submission",
+    ],
+    [
+      "NeurIPS 2023 Conference Withdrawn Submission",
+      "NeurIPS.cc/2023/Conference/Withdrawn_Submission",
+    ],
+    ["NeurIPS 2023 Submission", "NeurIPS.cc/2023/Conference/Submission"],
+  ]) {
+    await assert.rejects(
+      verifyOpenReviewSubmission({ venue, venueID, decision, fullName: true }),
+      /usable papers/i,
+      venueID,
+    );
+  }
+});
+
+test("a retracted ACL paper is not shown, and the user is told", async () => {
+  const page = OFFICIAL_PAGES["acl-retracted"];
+  const withoutMark = page.html.split("[RETRACTED] ").join("");
+  const box = "<b>This paper has been retracted.</b>";
+  assert.ok(withoutMark.includes(box));
+  for (const html of [
+    page.html,
+    page.html.replace(box, ""),
+    withoutMark,
+    withoutMark.replace(
+      box,
+      '<b>This paper has been <a href="/faq/#removal">removed</a>.</b>',
+    ),
+    withoutMark
+      .replace(box, "")
+      .split(page.title)
+      .join(`${page.title} (Retracted)`),
+  ]) {
+    await assert.rejects(
+      verifyOfficialPage("acl-retracted", { html }),
+      /Not shown, because they were retracted, withdrawn or rejected: “Prosodic segmentation for parsing spoken dialogue”/,
+    );
+  }
+  // The same page is a good one when it carries neither mark nor box.
+  const verified = await verifyOfficialPage("acl-retracted", {
+    html: withoutMark.replace(box, ""),
+  });
+  assert.equal(verified.verifiedMain[0]?.title, page.title);
+});
+
+test("a paper about retractions is not a retracted paper", async () => {
+  const page = OFFICIAL_PAGES["acl-main-demonstration-title"];
+  for (const title of [
+    "Retracted Papers in Natural Language Processing",
+    "Retraction: The Other Face of Research Collaboration",
+    "Why Was This Paper Retracted? A Corpus Study",
+    "Citing Work after It Was Retracted",
+  ]) {
+    const verified = await verifyOfficialPage("acl-main-demonstration-title", {
+      title,
+      html: page.html
+        .split(page.title)
+        .join(title)
+        .replace(
+          "In-context learning is",
+          "We study papers that were retracted. The paper was retracted in half of the cases. In-context learning is",
+        ),
+    });
+    assert.equal(verified.verifiedMain[0]?.title, title);
+  }
+});
+
+test("a mark in the title that the agent reports excludes the paper", () => {
+  const titles = [
+    "[RETRACTED] Example Paper",
+    "RETRACTED ARTICLE: Example Paper",
+    "WITHDRAWN: Example Paper",
+    "Example Paper (Retracted)",
+    "Example Paper - RETRACTED",
+    "Retraction Note: Example Paper",
+    "Retraction notice to “Example Paper”",
+  ];
+  const parsed = parseDiscoveryResult(
+    result([
+      paper(),
+      ...titles.map((title, index) =>
+        paper({
+          title,
+          candidateID: `retracted-${index}`,
+          year: 2000 + 3 * index,
+        }),
+      ),
+    ]),
+  );
+  assert.deepEqual(
+    [...parsed.verifiedMain, ...parsed.otherPeerReviewed].map(
+      ({ title }) => title,
+    ),
+    ["Verified Paper"],
+  );
+  assert.deepEqual(
+    parsed.excluded.map(({ reason }) => reason),
+    titles.map(() => "rejected_or_withdrawn"),
+  );
+});
+
+const discoveryFixture = (name: string) =>
+  readFileSync(join(__dirname, "fixtures", "discovery", name), "utf8");
+
+type IndexRequest =
+  | "openalex-doi"
+  | "openalex-search"
+  | "crossref-doi"
+  | "crossref-search";
+
+/**
+ * Publishers block every page. An index without an answer has no record. "slow"
+ * is the same after 7 seconds, and "hang" waits until the request is cancelled.
+ */
+function indexFetch(answers: Partial<Record<IndexRequest, string | number>>) {
+  const requests: IndexRequest[] = [];
+  const fetcher = (async (input, init) => {
+    const url = new URL(String(input));
+    const index = {
+      "api.openalex.org": "openalex",
+      "api.crossref.org": "crossref",
+    }[url.hostname] as "openalex" | "crossref" | undefined;
+    if (!index) return new Response("Just a moment...", { status: 403 });
+    const isSearch =
+      url.searchParams.has("search") ||
+      url.searchParams.has("query.bibliographic");
+    const request: IndexRequest = `${index}-${isSearch ? "search" : "doi"}`;
+    requests.push(request);
+    const answer = answers[request];
+    if (answer === "hang" || answer === "slow") {
+      await new Promise<void>((resolve, reject) => {
+        if (answer === "slow") setTimeout(resolve, 7_000);
+        init?.signal?.addEventListener("abort", () =>
+          reject(init.signal?.reason),
+        );
+      });
+    }
+    if (typeof answer === "number") return new Response("", { status: answer });
+    if (answer && answer !== "slow") return new Response(answer);
+    return isSearch
+      ? new Response('{"results":[],"message":{"items":[]}}', { status: 200 })
+      : new Response("", { status: 404 });
+  }) as typeof fetch;
+  return { requests, fetch: fetcher };
+}
+
+const CHATGPT_PAPER = claimedPaper(
+  "Students’ Acceptance of ChatGPT in Higher Education: An Extended Unified Theory of Acceptance and Use of Technology",
+  ["Artur Strzelecki"],
+  2023,
+  "Innovative Higher Education",
+  "https://link.springer.com/article/10.1007/s10755-023-09686-1",
+);
+const ALPHAFOLD = claimedPaper(
+  "Highly accurate protein structure prediction with AlphaFold",
+  ["John Jumper", "Richard Evans"],
+  2021,
+  "Nature",
+  "https://www.nature.com/articles/s41586-021-03819-2",
+);
+const XGBOOST = {
+  ...claimedPaper(
+    "XGBoost: A Scalable Tree Boosting System",
+    ["Tianqi Chen", "Carlos Guestrin"],
+    2016,
+    "ACM SIGKDD International Conference on Knowledge Discovery and Data Mining",
+    "https://dl.acm.org/doi/10.1145/2939672.2939785",
+  ),
+  venueAcronym: "KDD",
+};
+
+test("a paper that an index reports as retracted is not shown", async () => {
+  const [notice, retracted] = await crossrefProvider.search("topic", {
+    fetch: indexFetch({
+      "crossref-search": discoveryFixture("provider-crossref-retracted.json"),
+    }).fetch,
+  });
+  const unmarked = { ...retracted, retracted: false };
+  const verify = (
+    providerCandidates: DiscoveryProviderCandidate[],
+    answers: Parameters<typeof indexFetch>[0] = {},
+    claim: Record<string, unknown> = CHATGPT_PAPER,
+  ) =>
+    verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(result([claim, ALPHAFOLD])),
+      providerCandidates,
+      fetch: indexFetch({
+        "openalex-search": discoveryFixture("provider-openalex-published.json"),
+        ...answers,
+      }).fetch,
+    });
+  const assertRetracted = async (
+    ...args: Parameters<typeof verify>
+  ): Promise<void> => {
+    const verified = await verify(...args);
+    assert.deepEqual(
+      [...verified.otherPeerReviewed, ...verified.noveltyRadar].map(
+        ({ title }) => title,
+      ),
+      [ALPHAFOLD.title],
+    );
+    assert.match(
+      verified.limitations[0],
+      /^Not shown, because they were retracted, withdrawn or rejected: “Students’ Acceptance of ChatGPT/,
+    );
+  };
+
+  await assertRetracted([retracted]);
+  // The notice is a record of its own, with a later year.
+  await assertRetracted([unmarked, notice]);
+  await assertRetracted([notice, unmarked]);
+  await assertRetracted([
+    { ...unmarked, title: `RETRACTED ARTICLE: ${retracted.title}` },
+  ]);
+  // Semantic Scholar and DBLP do not report retractions.
+  const silent = { ...retracted, provider: "dblp", retracted: undefined };
+  await assertRetracted([silent], {
+    "crossref-doi": JSON.stringify({
+      message: JSON.parse(discoveryFixture("provider-crossref-retracted.json"))
+        .message.items[1],
+    }),
+  });
+  // The link of a preprint does not hide the retraction of the article.
+  await assertRetracted(
+    [retracted],
+    {},
+    {
+      ...CHATGPT_PAPER,
+      doi: "10.48550/arxiv.2305.00001",
+      publicationClass: "preprint_only",
+      urls: ["https://arxiv.org/abs/2305.00001"],
+      publicationEvidence: [
+        {
+          type: "preprint_record",
+          sourceName: "arXiv",
+          url: "https://arxiv.org/abs/2305.00001",
+          observedTitle: CHATGPT_PAPER.title,
+          supports: ["identity"],
+        },
+      ],
+    },
+  );
+
+  // The same record without a retraction is shown.
+  const shown = await verify([unmarked]);
+  assert.equal(shown.otherPeerReviewed.length, 2);
+  // Another paper with the same first words is not touched by the notice.
+  const other = await verify([
+    unmarked,
+    { ...notice, title: "Retraction Note: Students’ Acceptance of ChatGPT" },
+  ]);
+  assert.equal(other.otherPeerReviewed.length, 2);
+});
+
+test("an official page does not hide a retraction that an index reports", async () => {
+  const { html, ...page } = OFFICIAL_PAGES["neurips-main"];
+  const venue = {
+    venueName: page.venueName,
+    venueAcronym: page.venueAcronym,
+  };
+  const claim = {
+    ...claimedPaper(
+      page.title,
+      page.authors,
+      page.year,
+      page.venueName,
+      page.url,
+    ),
+    ...venue,
+  };
+  const verify = (retracted: boolean) =>
+    verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(result([claim])),
+      providerCandidates: [
+        {
+          provider: "openalex",
+          providerID: "W1",
+          title: page.title,
+          authors: page.authors,
+          year: page.year,
+          urls: ["https://openalex.org/W1"],
+          retracted,
+        },
+      ],
+      fetch: (async () =>
+        new Response(html, {
+          headers: { "content-type": "text/html" },
+        })) as typeof fetch,
+    });
+  const verified = await verify(false);
+  assert.equal(
+    [...verified.verifiedMain, ...verified.otherPeerReviewed].length,
+    1,
+  );
+  await assert.rejects(verify(true), /retracted, withdrawn or rejected/);
+});
+
+test("a paper counts as published only when an index could report a retraction", async () => {
+  const silent: DiscoveryProviderCandidate = {
+    provider: "dblp",
+    providerID: "journals/ihe/Strzelecki23",
+    title: CHATGPT_PAPER.title,
+    authors: ["Artur Strzelecki"],
+    year: 2023,
+    venueName: "Innovative Higher Education",
+    urls: ["https://dblp.org/rec/journals/ihe/Strzelecki23"],
+  };
+  const verify = async (answers: Parameters<typeof indexFetch>[0]) => {
+    const verified = await verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(result([CHATGPT_PAPER])),
+      providerCandidates: [silent],
+      fetch: indexFetch(answers).fetch,
+    });
+    return {
+      status: verified.otherPeerReviewed[0].publicationClass,
+      limitations: verified.limitations.join(" "),
+    };
+  };
+  assert.equal((await verify({})).status, "published_track_unknown");
+  const unanswered = await verify({
+    "crossref-search": 503,
+    "openalex-search": 429,
+  });
+  assert.equal(unanswered.status, "unverified");
+  assert.match(unanswered.limitations, /Crossref did not answer every request/);
+  assert.match(unanswered.limitations, /OpenAlex accepts no more requests/);
+});
+
+test("index lookups save the small daily search limit of OpenAlex", async () => {
+  const verify = async (
+    claim: Record<string, unknown>,
+    answers: Parameters<typeof indexFetch>[0],
+  ) => {
+    const index = indexFetch(answers);
+    const verified = await verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(result([claim])),
+      fetch: index.fetch,
+    }).catch(() => undefined);
+    return {
+      requests: index.requests,
+      status: verified?.otherPeerReviewed[0].publicationClass,
+    };
+  };
+  const [openAlexRecord] = JSON.parse(
+    discoveryFixture("provider-openalex-published.json"),
+  ).results;
+  const crossref = discoveryFixture("provider-crossref-published.json");
+
+  // The DOI names the record, so no search is needed.
+  assert.deepEqual(
+    await verify(
+      { ...ALPHAFOLD, doi: "10.1038/s41586-021-03819-2" },
+      { "openalex-doi": JSON.stringify(openAlexRecord) },
+    ),
+    {
+      requests: ["openalex-doi", "crossref-doi"],
+      status: "published_track_unknown",
+    },
+  );
+  // Without a DOI, Crossref is searched first. ACM titles come in two parts.
+  for (const claim of [ALPHAFOLD, XGBOOST]) {
+    assert.deepEqual(await verify(claim, { "crossref-search": crossref }), {
+      requests: ["crossref-search"],
+      status: "published_track_unknown",
+    });
+  }
+  // Another venue name in Crossref: the DOI finds the record in OpenAlex.
+  const otherName = JSON.parse(crossref);
+  otherName.message.items[1]["container-title"] = ["Springer Nature Reprints"];
+  assert.deepEqual(
+    await verify(ALPHAFOLD, {
+      "crossref-search": JSON.stringify(otherName),
+      "openalex-doi": JSON.stringify(openAlexRecord),
+    }),
+    {
+      requests: ["crossref-search", "openalex-doi"],
+      status: "published_track_unknown",
+    },
+  );
+  // A Crossref record needs the same title, year and author.
+  const claimAs = (title: string, authors: string[], year: number) =>
+    claimedPaper(title, authors, year, "Nature", ALPHAFOLD.urls[0]);
+  for (const claim of [
+    claimAs(ALPHAFOLD.title.replace("AlphaFold", "X"), ["John Jumper"], 2021),
+    claimAs(ALPHAFOLD.title, ["John Jumper"], 2015),
+    claimAs(ALPHAFOLD.title, ["Ada Other"], 2021),
+  ]) {
+    assert.deepEqual(await verify(claim, { "crossref-search": crossref }), {
+      requests: ["crossref-search", "openalex-search"],
+      status: undefined,
+    });
+  }
+});
+
+/** Lets requests time out without waiting for them. */
+async function runWithFakeTime<T>(context: TestContext, run: () => Promise<T>) {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const started = Date.now();
+  let settled = false;
+  const pending = run().finally(() => {
+    settled = true;
+  });
+  pending.catch(() => undefined);
+  while (!settled) {
+    for (let turn = 0; turn < 20; turn++) await new Promise(setImmediate);
+    if (!settled) context.mock.timers.tick(500);
+  }
+  const seconds = (Date.now() - started) / 1_000;
+  context.mock.timers.reset();
+  return { seconds, outcome: await pending.catch((error: Error) => error) };
+}
+
+const TWELVE_PAPERS = Array.from({ length: 12 }, (_value, index) =>
+  claimedPaper(
+    `Distinct Paper ${"ABCDEFGHIJKL"[index]}${index}`,
+    [`Ann Author${index}`],
+    2023,
+    "Nature",
+    `https://www.nature.com/articles/${index}`,
+  ),
+);
+
+test("an index that refuses or hangs is not asked again in the same run", async (context) => {
+  for (const [answer, limit] of [
+    [429, 3],
+    ["hang", 30],
+  ] as const) {
+    const index = indexFetch({ "openalex-search": answer });
+    const { seconds, outcome } = await runWithFakeTime(context, () =>
+      verifyDiscoveryEvidenceLive({
+        discovery: parseDiscoveryResult(result(TWELVE_PAPERS)),
+        fetch: index.fetch,
+        deadline: Date.now() + 600_000,
+      }),
+    );
+    const count = (request: IndexRequest) =>
+      index.requests.filter((entry) => entry === request).length;
+    assert.equal(count("crossref-search"), 12);
+    assert.ok(count("openalex-search") <= 3, String(answer));
+    assert.ok(seconds <= limit, `${answer}: ${seconds} s`);
+    assert.match(
+      String(outcome),
+      /OpenAlex .*not all papers were checked there/,
+    );
+  }
+});
+
+test("the index lookups of one run share one time limit", async (context) => {
+  for (const [crossref, openAlex] of [
+    ["hang", "hang"],
+    ["slow", "hang"],
+    ["slow", "slow"],
+  ]) {
+    const index = indexFetch({
+      "crossref-search": crossref,
+      "openalex-search": openAlex,
+    });
+    const { seconds, outcome } = await runWithFakeTime(context, () =>
+      verifyDiscoveryEvidenceLive({
+        discovery: parseDiscoveryResult(result(TWELVE_PAPERS)),
+        fetch: index.fetch,
+        deadline: Date.now() + 600_000,
+      }),
+    );
+    assert.ok(seconds <= 32, `${crossref}, ${openAlex}: ${seconds} s`);
+    assert.match(String(outcome), /not all papers were checked/);
+  }
+});
+
+test("Crossref can report a withdrawal that OpenAlex misses", async () => {
+  const [record] = JSON.parse(
+    discoveryFixture("provider-openalex-published.json"),
+  ).results;
+  const work = JSON.parse(discoveryFixture("provider-crossref-published.json"))
+    .message.items[1];
+  const verify = (updates: { type: string }[]) =>
+    verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(
+        result([{ ...ALPHAFOLD, doi: "10.1038/s41586-021-03819-2" }]),
+      ),
+      fetch: indexFetch({
+        "openalex-doi": JSON.stringify({ ...record, is_retracted: false }),
+        "crossref-doi": JSON.stringify({
+          message: { ...work, "updated-by": updates },
+        }),
+      }).fetch,
+    });
+  await assert.rejects(
+    verify([{ type: "withdrawal" }]),
+    /retracted, withdrawn or rejected: “Highly accurate/,
+  );
+  const corrected = await verify([{ type: "correction" }]);
+  assert.equal(corrected.otherPeerReviewed[0].title, ALPHAFOLD.title);
+});
+
+test("a withdrawn second copy does not hide the sound paper", async () => {
+  const [sound] = (
+    await openAlexProvider.search("topic", {
+      fetch: indexFetch({
+        "openalex-search": discoveryFixture("provider-openalex-published.json"),
+      }).fetch,
+    })
+  ).filter(({ title }) => title === ALPHAFOLD.title);
+  const copy = {
+    ...sound,
+    provider: "crossref",
+    title: `WITHDRAWN: ${sound.title}`,
+    doi: "10.1016/j.copy.2021.01.001",
+    urls: ["https://doi.org/10.1016/j.copy.2021.01.001"],
+    providerIDs: {},
+    retracted: true,
+  };
+  const verify = (providerCandidates: DiscoveryProviderCandidate[]) =>
+    verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(result([ALPHAFOLD])),
+      providerCandidates,
+      fetch: indexFetch({}).fetch,
+    });
+  for (const candidates of [
+    [copy, sound],
+    [sound, copy],
+  ]) {
+    const verified = await verify(candidates);
+    assert.equal(verified.otherPeerReviewed[0].title, ALPHAFOLD.title);
+    assert.equal(
+      verified.otherPeerReviewed[0].publicationClass,
+      "published_track_unknown",
+    );
+  }
+  // The same DOI, a notice, or a sound record of another venue changes nothing.
+  for (const candidates of [
+    [copy],
+    [sound, { ...copy, doi: sound.doi }],
+    [sound, { ...copy, title: `Retraction Note: ${sound.title}` }],
+    [{ ...sound, venueName: "Another Journal" }, copy],
+  ])
+    await assert.rejects(verify(candidates), /retracted, withdrawn or reject/);
+});
+
+test("without OpenAlex, Crossref gets all the time", async (context) => {
+  const { outcome } = await runWithFakeTime(context, () => {
+    const index = indexFetch({ "openalex-doi": "hang" });
+    let answers = 0;
+    return verifyDiscoveryEvidenceLive({
+      discovery: parseDiscoveryResult(
+        result(
+          TWELVE_PAPERS.map((entry, position) => ({
+            ...entry,
+            doi: `10.5555/paper.${position}`,
+          })),
+        ),
+      ),
+      fetch: (async (input, init) => {
+        if (!String(input).startsWith("https://api.crossref.org/works/10."))
+          return index.fetch(input, init);
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        answers += 1;
+        return new Response("", { status: 404 });
+      }) as typeof fetch,
+      deadline: Date.now() + 600_000,
+    })
+      .catch(() => undefined)
+      .then(() => answers);
+  });
+  assert.equal(outcome, 12);
+});
+
+test("a slow Crossref leaves time for OpenAlex", async (context) => {
+  for (const answer of ["slow", "hang"]) {
+    const index = indexFetch({
+      "crossref-search": answer,
+      "openalex-search": discoveryFixture("provider-openalex-published.json"),
+    });
+    const { outcome } = await runWithFakeTime(context, () =>
+      verifyDiscoveryEvidenceLive({
+        discovery: parseDiscoveryResult(
+          result([...TWELVE_PAPERS.slice(0, 11), ALPHAFOLD]),
+        ),
+        fetch: index.fetch,
+        deadline: Date.now() + 600_000,
+      }),
+    );
+    assert.ok(!(outcome instanceof Error), String(outcome));
+    assert.equal(outcome.otherPeerReviewed[0].title, ALPHAFOLD.title);
+    assert.equal(
+      index.requests.filter((entry) => entry === "openalex-search").length,
+      12,
+    );
+  }
+});
+
+test("cancelling stops the index lookups", async () => {
+  const controller = new AbortController();
+  const index = indexFetch({ "crossref-search": "hang" });
+  const pending = verifyDiscoveryEvidenceLive({
+    discovery: parseDiscoveryResult(result(TWELVE_PAPERS)),
+    fetch: index.fetch,
+    signal: controller.signal,
+  });
+  while (!index.requests.length) await new Promise(setImmediate);
+  controller.abort(new Error("Cancelled by the user."));
+  await assert.rejects(pending, /Cancelled by the user/);
+  assert.ok(index.requests.length <= 3);
 });

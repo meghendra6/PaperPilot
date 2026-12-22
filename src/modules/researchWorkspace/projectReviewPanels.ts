@@ -39,9 +39,11 @@ import {
   button,
   markTemplateRecommendation,
   metric,
+  reportSaveError,
   setMessage,
   textArea,
   textInput,
+  warnRunningAnalysis,
   type ProjectNavigation,
 } from "./projectSurfaceShared";
 import {
@@ -110,6 +112,8 @@ export function renderCitationHealthPanel(
         // second, smaller source and persisted-excerpt bound.
         draftText.value = await file.slice(0, 500_000).text();
         draftName.value = file.name;
+        // No input event marks a text that was not typed.
+        draftText.dataset.dirty = draftName.dataset.dirty = "true";
         setMessage(
           root,
           file.size > 500_000
@@ -159,6 +163,14 @@ export function renderCitationHealthPanel(
           capturedPapers,
           generation,
         );
+        // The checklist holds this draft now, so the window is not held for it.
+        if (draftText.value.trim() && draftText.value.length <= 16_000)
+          for (const field of Array.from(
+            root.querySelectorAll<HTMLElement>(
+              ".pprw-citation-health-panel textarea, .pprw-citation-health-panel input[type='text']",
+            ),
+          ) as HTMLElement[])
+            if (field.dataset.dirty) field.dataset.dirty = "saved";
       } catch (error) {
         setMessage(
           root,
@@ -657,6 +669,11 @@ export function renderContradictionGapPanel(
           capturedPapers,
           generation,
         );
+        warnRunningAnalysis(
+          root,
+          details.project.projectID,
+          "Review saved. It changes a result that the running analysis may use, so the analysis may not complete. If it stops, run it again.",
+        );
       } catch (error) {
         setMessage(
           root,
@@ -690,6 +707,13 @@ export function renderScreeningLog(
   generation: symbol,
   navigation: ProjectNavigation,
 ) {
+  const redraw = () =>
+    navigation.renderProject(
+      root,
+      details.project.projectID,
+      capturedPapers,
+      generation,
+    );
   const section = element(doc, "section", "pprw-project-panel pprw-screening");
   section.append(
     element(doc, "h3", "", "Screening & exclusion log"),
@@ -754,24 +778,23 @@ export function renderScreeningLog(
     button(doc, "Save screening protocol", async () => {
       try {
         setMessage(root, "Saving screening protocol…");
-        await updateResearchWorkspaceScreeningProtocol({
-          projectID: details.project.projectID,
-          expectedProjectRevision: details.projectRevision,
+        const { project } = await updateResearchWorkspaceScreeningProtocol({
+          shown: details,
           inclusionCriteria: inclusion.value.split(/\r?\n/),
           exclusionCriteria: exclusion.value.split(/\r?\n/),
         });
-        await navigation.renderProject(
-          root,
-          details.project.projectID,
-          capturedPapers,
-          generation,
-        );
+        await redraw();
+        if (
+          JSON.stringify(project.scope) !==
+          JSON.stringify(details.project.scope)
+        )
+          warnRunningAnalysis(
+            root,
+            project.projectID,
+            "Screening protocol saved. The running analysis uses the earlier protocol and will not complete. Run it again.",
+          );
       } catch (error) {
-        setMessage(
-          root,
-          error instanceof Error ? error.message : String(error),
-          "error",
-        );
+        await reportSaveError(root, error, redraw);
       }
     }),
   );
@@ -956,7 +979,7 @@ export function renderScreeningLog(
             .slice(2, 10)}`;
           setMessage(root, `Recording decision for ${rowView.title}…`);
           await recordResearchWorkspaceScreeningDecision({
-            projectID: details.project.projectID,
+            shown: details,
             sourceID: rowView.sourceID,
             stage: stage.value as "abstract" | "full-text",
             decision: decision.value as "include" | "exclude" | "maybe",
@@ -981,22 +1004,20 @@ export function renderScreeningLog(
               : {}),
             ...(note.value.trim() ? { note: note.value } : {}),
             submissionID,
-            expectedProjectRevision: details.projectRevision,
-            expectedMembersRevision: details.membersRevision,
           });
           submissionID = undefined;
-          await navigation.renderProject(
-            root,
-            details.project.projectID,
-            capturedPapers,
-            generation,
-          );
+          await redraw();
+          if (
+            isResearchWorkspaceMemberExcluded(member) !==
+            (decision.value === "exclude")
+          )
+            warnRunningAnalysis(
+              root,
+              details.project.projectID,
+              "Decision saved. It changes which papers this project includes, so the running analysis may not complete. If it stops, run it again.",
+            );
         } catch (error) {
-          setMessage(
-            root,
-            error instanceof Error ? error.message : String(error),
-            "error",
-          );
+          await reportSaveError(root, error, redraw);
         }
       },
       true,
@@ -1013,14 +1034,14 @@ export function renderScreeningLog(
     row.append(heading, form);
     if (rowView.history.length) {
       const history = element(doc, "details", "pprw-screening-history");
-      history.append(
-        element(
-          doc,
-          "summary",
-          "",
-          `${rowView.history.length} immutable decision event${rowView.history.length === 1 ? "" : "s"}`,
-        ),
+      const historySummary = element(
+        doc,
+        "summary",
+        "",
+        `${rowView.history.length} immutable decision event${rowView.history.length === 1 ? "" : "s"}`,
       );
+      historySummary.dataset.restoreKey = restoreKey("history");
+      history.append(historySummary);
       const historyList = element(doc, "ol", "");
       for (const event of [...rowView.history].reverse()) {
         historyList.append(
@@ -1168,8 +1189,6 @@ export function renderProjectPapers(
             | "needs-review"
             | "understood",
         });
-        // The save advances the project and member revisions. Re-render so
-        // screening, protocol, and template saves use the new revisions.
         await navigation.renderProject(
           root,
           details.project.projectID,
@@ -1232,7 +1251,9 @@ export function renderArtifactHistory(
     const readable = readResearchWorkspaceArtifact(storedArtifact);
     const artifact = readable.artifact;
     const item = element(doc, "details", "pprw-artifact-card");
+    item.dataset.restoreScope = artifact.artifactID;
     const summary = element(doc, "summary", "pprw-artifact-summary");
+    summary.dataset.restoreKey = `artifact:${artifact.artifactID}`;
     summary.append(
       element(doc, "strong", "", artifact.title),
       ...(readable.legacy

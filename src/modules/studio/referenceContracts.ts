@@ -1,6 +1,6 @@
 import type { CSL } from "@citation-js/core";
 
-export type StudioReference = CSL & { id: string };
+export type StudioReference = CSL & { id: string; paperpilot?: string };
 export const REFERENCE_KEY = /^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/;
 
 export function validateReferences(value: unknown): StudioReference[] {

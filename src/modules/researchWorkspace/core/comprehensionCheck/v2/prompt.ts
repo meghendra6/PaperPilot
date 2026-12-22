@@ -5,6 +5,10 @@ import type {
   MasteryStartInput,
 } from "./types";
 import { buildResponseLanguageInstruction } from "../../../../translation/responseLanguage";
+import {
+  buildEvidencePromptRules,
+  buildEvidenceReferencePromptExample,
+} from "../../../outputSchemas";
 function untrustedBlock(tag: string, value: string) {
   // Prevent user-controlled text from syntactically closing our visual delimiter.
   const escaped = value.replace(new RegExp(`</${tag}`, "gi"), `<\\/${tag}`);
@@ -30,7 +34,8 @@ contribution, mechanism, assumption, evidence, limitation, and transfer.
 Prefer a smaller set of discriminating concepts over redundant details. Mark indispensable concepts as core.
 Every concept must include an evidence-grounded rubric. Prerequisites must form an acyclic graph.
 Use globally unique concept IDs and unique claim/rubric IDs within each concept.
-pageIndex is zero-based. Use attachmentKey exactly as supplied. A quote must be a short exact source span; omit it rather than paraphrasing.
+Use attachmentKey exactly as supplied.
+${buildEvidencePromptRules()}
 ${buildResponseLanguageInstruction(input.responseLanguage)}
 
 Return exactly one JSON object and no prose:
@@ -48,7 +53,7 @@ Return exactly one JSON object and no prose:
         "id": "claim-id",
         "text": "...",
         "required": true,
-        "evidence": [{"attachmentKey":"${input.attachmentKey}","pageIndex":0,"pageLabel":"1","sectionPath":["..."],"elementType":"paragraph","quote":"short exact source span","confidence":0.9}]
+        "evidence": [${JSON.stringify(buildEvidenceReferencePromptExample({ attachmentKey: input.attachmentKey }))}]
       }],
       "evidence": [],
       "rubric": [{
@@ -135,6 +140,7 @@ Grade every criterion exactly once and independently. Give partial credit. Do no
 The learner confidence value must not change the correctness score; it is recorded only for calibration.
 A major misconception changes the paper's mechanism, causal interpretation, central assumption, or result.
 Every correction must cite paper evidence when available. Do not invent a page, quote, or attachment key.
+${buildEvidencePromptRules()}
 ${buildResponseLanguageInstruction(input.responseLanguage)}
 
 Validated question and hidden rubric:

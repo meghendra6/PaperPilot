@@ -32,7 +32,8 @@ export function nativeKernel(
       const current = await repository.read(projectID, documentID);
       if (current.document.archived)
         throw new Error("Restore this notebook before running it.");
-      const documents = (await repository.list(projectID)).documents.filter(
+      // The receipts of this kernel name these versions.
+      const documents = (await repository.keep(projectID)).documents.filter(
         (doc) => !doc.archived,
       );
       assertRuntimeSnapshotPaths(documents.map((document) => document.name));

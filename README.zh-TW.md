@@ -21,7 +21,7 @@ Paper Pilot 是一個面向 Zotero 7-10 PDF 閱讀器的 AI 閱讀工作台。�
 取代原生 Zotero 或 Word 往返驗證。參見[完整範圍與驗證約定](./docs/research-studio-spec.md)
 及[執行階段檢查清單](./docs/manual-qa.md)。
 
-本機 PDF 建置使用已安裝的 Tectonic（`.tex`）、Typst（`.typ`）或 MyST 加 Typst（Markdown），可在設定中指定路徑。缺少的套件或範本可能需要下載。本機專案封裝包含文件版本、對話與歷史研究快照；還原至新專案後須明確重新連結 Zotero 來源。Zotero 附件原件與執行環境另行管理。DOCX 支援 Word 引用欄位及明確的 CSL 更新；在 Word 中更新時使用 Word 的格式引擎。雲端協作及同步暫緩實作。
+本機 PDF 建置使用已安裝的 Tectonic（`.tex`）、Typst（`.typ`）或 MyST 加 Typst（Markdown），可在設定中指定路徑。缺少的套件或範本可能需要下載。本機專案封裝包含每份文件的目前版本、96 MiB 限額內盡可能多的近期版本歷史、對話與歷史研究快照；還原至新專案後須明確重新連結 Zotero 來源。Zotero 附件原件與執行環境另行管理。DOCX 支援 Word 引用欄位及明確的 CSL 更新；在 Word 中更新時使用 Word 的格式引擎。雲端協作及同步暫緩實作。
 
 Studio 也提供 Word 註腳、章節附註、目錄與標號欄位、套用前修改 AI 建議、筆記本輸出來源檢查及專案連結檢視。重新命名會原子更新支援的字面路徑，不推測程式動態產生的路徑。輸出檢查顯示來源儲存格、輸出或擷取輸入的變更。Zotero 參考文獻可透過 Research Workspace 開啟目前已驗證的支持段落。
 
@@ -150,17 +150,18 @@ PDF 旁的獨立視窗會顯示解釋，其中可包含排版後的公式與示�
 
 ### 4. 代理主導的驗證型先行研究探索
 
-點選 **Find verified prior work**，只在需要時填寫研究問題。探索功能需要開啟 **Allow web search when needed** 的 Codex CLI；其他設定下入口會保持停用並顯示原因。當前代理會自行推斷主要領域、相鄰領域、頂級會議和查詢組合，使用者無需選擇會議。結果分為三個分區：
+點選 **Find verified prior work**，只在需要時填寫研究問題。探索功能需要開啟 **Allow web search when needed** 的 Codex CLI；其他設定下入口會保持停用並顯示原因。當前代理會自行推斷主要領域、相鄰領域、頂級會議和查詢組合，使用者無需選擇會議。結果分為以下分區：
 
 - **Verified main-conference papers** — 以論文級官方來源高信心確認屬於領先會議 main track 的論文
 - **Other peer-reviewed work** — 期刊、workshop、Findings、其他 track，或 main-track 狀態未確定的已發表工作
 - **Frontier / novelty radar** — 用於快速檢查最新趨勢或想法重合的近期 preprint 與 submission
+- **Publication not verified** — 學術索引中有紀錄、但代理聲稱的發表情況無法確認的論文。只有存在此類論文時才顯示。會議或期刊名稱會標明僅為聲稱，且不會儲存到 Zotero
 
-搜尋採用標準化學術來源和可重現的工作區產物，但會議判斷是開放式的，並非固定 allowlist。ACL、EMNLP、CVPR、NeurIPS、ICLR、ISCA、MICRO、HPCA、ASPLOS、USENIX 系列以及其他領域的適當會議，都可由代理依證據選擇。你可以開啟官方證據和公開評審、請求 review insight、連同證據後設資料加入 collection，或將完整三分區結果儲存為 Zotero note。
+搜尋採用標準化學術來源和可重現的工作區產物，但會議判斷是開放式的，並非固定 allowlist。ACL、EMNLP、CVPR、NeurIPS、ICLR、ISCA、MICRO、HPCA、ASPLOS、USENIX 系列以及其他領域的適當會議，都可由代理依證據選擇。你可以開啟官方證據和公開評審、請求 review insight、連同證據後設資料加入 collection，或將完整結果儲存為 Zotero note。
 
 ### Critical Read
 
-**Critical Read** 依序引導七步閱讀：瀏覽摘要／圖／表、找出核心研究問題、調查先行研究、評估方法、僅根據結果形成獨立結論、與作者結論對照，以及考慮替代解釋。獨立判斷步驟要求讀者先輸入；修改早期步驟會使相依的後續步驟和報告失效。最終報告區分讀者觀察、論文主張、代理推斷和外部探索證據。
+**Critical Read** 依序引導七步閱讀：瀏覽摘要／圖／表、找出核心研究問題、調查先行研究、評估方法、僅根據結果形成獨立結論、與作者結論對照，以及考慮替代解釋。獨立判斷步驟要求讀者先輸入；修改早期步驟會使相依的後續步驟和報告失效。最終報告區分讀者觀察、論文主張、代理推斷和外部探索證據。第 3 步的先行研究檢索需要啟用網路搜尋的 Codex CLI。沒有該條件時仍可繼續，報告會註明未檢索先行研究。
 
 ### 5. 自動高亮工作流
 
@@ -213,7 +214,7 @@ Mastery prompt 要求問題與評估採用嚴格 JSON。使用者回答與歷史
 
 ## 引擎模式
 
-v1.0.3 的閱讀器、Research Workspace 和 Research Studio 均支援這三種 CLI。實際可用的模型取決於已安裝的 CLI 和帳號權限。Paper Pilot 的網頁搜尋和驗證型先行研究探索僅支援 Codex CLI。
+v1.0.4 的閱讀器、Research Workspace 和 Research Studio 均支援這三種 CLI。實際可用的模型取決於已安裝的 CLI 和帳號權限。Paper Pilot 的網頁搜尋和驗證型先行研究探索僅支援 Codex CLI。
 
 | 模式              | 適用場景             | 目前優勢                                                       |
 | ----------------- | -------------------- | -------------------------------------------------------------- |

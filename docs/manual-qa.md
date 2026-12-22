@@ -12,7 +12,7 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 - [ ] The candidate `.xpi` installs successfully in Zotero
 - [ ] Java 11+ is installed if OpenDataLoader-backed structured extraction is expected
 
-### 1.0.3 CLI compatibility
+### 1.0.4 CLI compatibility
 
 - [ ] In a clean profile verify that Codex offers `gpt-6.3-astra` with `medium` selected. Switch from `persistent` to a model without that level and check the saved and executed effort.
 - [ ] Upgrade with an explicit model pin and a restricted allowlist. Check the reader and Studio both retain the choices.
@@ -800,20 +800,23 @@ and the same fail-closed outcome.
 - [ ] Enter an optional research concern, then run discovery from the main section, selected-PDF `Find prior work` action, a limitation card, and a follow-up card; confirm each source is carried into the saved scope
 - [ ] In AI, computer architecture, and a third field, confirm an appropriate leading venue absent from any built-in source shortcut can still be selected and justified
 - [ ] Confirm progress advances through understanding the question, selecting fields/venues, searching, publication verification, relevance/novelty analysis, and result preparation
-- [ ] Confirm results render in three distinct lanes: Verified main-conference papers, Other peer-reviewed work, and Frontier / novelty radar
-- [ ] Confirm the primary lane starts expanded, other lanes start collapsed, an empty primary lane says no main-track paper was verified, and `Show more` never exceeds the 12/6/6 caps
+- [ ] Confirm results render in three distinct lanes: Verified main-conference papers, Other peer-reviewed work, and Frontier / novelty radar; a fourth lane, Publication not verified, appears only when it has papers
+- [ ] For a paper in `Publication not verified`, confirm the details line says `claimed venue`, and that **Add to collection** leaves the Publication field empty and does not name the venue in Extra
+- [ ] Confirm the primary lane starts expanded, other lanes start collapsed, an empty primary lane says no main-track paper was verified, and `Show more` never exceeds 12 main papers, 18 main, other peer-reviewed and publication-not-verified papers together, and 6 radar papers
 - [ ] Check an ACL/CVPR/NeurIPS-style official proceeding, an ACM/IEEE architecture proceeding, and an unseen venue; confirm primary rows show an official paper-level evidence link, observed main track, and high evidence confidence
+- [ ] Run discovery for a topic with papers in Nature, AAAI, ACM or IEEE; confirm papers whose official page cannot be read appear under `Other peer-reviewed work` as `Published · not officially verified`, and that papers without any record are named under `Search scope and limitations`
 - [ ] Feed a workshop, Findings, demo, industry, shared task, tutorial/abstract, track-unknown record, arXiv-only paper, and rejected/withdrawn submission; confirm none enters the primary lane
 - [ ] Confirm a preprint and accepted version of the same paper merge, duplicates are removed, and the row never shows a fabricated relevance percentage
 - [ ] Disconnect one scholarly provider or official source; confirm partial limitations are visible and a failed refresh leaves the previous successful result in place
 - [ ] Open official evidence and public reviews; request `Review insight` and confirm strengths, concerns, priorities, disagreement, response/decision context, and limitations are separated without claiming private review access
-- [ ] Save discovery to a child note and add a paper to a collection; confirm the optional concern, three lanes, publication class, official evidence URL, and search context survive while raw public-review text does not
+- [ ] Save discovery to a child note and add a paper to a collection; confirm the optional concern, every lane, publication class, official evidence URL, and search context survive while raw public-review text does not
 - [ ] Confirm Compare chooses at most three verified-main peers; when that lane is empty it falls back to other peer-reviewed work and never silently chooses novelty-radar items
 - [ ] Start Critical Read and complete all seven ordered steps; confirm only one step is active and Steps 1, 2, 4, 5, and 7 require reader input before analysis
 - [ ] Confirm Step 1 shows abstract/caption/table orientation and says `not visually inspected` when only extracted text is available
-- [ ] Confirm Step 3 runs the same three-lane verified discovery and Step 4 checks assumptions, data, controls, baselines, metrics, statistics, reproducibility, and validity threats
+- [ ] Confirm Step 3 runs the same verified discovery with the same lanes and Step 4 checks assumptions, data, controls, baselines, metrics, statistics, reproducibility, and validity threats
 - [ ] Confirm Step 5 captures an independent results-based conclusion before Step 6 reveals and compares the authors' conclusion; public review insight must not leak into either step
 - [ ] Revise Step 4 after completing later steps; confirm replacement requires confirmation, its final synthesis is invalidated, and unrelated Steps 5-7 inputs/outputs remain intact
+- [ ] Complete Critical Read with a prior-work search, revise Step 3 in Claude Code mode and continue without a search; confirm the report says that an earlier search result was discarded, not that prior work was not searched
 - [ ] Complete Step 7 with alternatives and discriminating evidence/experiments, save the final child note, and confirm reader input, paper claims, agent inference, and external discovery evidence are visibly separated
 - [ ] Reopen the session and restart Zotero during an incomplete Critical Read; confirm state resumes without silently starting another model run
 - [ ] Handoff from the completed Critical Read to Paper Mastery and confirm the active paper/session remains scoped correctly
@@ -871,6 +874,7 @@ and the same fail-closed outcome.
 - [ ] Attach two different PDFs to one Zotero parent item, select the second attachment row, and confirm Research Workspace extracts and cites only that exact PDF rather than the first attachment
 - [ ] Use equivalent item and attachment keys in a personal library and a group library; confirm their Research Workspace records remain distinct through reload
 - [ ] Replace or modify an indexed PDF, reopen Research Workspace, and confirm the changed fingerprint marks prior outputs stale while preserving them for review
+- [ ] With Java available, add a paper with a results table and a bulleted list to a project. Search the paper for a value that occurs only in the table and run **Evidence Matrix**; confirm the search hit shows the value with its row and column labels, and the matrix can use it
 - [ ] Run an evidence-producing action with one exact quote and one deliberately unmatched quote; confirm only the locally matched quote has a `Verified` Open in PDF button
 - [ ] Confirm a verified evidence button resolves only `libraryID + attachmentKey`, while the same attachment key in another library is never opened as a substitute
 - [ ] Remove or move the source PDF and reopen a historical result; confirm it is labelled `source-unavailable` and has no misleading navigation action
@@ -881,6 +885,7 @@ and the same fail-closed outcome.
 - [ ] Force all Claim Ledger evidence to `unverified`, `not-found`, or `source-unavailable`; confirm the overview reports zero ready-to-cite claims even when the model returned `verificationStatus: verified`
 - [ ] Start and resume Mastery 2.0, submit an answer with confidence, and confirm criterion scores, misconceptions, calibration, and the next review survive a Zotero restart
 - [ ] Select at least two library papers and build an Evidence Matrix and Relationship Graph; confirm persisted coverage and graph integrity, then create and grade a cross-paper mastery question
+- [ ] Build an Evidence Matrix from four or more full-length papers; confirm each row shows `Text read: 100%`. Add a paper with more than 180,000 characters of text; confirm its row shows a lower share, the warning above the table names the count, and its blank cells say `Not found in read text`
 - [ ] Classify citation contexts and confirm unknown attachment evidence is discarded rather than made navigable
 - [ ] Open the modeless project window, select several items in the Zotero library, then change the live selection; confirm the captured project papers and screening rows do not drift
 - [ ] Add inclusion and exclusion criteria, record abstract and full-text include/maybe/exclude decisions, and confirm an exclusion cannot be saved without a visible reason
@@ -895,6 +900,7 @@ and the same fail-closed outcome.
 - [ ] Confirm missing experiment, dataset, population, and replication coverage is described only as a gap in the current project snapshot
 - [ ] Confirm, reclassify with a reason, and dismiss with a reason; reopen Zotero and verify the append-only review history and deterministic rule result are both preserved
 - [ ] Replace an upstream artifact or change a paper's screening status and confirm the previous dashboard becomes stale without being deleted
+- [ ] With results saved in a project, open one of its PDFs in the reader, sync My Library, and run Check now; confirm the attachment's item version rose, no result became stale, and no "pdf content changed" entry appeared. Repeat for a PDF that was analyzed before its first sync. Then replace the PDF file and confirm the entry and the stale results do appear
 - [ ] Open Living Review and run Check now; confirm the first scan creates a baseline with no change alert and does not start PDF extraction, a CLI/model process, or a network request
 - [ ] After that baseline, add another paper to the project and confirm one `project-source-added` inbox event appears without fabricating a PDF or annotation change
 - [ ] Add, edit, and delete a Zotero annotation; confirm one metadata-only annotation change appears, can be marked reviewed or dismissed, and does not stale artifacts that have no annotation lineage
@@ -1008,6 +1014,7 @@ Run these in Zotero 7 and 10, in light and dark themes, with the pane about
 - [ ] Relaunch from the library while the window is still opening; confirm the selection banner appears once the window is ready
 - [ ] Archive a project, then restore it from Archived projects
 - [ ] Force a partial Evidence Matrix; confirm Failed cells, paper titles in progress text, and Resume
+- [ ] Log out of the selected CLI and build an Evidence Matrix; confirm every cell says Failed, not Pending, and that the status and Results name the sign-in reason once without raw command output or local paths. Sign in and confirm Resume finishes the matrix
 - [ ] Open Critical Read from the window while Tools is closed; confirm the Workbench expands and the panel scrolls into view
 - [ ] Click New session with Critical Read progress in each history mode; confirm the prompt says whether the work moves to Past sessions or is lost
 - [ ] Add a discovery result to a collection; confirm the lanes keep their open state
@@ -1036,7 +1043,12 @@ These need real Zotero. Run them in Zotero 7 and 10 where the item says so.
 
 - [ ] Complete Critical Read steps; confirm each completed card lists Source locations and Limits and uncertainty, and the report nests labelled lists under their labels
 - [ ] Press Run, Revise, or a step summary, then let a status update arrive; confirm keyboard focus stays on the same control (Run hands focus to Cancel)
+- [ ] In Claude Code or Antigravity mode, and in Codex mode with web search off, confirm the Critical Read start screen names the Step 3 requirement; at Step 3 choose **Continue without a prior-work search**, finish Step 7, and confirm Steps 4 to 7, the report, and the saved note say prior work was not searched. Restart Zotero before Step 7 and confirm Step 3 stays complete
+- [ ] Stay at Step 3 in Claude Code mode and switch the paper to Codex with web search; confirm the search button becomes enabled without reopening the pane
+- [ ] Switch a paper that continued without a search to Codex with web search, choose **Revise from here** on Step 3, run the search, and confirm only Step 7 reopens and Paper Pilot's statement disappears (limits the model wrote in Steps 4 to 6 stay)
+- [ ] Make the Step 3 search fail in Codex mode (for example, offline); confirm the reason shows, **Continue without a prior-work search** appears, and the report says a search was tried without a verified result. Cancel a search and confirm the button does not appear
 - [ ] Save the report to a note, delete the note, then reopen the paper; confirm "Save report to note" is enabled again
+- [ ] At the narrowest pane width, open a Paper Mastery question and a final report that have headings, lists, a table and inline math; confirm the blocks stack at full width in light and dark themes, and no line is cut off at the right edge
 - [ ] During Paper Mastery, choose "Resume Paper Mastery"; confirm the section scrolls into view with focus on the answer box or Next question
 - [ ] Arm the figure tool, click into the PDF page, and press Escape; confirm the tool is cancelled
 - [ ] Close the figure window during a run and explain again at once; confirm the new run waits instead of failing with "already active"
@@ -1053,6 +1065,9 @@ These need real Zotero. Run them in Zotero 7 and 10 where the item says so.
 - [ ] In a reader tab of a parent with several PDFs, confirm the section uses the open PDF
 - [ ] Corrupt `change-inbox.json` for a project; confirm the project still opens and only Living Review shows a warning
 - [ ] Save reading progress, then record a screening decision without reopening the project; confirm the decision saves
+- [ ] Start **Extract claims**, then record a decision for another paper and save the screening protocol on **Papers**; both save, and the protocol save says that the running analysis will not complete. Cancel a run and record another decision without reopening the project
+- [ ] During a run, choose **Exclude** without a reason and press **Record decision**, open **Screening protocol** and one saved result, and leave the text cursor in the middle of a screening reason. Cancel the run. The refusal stays in the status line, the sections stay open, and the cursor does not move
+- [ ] Exclude paper C, build **Contradictions & Evidence Gaps** for A and B, and start **Relationship Graph** for them. Include C, confirm a comparison, or link a candidate PDF during the run; each says that the analysis may not complete. Send a comparison question from chat during another run; the chat panel says that the analysis will not complete
 - [ ] Add the same paper concurrently from two project surfaces, then save its reading progress and understanding before the second add retries; confirm both reading fields survive the retry
 - [ ] Save an active Mastery session with a future concept review date, then reopen the project home after that date without saving another analysis; confirm the review count updates and repeated grades for one paper count only once
 - [ ] Run Evidence Matrix while the first paper chats in the reader; confirm the other rows still run and the progress line names each paper
@@ -1102,9 +1117,27 @@ narrow width.
   running, and the pointer shows progress over the other buttons.
 - Switch tabs with the mouse and with ←/→/Home/End. Run Evidence Matrix, then
   switch to **Results** and back; the run, its status, and its output remain.
-  A refresh after the run keeps the open tab and typed screening reasons.
+  A refresh after the run keeps the open tab and typed screening reasons, also
+  after **Cancel**.
 - Rerun a stale contradiction dashboard from **Results**; the **Checks** tab
   opens and the matching button runs.
+- Ask Project synthesis a question that differs from the project's research
+  question, replace one source PDF, and type another question into the box.
+  **Rerun** from **Results** names and answers the saved question, the new
+  result shows it, and the typed text stays in the box.
+- Make a synthesis of three papers stale and move one of its PDFs away. **Rerun**
+  names that paper, starts nothing, and replaces nothing. Exclude the paper on
+  **Papers** and choose **Rerun** again: it runs with the other two and names the
+  paper it left out. When a current result of those two papers exists, it asks
+  before it replaces that result.
+- Type a cross-paper answer and a stance correction reason, then choose
+  **Rerun**, **Open analysis tools**, and **← All projects**. Each asks before
+  it discards the text, and **Cancel** keeps the text.
+- Build a Citation & Reference Health checklist with an imported draft, make it
+  stale, reopen the project, and choose **Rerun**. The new checklist names the
+  same draft. With a draft longer than 16,000 characters, the status line asks
+  to import it again instead. Run an analysis before you choose Build: the
+  restored part, or a draft imported from a file, is still in its field.
 - In a multi-paper analysis, change **Paper for single-paper tools**; the
   single-paper section and search name the chosen paper. The chooser is
   disabled while a tool runs.
@@ -1221,6 +1254,7 @@ Use disposable documents and a test library for these checks.
 
 - [ ] Ask each provider for an answer containing LaTeX commands and verify rendered equations and saved/reopened text. Supply an unrecoverable chat envelope through a disposable response fixture; confirm a failed turn with Retry guidance, no empty completed answer, and invalidated native resume state.
 - [ ] Match a new answer's exact quote and click its citation. Confirm the correct page opens and normal Reader navigation still works after extraction cleanup.
+- [ ] In a two-column paper, ask for a quote whose sentence contains a word hyphenated at a line end. Confirm the citation is matched, shows the word joined, and highlights both lines when opened.
 - [ ] Verify exact-file extraction with no PDF reader open and with a different PDF visible. Never use the live Reader's cached text as evidence for another file.
 - [ ] Save an older answer after version-only attachment drift with identical file size, mtime and dateModified. Changed or unavailable PDF metadata and rebound identities must still reject the snapshot.
 - [ ] Search wrapped Korean and long unbroken text in a narrow pane. Confirm result buttons grow, remain separated, scroll, and can be activated using the keyboard.
@@ -1247,6 +1281,10 @@ Word, model providers and kernel languages remain separate evidence layers.
   matching alone. Check the toolbar with Assistant open and a narrow window.
 - Edit during saving, navigate, rename, archive/restore and restore an old version.
   A failed save must retain the draft; stale revisions must fail visibly.
+- Type in a DOCX with several pauses of two seconds. History must gain one version
+  for these autosaves. Press Cmd/Ctrl+S, type again and pause. The version from
+  before the command must stay in History and restore correctly. Open History,
+  wait for an autosave, and restore the newest listed version.
 - Select context files, ask the project assistant, inspect its captured revisions,
   apply/reject proposals, reload and inspect history. Repeat an apply after a
   storage failure and confirm only one new document version. Test a manual edit
@@ -1284,13 +1322,26 @@ Additional Studio checks:
 - Back up documents including archived files and multiple versions. Restore into
   an empty project. Confirm occupied projects and bad checksums reject without
   overwriting data. Evidence records and conversations are outside this backup.
+- In a project with more than 96 MiB of history, run both backups. The dialog must
+  stay open and name the files and versions that were left out. Restore each into
+  an empty project and compare the current files. Existing versions must stay in
+  the original project.
 - Archive/resume an AI conversation. Preserve the conversation being replaced,
   and reject proposals whose target revision changed since their original turn.
+- Import project Zotero references with `&`, `%`, `$`, `#` and `_` in a title,
+  journal name and web address. Cite one in a `.tex` draft, build it, and compare
+  the printed bibliography with Zotero.
 - Import manual Unicode BibTeX and insert APA text. Native Zotero snapshots and
   installed CSL styles require separate native validation. Insert Word citation
   fields from multiple files, repeat and reorder sources, then refresh with APA
   and Vancouver. Reopen/export and verify fields and bibliography sources in Word.
   Numeric text snapshots remain independent of the Word-field workflow.
+  Include an author such as Laurens van der Maaten and one with "Jr."; compare
+  Word's own refresh, which uses the stored last and first names.
+- Save a file as DOCX in macOS TextEdit, import it, type a sentence, save, export
+  and open the result in Word. The original text and the sentence must be there.
+- Copy a paragraph with a line-break hyphen from a PDF into a DOCX and a footnote.
+  Save, export and open the file in Word; Word must not report damaged content.
 
 Additional browser evidence on 2026-10-22: local Typst 0.15.1, Tectonic 0.17.0 and
 MyST 1.11.0 produced PDFs from saved Studio sources. Bundled PDF.js rendered two
@@ -1591,6 +1642,10 @@ window prompts or process shutdown on the installed Zotero build.
       project remains retryable from the list after restarting Zotero; retry removes
       remaining owned files and only then reports success. Check a confirmed-dead
       process and a reused PID separately; never kill a process with unknown ownership.
+- [ ] With the default temporary workspace, quit Zotero while a project analysis runs.
+      After the restart the project opens and its run is marked interrupted; Delete
+      project then succeeds, also when another analysis ran first. Repeat with a
+      custom workspace folder.
 - [ ] Place a symlink inside an owned directory pointing to a disposable external
       fixture. Deletion must fail before removing any project data, and the target
       remains intact. Remove the link and retry.

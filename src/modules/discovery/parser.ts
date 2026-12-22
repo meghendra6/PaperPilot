@@ -1,12 +1,15 @@
 import {
   canonicalDiscoveryPaperID,
   deduplicateDiscoveredPapers,
+  discoveryRecordKey,
+  isPreprintRecordKey,
   normalizeDiscoveryDOI,
   normalizeDiscoveryTitle,
   normalizeHttpURL,
   normalizeWhitespace,
   stripSpelledOrdinalSequences,
 } from "./normalize";
+import { hasRetractionMark } from "./retraction";
 import { extractJsonCandidates } from "../ai/jsonCandidates";
 import type {
   AgentSearchPlan,
@@ -129,7 +132,10 @@ function stringList(value: unknown, max = 12) {
   return value.map(text).filter(Boolean).slice(0, max);
 }
 
-function venueAliasKeys(venue: { venueName?: string; venueAcronym?: string }) {
+export function venueAliasKeys(venue: {
+  venueName?: string;
+  venueAcronym?: string;
+}) {
   const values = [venue.venueName, venue.venueAcronym].filter(
     (value): value is string => Boolean(value),
   );
@@ -184,7 +190,7 @@ function venueAliasKeys(venue: { venueName?: string; venueAcronym?: string }) {
   return keys;
 }
 
-function venueAliasesOverlap(left: Set<string>, right: Set<string>) {
+export function venueAliasesOverlap(left: Set<string>, right: Set<string>) {
   return [...left].some((value) => right.has(value));
 }
 
@@ -619,9 +625,25 @@ function inferredNonMainClass(
   return undefined;
 }
 
-function hasDisqualifyingDecision(paper: DiscoveredPaper) {
-  return paper.publicationEvidence.some((entry) =>
-    /reject|withdraw|retract/.test(entry.observedDecision?.toLowerCase() || ""),
+/** Whether the paper is rejected, withdrawn or retracted. */
+export function isDisqualified(paper: DiscoveredPaper) {
+  return (
+    paper.publicationClass === "rejected_or_withdrawn" ||
+    hasRetractionMark(paper.title) ||
+    paper.publicationEvidence.some((entry) =>
+      /reject|withdraw|retract/.test(
+        entry.observedDecision?.toLowerCase() || "",
+      ),
+    )
+  );
+}
+
+function hasIndexIdentity(paper: DiscoveredPaper) {
+  return paper.publicationEvidence.some(
+    (entry) =>
+      entry.type === "scholarly_index" &&
+      entry.sourceName.startsWith("Live scholarly provider:") &&
+      entry.supports.includes("identity"),
   );
 }
 
@@ -641,17 +663,13 @@ function hasNoveltyLaneEvidence(paper: DiscoveredPaper, requireLive: boolean) {
             entry.supports.includes("identity"),
         );
       }
-      const isRepository = [...PREPRINT_HOSTS].some(
-        (host) => hostname === host || hostname.endsWith(`.${host}`),
-      );
+      const isRepository =
+        [...PREPRINT_HOSTS].some(
+          (host) => hostname === host || hostname.endsWith(`.${host}`),
+        ) || isPreprintRecordKey(discoveryRecordKey(value) || "");
       if (!isRepository) return false;
       if (!requireLive) return Boolean(Object.keys(paper.providerIDs).length);
-      return paper.publicationEvidence.some(
-        (entry) =>
-          entry.type === "scholarly_index" &&
-          entry.sourceName.startsWith("Live scholarly provider:") &&
-          entry.supports.includes("identity"),
-      );
+      return hasIndexIdentity(paper);
     } catch {
       return false;
     }
@@ -665,7 +683,7 @@ export function isPrimaryLaneEligible(paper: DiscoveredPaper) {
     paper.evidenceConfidence === "high" &&
     hasQualifyingOfficialEvidence(paper) &&
     !inferredNonMainClass(paper) &&
-    !hasDisqualifyingDecision(paper) &&
+    !isDisqualified(paper) &&
     (venue.judgment === "leading" ||
       (venue.judgment === "plausibly_leading" && venue.confidence === "high"))
   );
@@ -832,9 +850,7 @@ function normalizeResult(
         publicationClass: nonMainClass || "published_track_unknown",
       };
     }
-    if (paper.publicationClass === "rejected_or_withdrawn") {
-      excluded.push({ title: paper.title, reason: "rejected_or_withdrawn" });
-    } else if (hasDisqualifyingDecision(paper)) {
+    if (isDisqualified(paper)) {
       excluded.push({ title: paper.title, reason: "rejected_or_withdrawn" });
     } else if (isPrimaryLaneEligible(paper)) {
       verifiedMain.push(paper);
@@ -842,6 +858,14 @@ function normalizeResult(
       PEER_REVIEWED_CLASSES.has(paper.publicationClass) &&
       hasPublishedIdentityEvidence(paper)
     ) {
+      otherPeerReviewed.push(paper);
+    } else if (
+      options.allowLiveVerificationMarker === true &&
+      paper.publicationClass === "unverified" &&
+      hasIndexIdentity(paper)
+    ) {
+      // The live check found the paper in an index but could not confirm its
+      // publication. The row says so instead of the paper disappearing.
       otherPeerReviewed.push(paper);
     } else if (
       NOVELTY_CLASSES.has(paper.publicationClass) &&
@@ -857,7 +881,18 @@ function normalizeResult(
   }
 
   const boundedPrimary = rankPapers(verifiedMain).slice(0, MAX_PRIMARY);
-  const boundedOther = rankPapers(otherPeerReviewed).slice(0, MAX_SECONDARY);
+  const isOfficiallyChecked = (paper: DiscoveredPaper) =>
+    paper.publicationEvidence.some((entry) =>
+      DIRECT_OFFICIAL_TYPES.has(entry.type),
+    );
+  // Papers that did not qualify for the primary lane keep its unused places, so
+  // a failed check moves them here instead of dropping them.
+  const boundedOther = [
+    ...rankPapers(otherPeerReviewed.filter(isOfficiallyChecked)),
+    ...rankPapers(
+      otherPeerReviewed.filter((paper) => !isOfficiallyChecked(paper)),
+    ),
+  ].slice(0, MAX_PRIMARY - boundedPrimary.length + MAX_SECONDARY);
   const boundedNovelty = rankPapers(noveltyRadar).slice(0, MAX_SECONDARY);
   const includedIDs = new Set(
     [...boundedPrimary, ...boundedOther, ...boundedNovelty].map(

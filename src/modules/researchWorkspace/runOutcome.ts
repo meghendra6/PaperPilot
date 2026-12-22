@@ -7,7 +7,11 @@ export interface ResearchWorkspaceRunOutcome {
   status: "complete" | "partial";
   total: number;
   completedUnitIDs: readonly string[];
-  failedUnits: ReadonlyArray<{ unitID: string; label: string }>;
+  failedUnits: ReadonlyArray<{
+    unitID: string;
+    label: string;
+    message?: string;
+  }>;
   pendingUnitIDs: readonly string[];
 }
 
@@ -30,7 +34,7 @@ export function formatIncrementalProgress(params: {
 export function buildRunOutcome(params: {
   checkpoint?: {
     completedUnits: readonly string[];
-    failedUnits: ReadonlyArray<{ unitID: string }>;
+    failedUnits: ReadonlyArray<{ unitID: string; message?: string }>;
     pendingUnits: readonly string[];
   };
   total: number;
@@ -51,6 +55,7 @@ export function buildRunOutcome(params: {
     failedUnits: checkpoint.failedUnits.map((unit) => ({
       unitID: unit.unitID,
       label: params.labelFor(unit.unitID) ?? unit.unitID,
+      message: unit.message,
     })),
     pendingUnitIDs: [...checkpoint.pendingUnits],
   };
@@ -61,6 +66,31 @@ function quoteList(labels: readonly string[], limit = 3) {
   const rest = labels.length - shown.length;
   return rest > 0 ? `${shown.join(", ")} and ${rest} more` : shown.join(", ");
 }
+
+/** One short sentence. Older results can hold raw engine output here. */
+function shortReason(message = "") {
+  const line = message.trim().split(/\r?\n/)[0].trim();
+  if (/^[[{]/.test(line)) return "The engine gave no readable reason.";
+  if (line.length > 240) return `${line.slice(0, 239).trimEnd()}…`;
+  return !line || /[.!?…]$/.test(line) ? line : `${line}.`;
+}
+
+/** One entry per distinct reason, because one cause often fails every paper. */
+export function describeFailures(
+  units: ReadonlyArray<{ label: string; message?: string }>,
+) {
+  const labels = new Map<string, string[]>();
+  for (const unit of units) {
+    const reason = shortReason(unit.message);
+    labels.set(reason, [...(labels.get(reason) ?? []), unit.label]);
+  }
+  return [...labels].map(
+    ([reason, papers]) =>
+      `Failed: ${quoteList(papers)}.${reason ? ` Reason: ${reason}` : ""}`,
+  );
+}
+
+const MAX_STATUS_REASONS = 3;
 
 export function summarizeRunOutcome(
   title: string,
@@ -78,12 +108,21 @@ export function summarizeRunOutcome(
   const parts = [`${title} partial`];
   if (failed) parts.push(`${failed} of ${outcome.total} failed`);
   if (pending) parts.push(`${pending} not run`);
-  const detail = failed
-    ? ` Failed: ${quoteList(outcome.failedUnits.map((unit) => unit.label))}.`
-    : "";
+  const failures = describeFailures(outcome.failedUnits);
+  const hidden = failures.length - MAX_STATUS_REASONS;
   return {
     kind: "warning",
-    message: `${parts.join(" · ")}. Completed results were saved.${detail} Resume retries only the papers that did not finish.`,
+    message: [
+      `${parts.join(" · ")}.`,
+      outcome.completedUnitIDs.length
+        ? "Completed results were saved."
+        : "No paper finished.",
+      ...failures.slice(0, MAX_STATUS_REASONS),
+      ...(hidden > 0
+        ? [`Results lists ${hidden} more reason${hidden === 1 ? "" : "s"}.`]
+        : []),
+      "Resume retries only the papers that did not finish.",
+    ].join(" "),
     resumable: true,
   };
 }

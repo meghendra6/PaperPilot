@@ -1,4 +1,5 @@
 import { researchWorkspaceArtifactPayloadFingerprint } from "./artifactFingerprint";
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 import type { ResearchWorkspacePaper } from "./paperSource";
 import {
   isResearchWorkspaceMemberExcluded,
@@ -309,8 +310,10 @@ export class ResearchWorkspaceProjectController {
         await this.validateSource?.(paper);
         contentChanged = Boolean(
           current?.source.contentFingerprint?.value &&
-            current.source.contentFingerprint.value !==
+            !matchesRequestContentFingerprint(
               paper.contentFingerprint.value,
+              current.source.contentFingerprint.value,
+            ),
         );
         if (contentChanged) {
           await invalidateAffectedProjects();
@@ -436,11 +439,10 @@ export class ResearchWorkspaceProjectController {
     >,
   ) {
     const bundle = await this.repository.getProject(projectID);
-    await this.repository.updateProject(
-      projectID,
-      bundle.projectRevision,
-      (project) => ({ ...project, ...patch }),
-    );
+    await this.repository.updateProject(projectID, undefined, (project) => ({
+      ...project,
+      ...patch,
+    }));
     await this.repository.markArtifactsStaleForMembersRevision({
       projectID,
       membersRevision: bundle.membersRevision,
@@ -465,7 +467,7 @@ export class ResearchWorkspaceProjectController {
     }
     const membersFile = await this.repository.updateMembers(
       params.projectID,
-      bundle.membersRevision,
+      undefined,
       (members) =>
         members.map((member) =>
           member.sourceID === params.sourceID
@@ -513,7 +515,7 @@ export class ResearchWorkspaceProjectController {
       throw new Error("Project source not found.");
     await this.repository.updateMembers(
       params.projectID,
-      bundle.membersRevision,
+      undefined,
       (members) =>
         members.map((member) =>
           member.sourceID === params.sourceID
@@ -657,9 +659,10 @@ export class ResearchWorkspaceProjectController {
     // step from the binding without re-extracting or making library writes.
     const current = await this.repository.getSource(params.paper.sourceID);
     await this.validateSource?.(params.paper);
-    const changedSource =
-      current?.source.contentFingerprint?.value !==
-      params.paper.contentFingerprint.value;
+    const changedSource = !matchesRequestContentFingerprint(
+      params.paper.contentFingerprint.value,
+      current?.source.contentFingerprint?.value ?? "",
+    );
     const invalidate = async () => {
       if (!changedSource) return;
       for (const projectID of await this.repository.listProjectIDsForSource(
@@ -681,8 +684,10 @@ export class ResearchWorkspaceProjectController {
     await invalidate();
     if (
       !candidate.binding ||
-      candidate.binding.contentFingerprint !==
-        params.paper.contentFingerprint.value
+      !matchesRequestContentFingerprint(
+        params.paper.contentFingerprint.value,
+        candidate.binding.contentFingerprint,
+      )
     ) {
       const paper = params.paper;
       await this.repository.updateCandidates(

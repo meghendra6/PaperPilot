@@ -53,6 +53,8 @@ export interface FailedWorkspaceRun {
 export interface WorkspaceRunProgress {
   rawOutput: string;
   diagnosticOutput: string;
+  /** The error that the provider itself reported, without stderr. */
+  providerError?: string;
   parsedOutput: string;
   completed: boolean;
   /** Effective outcome; provider failure cannot be successful OS exit 0. */

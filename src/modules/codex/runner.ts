@@ -314,6 +314,7 @@ export async function readCodexRunProgress(paths: {
   return {
     rawOutput,
     diagnosticOutput: [stderr, parsed.errorText].filter(Boolean).join("\n"),
+    providerError: parsed.errorText,
     parsedOutput: parsed.text,
     resumeSessionId: parsed.sessionID,
     structuredOutput: parsed.structuredOutput,

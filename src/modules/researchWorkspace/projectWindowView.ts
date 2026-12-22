@@ -3,7 +3,10 @@ import { openStudio } from "../studio/window";
 import { isResearchWorkspaceMemberExcluded } from "./memberState";
 import { isResearchWorkspaceOwnerActive } from "./projectRunAdmission";
 import { button as plainButton, element } from "./dom";
-import { planResearchWorkspaceArtifactRerun } from "./artifactRerun";
+import {
+  planResearchWorkspaceArtifactRerun,
+  type ResearchWorkspaceArtifactRerunPlan,
+} from "./artifactRerun";
 import {
   addPapersToResearchWorkspaceProject,
   archiveResearchWorkspaceProject,
@@ -42,13 +45,17 @@ import {
   generations,
   isCurrent,
   labeledField,
+  lastingMessage,
   loadSelectionPapers,
   logProjectError,
   releaseOperations,
+  releaseTypedText,
   selectionWithPapers,
   setMessage,
+  setRunMessage,
   surfaceSelections,
   textInput,
+  warnRunningAnalysis,
   type ProjectNavigation,
   type ProjectOpenOptions,
 } from "./projectSurfaceShared";
@@ -72,6 +79,7 @@ import type { ResearchWorkspaceSurfaceSelection } from "./surfaceSelection";
 import {
   renderResearchWorkspaceView,
   triggerResearchWorkspaceViewAction,
+  typedSynthesisQuestion,
 } from "./view";
 import type { ResearchWorkspaceZoteroSyncReceiptFile } from "./zoteroSync";
 
@@ -116,6 +124,98 @@ function selectProjectTab(root: HTMLElement, tab: ResearchWorkspaceProjectTab) {
 function revealProjectPanel(root: HTMLElement, node: Element | null) {
   const tab = projectTabOf(node);
   if (tab) selectProjectTab(root, tab);
+}
+
+/**
+ * Puts the draft of a saved checklist into its panel for a rebuild. Returns
+ * what the reader has to decide when the panel would check another text.
+ */
+function restoreSavedDraft(
+  panel: HTMLElement,
+  buttonLabel: string,
+  draft: NonNullable<
+    Extract<ResearchWorkspaceArtifactRerunPlan, { kind: "panel" }>["draft"]
+  >,
+): string | undefined {
+  const text = panel.querySelector("textarea");
+  const name = panel.querySelector<HTMLInputElement>('input[type="text"]');
+  if (!text || !name) return undefined;
+  if (!text.value.trim()) {
+    text.value = draft.text;
+    name.value = draft.name ?? "";
+    // The next redraw keeps these fields only when they count as unsaved.
+    text.dataset.dirty = name.dataset.dirty = "true";
+  }
+  const title = draft.name ? `the draft “${draft.name}”` : "a draft";
+  if (text.value !== draft.text)
+    return `This checklist was built with ${title}, but the draft field holds other text. Clear the field and choose Rerun to check the saved draft, or choose ${buttonLabel} to check your text.`;
+  if (draft.truncated)
+    return `This checklist was built with ${title}, and only the first ${draft.text.length.toLocaleString("en-US")} of ${draft.sourceCharacters.toLocaleString("en-US")} characters were saved. They are in the draft field. Import the full draft again or keep them, then choose ${buttonLabel}.`;
+  return undefined;
+}
+
+/**
+ * Reads the papers of a saved result for a rerun. A paper that cannot be read
+ * stops the rerun, because a run without it replaces the result of another
+ * set of papers. A paper that the reader excluded since then is left out.
+ * Returns undefined when the reader keeps the current result of the rest.
+ */
+async function rerunSources(
+  root: HTMLElement,
+  projectID: string,
+  artifact: ResearchWorkspaceArtifact,
+  plan: Extract<ResearchWorkspaceArtifactRerunPlan, { kind: "operation" }>,
+) {
+  const refusal = `“${artifact.title}” was not run again, and nothing was replaced.`;
+  // The page can be older than a decision made in another window.
+  const { members, sources, artifacts } =
+    await loadResearchWorkspaceProject(projectID);
+  const excludedIDs = new Set(
+    members
+      .filter(isResearchWorkspaceMemberExcluded)
+      .map((member) => member.sourceID),
+  );
+  const included = plan.sourceIDs.filter(
+    (sourceID) => !excludedIDs.has(sourceID),
+  );
+  const excluded = plan.sourceIDs
+    .filter((sourceID) => excludedIDs.has(sourceID))
+    .map(
+      (sourceID) =>
+        sources.find((source) => source.sourceID === sourceID)?.title ??
+        sourceID,
+    );
+  if (included.length < plan.minSources)
+    throw new Error(
+      `${refusal} It needs ${papersLabel(plan.minSources)}.${excluded.length ? ` You excluded ${excluded.join(", ")}. Change that on the Papers tab first.` : ""}`,
+    );
+  if (excluded.length) {
+    // Rerun of a stance result extracts the contexts again. It replaces none.
+    const current = artifacts.some(
+      (entry) =>
+        artifact.lineage.operation !== "citation-stance" &&
+        entry.status === "complete" &&
+        entry.lineage.operation === artifact.lineage.operation &&
+        entry.sourceIDs.length === included.length &&
+        included.every((sourceID) => entry.sourceIDs.includes(sourceID)),
+    );
+    if (
+      current &&
+      !root.ownerDocument.defaultView?.confirm(
+        `You excluded ${excluded.join(", ")}, so “${artifact.title}” runs with ${papersLabel(included.length)}. The project has a current result for ${included.length === 1 ? "that paper" : "those papers"}, and this run replaces it. Continue?`,
+      )
+    ) {
+      setMessage(root, refusal);
+      return undefined;
+    }
+  }
+  const loaded = await loadResearchWorkspaceProjectPapers(projectID, included);
+  const missing = included.length - loaded.papers.length;
+  if (missing)
+    throw new Error(
+      `${refusal} ${missing === 1 ? "A paper" : papersLabel(missing)} could not be read${loaded.skipped.length ? `: ${loaded.skipped.join("; ").replace(/\.$/, "")}` : ""}. Check the PDF in Zotero and try again${loaded.papers.length < plan.minSources ? "" : ", or exclude the paper on the Papers tab to run without it"}.`,
+    );
+  return { loaded, excluded };
 }
 
 function archiveNotice(
@@ -163,9 +263,10 @@ function renderProjectHeader(
 ) {
   const header = element(doc, "div", "pprw-project-header");
   const toolbar = element(doc, "div", "pprw-project-toolbar");
-  const back = button(doc, "← All projects", () =>
-    renderResearchWorkspaceProjectSurface(root, { capturedPapers }),
-  );
+  const back = button(doc, "← All projects", async () => {
+    if (releaseTypedText(root, "Opening all projects"))
+      await renderResearchWorkspaceProjectSurface(root, { capturedPapers });
+  });
   back.setAttribute("aria-label", "All projects");
   const title = element(doc, "h2", "", details.project.name);
   title.title = details.project.name;
@@ -223,12 +324,24 @@ function renderProjectSettings(
       async () => {
         try {
           setMessage(root, "Saving project…");
+          // Only edited fields are sent. A chat question can set the research
+          // question after this form was drawn.
           await updateResearchWorkspaceProject(projectID, {
-            name: name.value,
-            researchQuestion: question.value || undefined,
+            ...(name.value !== details.project.name
+              ? { name: name.value }
+              : {}),
+            ...(question.value !== (details.project.researchQuestion ?? "")
+              ? { researchQuestion: question.value || undefined }
+              : {}),
           });
           await renderProject(root, projectID, capturedPapers, generation);
           setMessage(root, "Project saved.", "success");
+          if (question.value !== (details.project.researchQuestion ?? ""))
+            warnRunningAnalysis(
+              root,
+              projectID,
+              "Project saved. The running analysis uses the earlier research question and will not complete. Run it again.",
+            );
         } catch (error) {
           setMessage(
             root,
@@ -504,26 +617,40 @@ async function renderProject(
   const activate = async (
     papers: readonly ResearchWorkspacePaper[],
     scopeLabel: string,
+    question = details.project.researchQuestion,
   ) => {
-    if (!isCurrent(root, generation)) return false;
+    // The refresh after a run ends keeps this analysis area, so it must not
+    // drop an action that is still reading PDFs.
+    if (
+      !isCurrent(root, generation) &&
+      activeOperationRoots.get(root) !== operations
+    )
+      return false;
     if (!papers.length)
       throw new Error(
         "No readable non-excluded PDF is available in this scope.",
       );
-    if (!releaseOperations(root, "Preparing a new analysis scope"))
+    if (
+      !releaseTypedText(root, "Opening the analysis tools again") ||
+      !releaseOperations(root, "Preparing a new analysis scope")
+    )
       return false;
     selectProjectTab(root, "analyze");
     activeOperationRoots.set(root, operations);
+    // The render below replaces the question box with its text.
+    const typedQuestion = typedSynthesisQuestion(operations);
     await renderResearchWorkspaceView(operations, undefined, {
       preloadedPaper: papers[0],
       capturedPapers: papers,
       standalone: true,
       projectID,
-      projectQuestion: details.project.researchQuestion,
+      projectQuestion: question,
+      typedQuestion,
       scopeLabel,
       recommendedCapabilityIDs: details.project.capabilityPresetIDs,
       // New artifacts unlock prerequisite-gated panels.
-      onRunSettled: () => void refreshResearchWorkspaceProject(root),
+      onRunSettled: () =>
+        void refreshResearchWorkspaceProject(root).catch(logProjectError),
     });
     // The analysis panel sits below the scope. Bring it into view and move
     // focus there so keyboard and screen-reader users follow.
@@ -547,7 +674,7 @@ async function renderProject(
       ).find((node) => node.textContent?.trim() === plan.buttonLabel);
       panel?.scrollIntoView?.({ block: "start" });
       if (!target || target.disabled) {
-        setMessage(
+        setRunMessage(
           root,
           `${plan.buttonLabel} is unavailable until its saved inputs are current.`,
           "warning",
@@ -555,32 +682,45 @@ async function renderProject(
         return;
       }
       target.focus();
+      const problem =
+        panel && plan.draft
+          ? restoreSavedDraft(panel, plan.buttonLabel, plan.draft)
+          : undefined;
+      if (problem) {
+        setMessage(root, problem, "warning");
+        return;
+      }
       // Start after this action releases the shared surface lock.
       doc.defaultView?.setTimeout(() => target.click(), 0);
       return;
     }
     if (isResearchWorkspaceOwnerActive({ kind: "project", projectID }))
-      throw new Error(
+      return setRunMessage(
+        root,
         "Finish or cancel the active project analysis before rerunning an artifact.",
+        "error",
       );
     setMessage(root, `Preparing the sources of “${artifact.title}”…`);
-    const loaded = await loadResearchWorkspaceProjectPapers(projectID, [
-      ...plan.sourceIDs,
-    ]);
-    if (loaded.papers.length < plan.minSources)
-      throw new Error(
-        `Rerunning “${artifact.title}” needs ${plan.minSources} readable source${plan.minSources === 1 ? "" : "s"}; ${loaded.papers.length} loaded.${loaded.skipped.length ? ` Omitted: ${loaded.skipped.join("; ")}` : ""}`,
-      );
-    if (!(await activate(loaded.papers, `rerun of “${artifact.title}”`)))
+    const sources = await rerunSources(root, projectID, artifact, plan);
+    if (!sources) return;
+    const { loaded, excluded } = sources;
+    if (
+      !(await activate(
+        loaded.papers,
+        `rerun of “${artifact.title}”`,
+        plan.question,
+      ))
+    )
       return;
     const started = triggerResearchWorkspaceViewAction(
       operations,
       plan.buttonLabel,
+      plan.question,
     );
     setMessage(
       root,
       started
-        ? `Rerunning “${artifact.title}” with ${loaded.papers.length} source${loaded.papers.length === 1 ? "" : "s"}.${plan.note ? ` ${plan.note}` : ""}`
+        ? `Rerunning “${artifact.title}” with ${loaded.papers.length} source${loaded.papers.length === 1 ? "" : "s"}.${excluded.length ? ` Left out, because you excluded ${excluded.length === 1 ? "it" : "them"}: ${excluded.join(", ")}. The earlier result is kept.` : ""}${plan.note ? ` ${plan.note}` : ""}`
         : `Sources are ready. Choose ${plan.buttonLabel} in the analysis panel.`,
       started ? "info" : "warning",
     );
@@ -589,7 +729,11 @@ async function renderProject(
   /** Adds the Zotero selection (read once) and opens the tools with it. */
   const addSelection = async () => {
     if (isResearchWorkspaceOwnerActive({ kind: "project", projectID }))
-      throw new Error("Finish or cancel the active project analysis first.");
+      return setRunMessage(
+        root,
+        "Finish or cancel the active project analysis first.",
+        "error",
+      );
     // Always the window's current selection. Papers read for an earlier
     // selection are never added in its place.
     const selection = selectionWithPapers(root);
@@ -610,13 +754,13 @@ async function renderProject(
           !isResearchWorkspaceMemberExcluded(member),
       ),
     );
-    await activate(papers, SELECTION_SCOPE_LABEL);
+    const opened = await activate(papers, SELECTION_SCOPE_LABEL);
     // New members change the revisions and the member lists. The
     // re-render keeps the analysis area for the same project.
     await refreshResearchWorkspaceProject(root);
     setMessage(
       root,
-      `${addedPapersMessage("Added", loaded.papers.length, loaded.unread)} The analysis tools below use them.`,
+      `${addedPapersMessage("Added", loaded.papers.length, loaded.unread)} The analysis tools ${opened ? "below use them" : "still use the earlier papers"}.`,
       loaded.unread ? "warning" : "success",
     );
   };
@@ -728,6 +872,8 @@ async function renderProject(
   }
   analyze.insertBefore(scope.section, analyze.firstChild);
   if (operations.parentElement !== analyze) analyze.append(operations);
+  const lasting = options.keepMessage ? lastingMessage(root) : undefined;
+  if (lasting) message.replaceWith(lasting.cloneNode(true));
   for (const child of Array.from(root.children)) {
     if (child !== analyze) child.remove();
   }
@@ -875,8 +1021,10 @@ function renderAnalysisScope(
       "Open analysis tools",
       async () => {
         if (isResearchWorkspaceOwnerActive({ kind: "project", projectID }))
-          throw new Error(
+          return setRunMessage(
+            root,
             "Finish or cancel the active project analysis before changing its scope.",
+            "error",
           );
         const sourceIDs = selected().map((entry) => entry.sourceID);
         if (!sourceIDs.length)
@@ -1007,7 +1155,10 @@ export function getResearchWorkspaceSurfaceProject(
     : undefined;
 }
 
-/** Re-renders the open project in place, keeping the analysis area. */
+/**
+ * Re-renders the open project in place, keeping the analysis area and what
+ * the status line still has to say.
+ */
 export async function refreshResearchWorkspaceProject(root: HTMLElement) {
   const context = projectContexts.get(root);
   if (!context) return;
@@ -1016,6 +1167,7 @@ export async function refreshResearchWorkspaceProject(root: HTMLElement) {
     context.projectID,
     context.capturedPapers,
     generations.get(root) ?? Symbol("project-refresh"),
+    { keepMessage: true },
   );
 }
 

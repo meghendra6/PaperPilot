@@ -25,7 +25,7 @@ Word round trips. See
 the [full scope and verification contract](./docs/research-studio-spec.md) and
 [runtime checklist](./docs/manual-qa.md).
 
-Local compilation uses installed Tectonic (`.tex`), Typst (`.typ`), or MyST plus Typst (Markdown). Configure executable paths in settings. Missing packages/templates may require downloads. Local project bundles include document versions, conversations and historical research snapshots; restore into a new project and explicitly reconnect Zotero sources. Zotero attachment bytes and runtime environments are separate. DOCX supports Word citation fields with explicit CSL refresh; Word uses its own formatting engine when refreshing. Cloud collaboration and synchronization are deferred.
+Local compilation uses installed Tectonic (`.tex`), Typst (`.typ`), or MyST plus Typst (Markdown). Configure executable paths in settings. Missing packages/templates may require downloads. Local project bundles include the current version of every document, as much recent version history as fits in 96 MiB, conversations and historical research snapshots; restore into a new project and explicitly reconnect Zotero sources. Zotero attachment bytes and runtime environments are separate. DOCX supports Word citation fields with explicit CSL refresh; Word uses its own formatting engine when refreshing. Cloud collaboration and synchronization are deferred.
 
 Studio also provides Word footnotes/endnotes, contents/caption fields, editable AI proposals, notebook output provenance, and a project links view. Supported literal paths are repaired atomically on rename; dynamic code paths are not inferred. Output inspection flags changes to the recorded cell/output or captured inputs. Zotero reference snapshots can open currently verified supporting passages through Research Workspace.
 
@@ -69,7 +69,7 @@ Drafts stay in memory. Session history settings also apply to chat metadata. Whe
 - Choose **Codex CLI**, **Claude Code** or **Antigravity CLI** for local CLI runs
 - Structured paper workbench for brief, compare, contributions, limitations, and follow-ups
 - Structured PDF workspace extraction via **OpenDataLoader PDF**
-- Verified prior-work discovery with Codex CLI web search, official publication evidence and three evidence lanes
+- Verified prior-work discovery with Codex CLI web search, official publication evidence and three evidence lanes, plus a separate list for papers whose publication is not verified
 - **Critical Read** — a reader-first, seven-step paper evaluation workflow with a final report
 - Auto-highlight plus persisted paper-scoped session history
 - **Paper Mastery** — multi-round Socratic comprehension check with a final Markdown learning report
@@ -159,12 +159,13 @@ Choose **Find verified prior work** and optionally describe a research concern. 
 - **Verified main-conference papers** — high-confidence, paper-level official evidence for an observed main track at a leading venue
 - **Other peer-reviewed work** — journals, workshops, Findings, other tracks, or published records whose main-track status is not established
 - **Frontier / novelty radar** — recent preprints and submissions useful for checking current direction or possible idea overlap
+- **Publication not verified** — papers that a scholarly index lists, but whose claimed publication could not be confirmed. This list appears only when it has papers. The venue is marked as a claim and is not saved to Zotero
 
-Paper Pilot searches standardized scholarly sources, stages reproducible discovery artifacts for the local agent, and live-checks qualifying official evidence. The venue model is open-world: ACL, EMNLP, CVPR, NeurIPS, ICLR, ISCA, MICRO, HPCA, ASPLOS, USENIX venues, and relevant venues in other fields are judged from evidence rather than selected from a fixed allowlist. You can open official evidence or public reviews, request a review insight, add a paper to a collection with its evidence metadata, and save the complete three-lane result to a Zotero note.
+Paper Pilot searches standardized scholarly sources, stages reproducible discovery artifacts for the local agent, and live-checks qualifying official evidence. The venue model is open-world: ACL, EMNLP, CVPR, NeurIPS, ICLR, ISCA, MICRO, HPCA, ASPLOS, USENIX venues, and relevant venues in other fields are judged from evidence rather than selected from a fixed allowlist. You can open official evidence or public reviews, request a review insight, add a paper to a collection with its evidence metadata, and save the complete result to a Zotero note.
 
 ### Critical Read
 
-**Critical Read** guides the reader through seven ordered steps: scan the abstract/figures/tables, identify the research question, investigate prior work, evaluate methodology, form an independent results-based conclusion, compare it with the authors' conclusion, and test alternative explanations. Reader input is required before agent analysis at the independent-judgment steps. Revising an earlier step invalidates dependent later work, and the final report keeps reader observations, paper claims, agent inference, and external discovery evidence visibly separate.
+**Critical Read** guides the reader through seven ordered steps: scan the abstract/figures/tables, identify the research question, investigate prior work, evaluate methodology, form an independent results-based conclusion, compare it with the authors' conclusion, and test alternative explanations. Reader input is required before agent analysis at the independent-judgment steps. Revising an earlier step invalidates dependent later work, and the final report keeps reader observations, paper claims, agent inference, and external discovery evidence visibly separate. The prior-work search in Step 3 needs Codex CLI with web search. Without it, the reader can continue, and the report states that prior work was not searched.
 
 ### 5. Auto-highlight workflow
 
@@ -218,7 +219,7 @@ When Java 11+ is available, `paper.md` and `paper.json` come from the bundled Op
 
 ## Engine modes
 
-In v1.0.3 the reader, Research Workspace and Research Studio support all three CLIs. Model availability depends on the installed CLI and your account. Only Codex CLI supports Paper Pilot’s web search and verified prior-work discovery.
+In v1.0.4 the reader, Research Workspace and Research Studio support all three CLIs. Model availability depends on the installed CLI and your account. Only Codex CLI supports Paper Pilot’s web search and verified prior-work discovery.
 
 | Mode              | Best for                       | Current strengths                                                                               |
 | ----------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- |

@@ -1,4 +1,5 @@
 import type { StructuredOutputSchema } from "../ai/structuredOutput";
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 import type { CitationContextExtractionResult } from "./citationContextExtraction";
 import * as engine_3 from "./core/citationStance/engine";
 import * as parser_7 from "./core/citationStance/parser";
@@ -37,12 +38,14 @@ import {
   getEvidenceMatrixPreset,
   type EvidenceMatrixPresetID,
 } from "./evidenceMatrixPresets";
+import { NOT_FOUND_IN_READ_TEXT } from "./evidenceMatrixTextRead";
 import type { EvidenceVerificationDependencies } from "./evidenceVerification";
 import { verifyResearchWorkspaceEvidence } from "./evidenceVerification";
 import { stableHash } from "./identity";
 import {
   buildCrossPaperMasterySourceSnapshot,
   isCrossPaperMasterySubmissionReplay,
+  sameCrossPaperMasterySources,
 } from "./masteryPersistence";
 import { researchWorkspaceOutputSchemaForPurpose } from "./outputSchemas";
 import type { ResearchWorkspacePaper } from "./paperSource";
@@ -141,7 +144,7 @@ class ResearchWorkspaceService {
       }
     }
     throw new Error(
-      `${purpose} failed structured-output validation: ${lastError}`,
+      `The model returned an answer in the wrong form twice: ${lastError}`,
     );
   }
   async verifyEvidence<T extends object>(
@@ -169,8 +172,10 @@ class ResearchWorkspaceService {
       const previous = state.papers[paper.paperKey];
       const sourceChanged = Boolean(
         contentFingerprintValue(previous?.contentFingerprint) &&
-          contentFingerprintValue(previous.contentFingerprint) !==
+          !matchesRequestContentFingerprint(
             contentFingerprintValue(paper.contentFingerprint),
+            contentFingerprintValue(previous.contentFingerprint),
+          ),
       );
       state.papers[paper.paperKey] = {
         sourceID: paper.sourceID,
@@ -456,6 +461,7 @@ class ResearchWorkspaceService {
   async extractEvidenceMatrixRow(
     matrix: EvidenceMatrix,
     paper: ResearchWorkspacePaper,
+    partlyRead = false,
   ) {
     const state = await this.state();
     const prompt = (0, prompt_4.buildEvidenceMatrixExtractionPrompt)({
@@ -465,6 +471,7 @@ class ResearchWorkspaceService {
       libraryID: paper.libraryID,
       attachmentKey: paper.attachmentKey,
       columns: matrix.columns,
+      partlyRead,
       responseLanguage: state.preferences.responseLanguage,
     });
     const parsedRow = await this.runParsed(
@@ -478,6 +485,10 @@ class ResearchWorkspaceService {
           columns: matrix.columns,
         }),
     );
+    if (partlyRead)
+      for (const cell of parsedRow.cells)
+        if (cell.status === "not_reported")
+          cell.status = NOT_FOUND_IN_READ_TEXT;
     return this.verifyEvidence(parsedRow, [paper]);
   }
   mergeEvidenceMatrixRow(matrix: EvidenceMatrix, row: MatrixRow) {
@@ -582,17 +593,8 @@ class ResearchWorkspaceService {
     const snapshot = buildCrossPaperMasterySourceSnapshot(papers);
     let session = priorSession;
     if (session) {
-      const previous = [...(session.sourceSnapshot ?? [])].sort((left, right) =>
-        String(left.sourceID).localeCompare(String(right.sourceID)),
-      );
-      const matches =
-        previous.length === snapshot.length &&
-        snapshot.every(
-          (entry, index) =>
-            previous[index]?.sourceID === entry.sourceID &&
-            previous[index]?.contentFingerprint === entry.contentFingerprint,
-        );
-      if (!matches) session = undefined;
+      if (!sameCrossPaperMasterySources(session.sourceSnapshot ?? [], snapshot))
+        session = undefined;
     }
     const concept = session?.concepts?.[0] ?? {
       id: id("cross-concept"),

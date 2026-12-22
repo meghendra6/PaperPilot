@@ -4,6 +4,7 @@ import {
   type ResearchWorkspaceCandidatesFile,
 } from "./contracts";
 import { buildZoteroSourceID } from "../sourceIdentity";
+import { matchesRequestContentFingerprint } from "../../context/requestContext";
 
 function string(
   value: unknown,
@@ -125,7 +126,12 @@ export function candidateBindingState(
   if (!candidate.binding)
     return candidate.zoteroItem ? "PDF needed" : "Candidate";
   if (!source || source.availability !== "ready") return "PDF unavailable";
-  if (source.contentFingerprint?.value !== candidate.binding.contentFingerprint)
+  if (
+    !matchesRequestContentFingerprint(
+      source.contentFingerprint?.value ?? "",
+      candidate.binding.contentFingerprint,
+    )
+  )
     return "PDF changed";
   return "PDF ready";
 }

@@ -1,5 +1,7 @@
 import * as assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { test } from "node:test";
+import { buildDiscoveryRow } from "../src/modules/ui/discoveryRow";
 import {
   discoveryLaneSignature,
   renderDiscoverySection,
@@ -156,4 +158,37 @@ test("lane signatures ignore row patches and change with the result set", () => 
     discoveryLaneSignature(groups()),
     discoveryLaneSignature(groups(3)),
   );
+});
+
+test("a publication known only from an index is not shown as officially checked", (t) => {
+  const { JSDOM } = createRequire(__filename)("jsdom");
+  const dom = new JSDOM("");
+  t.after(() => dom.window.close());
+  const ignore = () => undefined;
+  const badge = (type: "scholarly_index" | "official_proceedings") =>
+    buildDiscoveryRow({
+      doc: dom.window.document,
+      paper: paper("Known Paper", {
+        authors: ["A. Author"],
+        publicationClass: "published_track_unknown",
+        publicationEvidence: [
+          {
+            type,
+            sourceName: "Source",
+            url: "https://doi.org/10.1000/1",
+            checkedAt: "2026-12-22T00:00:00.000Z",
+            supports: ["identity", "published"],
+          },
+        ],
+      }),
+      actions: {
+        onOpen: ignore,
+        onAdd: ignore,
+        onOpenURL: ignore,
+        onReviewInsight: ignore,
+        onError: ignore,
+      },
+    }).querySelector(".pp-chip")?.textContent;
+  assert.equal(badge("scholarly_index"), "Published · not officially verified");
+  assert.equal(badge("official_proceedings"), "Published · track unresolved");
 });

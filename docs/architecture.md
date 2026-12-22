@@ -56,8 +56,13 @@ editor and its PDF.js peer, keeping the reader's PDF.js dependency independent.
 
 `StudioRepository` stores a revisioned `documents/manifest-v1.json` and immutable
 base64 blobs beneath the existing project directory. The manifest is the commit
-point. Save, rename, archive, restore and reviewed AI writes are serialized and
-check the caller's revision. Restore appends history. AI receipts and document
+point. An autosave replaces the previous autosave of the same document for up to
+ten minutes and removes its blob after the manifest write. Every other version is
+permanent, and `keep` makes an autosave permanent before a conversation, build,
+kernel or version list refers to it. Reads take the same per-project queue as
+writes, because a blob can disappear after a save. Save, rename, archive, restore
+and reviewed AI writes are serialized and check the caller's revision. Restore
+appends history. AI receipts and document
 versions share the same atomic manifest write, so retry after a conversation
 write failure cannot apply the change twice. `SaveCoordinator` drains edits made
 during a save and lets navigation wait for the same confirmed operation.
@@ -78,9 +83,12 @@ Managed roots are `projects/project-<id>`, `runtime/<id>`,
 `runtime/builds/<id>`, `runtime/context/<id>`, `exports/documents/<id>`, and
 `exports/projects/<id>`. New evidence CLI allocations also have a host-owned
 project ledger that records their exact paths before staging or launch and tracks
-confirmed cleanup; unresolved process ownership blocks deletion. IDs conflicting
-with shared runtime namespaces fail closed. Shared sources, Zotero originals and
-sync additions, separately saved files, and unattributable legacy flat exports or
+confirmed cleanup; a run that may still be alive blocks deletion. Zotero deletes the
+default workspace root when it quits, and a recorded PID can be reused, so without a
+usable PID record the run counts as stopped only when no command line in the process
+table names its workspace folder. Only a recorded PID that still names that folder is
+ever signalled. IDs conflicting with shared runtime namespaces fail closed. Shared
+sources, Zotero originals and sync additions, separately saved files, and unattributable legacy flat exports or
 CLI/extractor temporary directories are preserved. Project names never authorize
 filesystem removal.
 
@@ -101,6 +109,14 @@ come from the parser rather than line breaks inside quoted cells. JSONL retains
 empty objects.
 The pinned editor build patch preserves both endnote export and the link button's
 accessible name across normal and headless selection updates.
+`docxPackage.ts` stands between stored DOCX bytes and SuperDoc. Before opening, it
+adds the styles and relationships parts that SuperDoc needs for writing when a
+generator such as macOS TextEdit left them out. When SuperDoc cannot write a
+document, it returns the opened file without an error; `writeDocx` rejects that
+result, so the edits stay marked unsaved and no revision is stored. It also
+removes the characters that XML 1.0 forbids from every part, because Word rejects
+a file that has one; pasted PDF text contains them. Export and AI context do the
+same for drafts that earlier versions stored, without changing the stored bytes.
 
 `StudioAIService` owns project conversation records, captured context revisions,
 review decisions and cancellation. Archive summaries carry first and last turn
@@ -140,14 +156,16 @@ packages/templates. A separate, bundled PDF.js worker renders local PDFs without
 executing PDF scripts, links, forms or attachments.
 
 Document versions now carry SHA-256 digests of their original bytes. Older versions
-remain readable and gain checksums when exported. Document backups include all
-versions, archive state and stable document identities; restoration validates all
-bytes before atomically publishing into an empty document catalog. These backups
+remain readable and gain checksums when exported. Document backups include the
+current version of every document, the newest history that fits in 96 MiB, archive
+state and stable document identities; `fitBackup` chooses the history and the
+backup names what it left out. Restoration validates all bytes before atomically publishing into an empty document catalog. These backups
 exclude evidence-workspace records, conversations and runtime environments. The
 existing evidence export remains separate. Conversation archives can be selected
 and resumed; resuming archives the current conversation first.
 The separate local-project bundle adds active/archived conversations and research
-record snapshots. Restore publishes original document history and an immutable
+record snapshots, and that context takes its space before older versions do.
+Restore publishes original document history and an immutable
 context-document pointer in one manifest commit. Imported conversations can
 resume; edits to the visible context document cannot rewrite their original
 snapshot. Imported research records do not establish current Zotero bindings.
@@ -156,12 +174,17 @@ bundled; PDFs imported as Studio documents are included.
 
 `references.ts` uses bundled Citation.js BibTeX and CSL plugins without DOI
 resolution or network lookups. Manual and project-Zotero snapshots become local
-BibTeX files. DOCX citation insertion uses SuperDoc's Word `CITATION` fields and
+BibTeX files. The writer escapes LaTeX special characters in text fields, keeps
+the formulas, commands and capital-protecting braces a title already holds, and
+reads the result back before the file is created. DOCX citation insertion uses SuperDoc's Word `CITATION` fields and
 bibliography sources. Explicit refresh applies CSL to all citation clusters in
 document order and updates a `BIBLIOGRAPHY` field, including numeric numbering.
 Supported source metadata and rendered field results round-trip through DOCX;
-refreshing in Word uses Word's style engine. Full metadata remains in the source
-reference file. Independent formatted-text insertion remains available, with
+refreshing in Word uses Word's style engine. Word stores a last and a first name
+only, so surname particles and suffixes are joined to them. Citing or refreshing
+restores the names of sources that version 1.0.3 and earlier stored without them,
+when the selected reference file has the same record. Full metadata remains in the
+source reference file. Independent formatted-text insertion remains available, with
 selection-only numbering. These are Word fields, not Zotero integration fields. The Kanban
 surface stores explicit card-to-document links and preserves unknown metadata;
 its graph visualizes those links, independently of research screening state.
@@ -477,7 +500,14 @@ cancellation, timeout, and workspace-cleanup contracts. Paper loading reuses
 Zotero attachment-text fallback. When a child attachment row is selected,
 extraction is bound to that exact attachment rather than the parent item's first
 PDF. A canonical `zotero:<libraryID>:<itemKey>:<attachmentKey>` source ID
-prevents personal- and group-library collisions. The extraction cache is keyed
+prevents personal- and group-library collisions.
+`paperSource.ts` turns the extractor JSON into chunks for paper search, citation
+contexts and multi-paper runs. It reads list entries from `list items` and
+renders the `rows` and `cells` of a table as table text. Merged cells are
+repeated, and each part of a long table starts with the heading rows, so a value
+keeps its row and column labels. A changed chunk text changes the context
+projection fingerprint, so an incremental run analyzes that paper again. The
+extraction cache is keyed
 by that source ID plus an attachment version/mtime/size fingerprint; a changed
 fingerprint marks persisted paper outputs stale without deleting them. There is
 no second manifest, bootstrap, provider configuration, subprocess adapter, or
@@ -488,7 +518,11 @@ is persisted, `researchWorkspace/evidenceVerification.ts` resolves only its
 admitted library-scoped source and reuses the auto-highlight PDF matcher for an
 exact local quote match. Evidence matching uses Unicode NFC and ignores spacing
 and soft hyphens. It preserves punctuation, inequality signs, exponents and
-unit case, including symbols extracted as individual PDF spans. The verifier
+unit case, including symbols extracted as individual PDF spans. When the
+literal text has no match, a second pass lets the quote omit a hyphen or em dash
+that ends a printed line, follows a letter or digit and precedes a letter,
+because the text extractors delete it. The stored quote is joined the way the
+candidate reads. A sign before a digit is never optional. The verifier
 marker is `paperpilot-evidence-v3`. Earlier results remain in history, but
 older partial rows cannot supply a new checkpoint and contradiction dashboards
 require inputs verified by the current generation. Page geometry comes from
@@ -505,10 +539,13 @@ In Zotero, local quote extraction imports the native PDF.js resource through a
 chrome Window and creates a dedicated worker and document from the exact file
 bytes. It does not borrow the open Reader's cached document or shared worker.
 All owned PDF resources are released after extraction, including failures. The
-Node fixture path remains separate. Request validation accepts version-only drift
+Node fixture path remains separate. Opening a PDF makes Zotero save the attachment,
+and the next sync raises its item version although the file is unchanged.
+Request validation and every Research Workspace comparison therefore accept
+version-only drift through `matchesRequestContentFingerprint`, but
 only when both v1 fingerprints have valid numeric version, size and mtime fields,
 a known SQL dateModified, and identical size, mtime and dateModified. This does
-not change provider-binding or project-reuse comparisons. Metadata equality is
+not change provider-binding comparisons. Metadata equality is
 not byte equality: replacement bytes preserving those fields cannot be detected
 by this fingerprint. Previously failed citations are not automatically promoted.
 See [manual QA](./manual-qa.md#native-chat-regression-checks) for runtime coverage.
@@ -537,6 +574,14 @@ signals and missing-PDF signals are advisory only. The semantic review-log
 projection and JSON/CSV exports include the complete decision history; they do
 not invoke a model or silently finalize a decision.
 
+A file revision also rises when a run starts or chat adds a question, so project
+panels save against the data they show, not only its revision (`reviewedSave.ts`).
+A stale revision is retried on the current file while that data is unchanged:
+the screening protocol, this paper's decision, the template settings, or the
+candidate note. If it changed, nothing is saved, the page is redrawn with the
+reader's input kept, and the status line says what to do. The page is also
+refreshed after a cancelled or failed run.
+
 Repeated project intake preserves existing reading progress and understanding,
 including retries after concurrent membership updates. Home review counts use the
 latest complete Mastery artifact for each source scope and its active session's
@@ -552,7 +597,11 @@ contradiction candidate requires one concrete shared outcome or metric,
 opposite evidence-linked directions from different sources, and at least two
 exactly matching stored design dimensions; explicit design differences are
 labelled non-comparable and missing comparability remains uncertain. Locator
-verification does not prove entailment or truth. Derived artifact lineage
+verification does not prove entailment or truth. A synthesis claim or agreement
+that the model labels inferred or insufficient, and a ledger claim that it
+labels unverified, partially verified or conflicting, becomes an evidence gap
+instead of support, even when its quotes were found. A synthesis contrast is an
+uncertain comparison and never multi-source support. Derived artifact lineage
 records upstream artifact payload fingerprints and the member revision.
 Updating, deleting, or superseding an upstream artifact recursively marks
 dependent artifacts stale; source changes invalidate every project sharing that
@@ -567,7 +616,8 @@ coalesced scan of active projects; notifier item IDs are not trusted as the
 source set. Stable library and attachment keys resolve each source, PDF
 version/mtime/size and annotation key/version/date metadata produce snapshots,
 and the first scan is baselined without false alerts. A member added after that
-baseline becomes an explicit `project-source-added` inbox event. PDF changes
+baseline becomes an explicit `project-source-added` inbox event. A changed
+attachment item version alone is not a PDF change. PDF changes
 and unavailable sources invalidate dependent artifacts in
 every project sharing the source, while annotation-only changes remain visible
 without invalidation because artifact lineage does not yet admit annotation
@@ -947,7 +997,9 @@ it. A failed match omits nearby context instead of copying the selection.
 `discovery/providers/` is the read-only network boundary. Semantic Scholar,
 OpenAlex, DBLP, and Crossref receive only bounded query strings and bibliographic
 identifiers; they never receive full PDF text, annotations, recent turns, local
-paths, or unrelated Zotero metadata. Official-evidence inspection accepts public
+paths, or unrelated Zotero metadata. After the official check, OpenAlex also
+receives the title of each found paper whose publication no official page
+confirmed. Official-evidence inspection accepts public
 HTTPS URLs only, resolves the host through Zotero, rejects private,
 link-local, metadata, and special-purpose addresses (including IPv4 embedded
 through mapped, NAT64, 6to4, and Teredo IPv6), disables automatic
@@ -956,6 +1008,12 @@ redirect hop. It reads at most 200 KB of HTML/JSON and cancels PDF bodies.
 Timeouts and cancellation remain active through body consumption, and one
 absolute discovery deadline covers provider search, the agent run, and live
 evidence recheck. Raw pages and review text are not persisted.
+
+`discovery/lanes.ts` turns a stored result into the lanes that every surface
+shows: the Related papers panel, the saved notes, Critical Read and restored
+sessions. The stored `otherPeerReviewed` list also holds papers whose
+publication could not be verified. Do not label that list directly; the display
+lanes show those papers under `Publication not verified`.
 
 The Gecko DNS service is mandatory for production official-evidence requests;
 an unavailable resolver or an empty answer fails closed. The connected-remote
@@ -1089,14 +1147,18 @@ the original session. Clearing the only card in a saved session updates the
 snapshot and index while retaining its title. Blank new drafts stay unsaved.
 
 Snapshots also retain the inferred discovery scope, optional user concern,
-three result lanes, evidence links, and Critical Read step/report state. A live
+result lists, evidence links, and Critical Read step/report state. A live
 Critical Read run is serialized as resumable, non-running state so reopening
 Zotero never starts a second model process implicitly. Public review text is not
 stored; only generated insight summaries and their public source links may be
 saved. Current live-verifier provenance permits reconstructed publication
 evidence to survive a restart; legacy or model-authored claims without that
 marker reopen for verification. The marker is generation-specific, so verifier
-hardening invalidates older reconstructed evidence. Critical Read step outputs are parsed again on
+hardening invalidates older reconstructed evidence. A Critical Read Step 3 that
+the reader completed without a search has no such evidence; its `priorWorkGap`
+record keeps it complete across a restart. `priorWorkDiscarded` records that a
+revision removed an earlier search result. Version 1.0.3 ignores both fields and
+reopens Step 3. Critical Read step outputs are parsed again on
 migration, and reports are rebuilt from that validated state rather than shown
 from serialized Markdown.
 
@@ -1299,6 +1361,8 @@ Projects can reopen and choose a batch from their saved members without a curren
 Screening decisions, reading progress and understanding are independent. Screening events remain immutable; legacy states are preserved without inventing reading progress. Shared admission helpers exclude screened-out members across model and derived operations.
 
 Run reuse includes an operation-input fingerprint over the question, columns, screening protocol, scope, schema/parser version and supplied upstream artifacts. Every supplied artifact participates in lineage. A semantic change invalidates reuse; reading progress alone does not. Membership and source fingerprints are checked at admission and before saving current results. Context coverage reports source characters separately from serialization overhead and redistributes spare quota from short papers.
+
+`contextPlanner.ts` gives one model run at most 180,000 characters of paper text. Passages from structured extraction keep the `<!-- page N -->` markers of the full paper text, so a model can cite their page. Operations that read all papers in one run divide that budget among the papers. Every Evidence Matrix and Quick Compare row is its own run about one paper, so each row gets the whole budget and a workspace that holds only its paper. When a paper is still longer, the planner takes the best passages for each preset and project column in turn, and the row prompt says that the text is incomplete. The saved matrix records the read share of each paper, not the text. `evidenceMatrixTextRead.ts` derives cell statuses from that record: only a paper that was read in full can show **Not reported**. Blank cells of other papers show **Not found in read text**, or **Not found** when an older result has no record, and Contradictions & Evidence Gaps does not count them as missing reporting. Saved matrices are not rewritten; the same rule applies when a matrix is displayed or staged for a later run.
 
 Automatic project inputs exclude results that depend on a version the new run
 will replace. The coordinator validates the saved result before superseding

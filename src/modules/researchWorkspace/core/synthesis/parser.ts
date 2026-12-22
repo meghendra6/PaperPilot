@@ -131,7 +131,11 @@ type SynthesisEvidenceEntry = {
 };
 
 type FinalizedSynthesisEntry<T> = T & {
+  /** The model's judgment of the statement, never raised by the quote check. */
   support: "verified" | "inferred" | "insufficient";
+  /** The local check: at least one quote is in the PDF. */
+  quoteVerified: boolean;
+  /** Both: the model calls the statement verified and a quote was found. */
   paperSupported: boolean;
 };
 
@@ -153,15 +157,21 @@ export function finalizeProjectSynthesisEvidence<
 } {
   const close = <TEntry extends SynthesisEvidenceEntry>(
     entry: TEntry,
-  ): FinalizedSynthesisEntry<TEntry> =>
-    hasVerifiedEvidence(entry)
-      ? { ...entry, support: "verified", paperSupported: true }
-      : {
-          ...entry,
-          support:
-            entry.support === "insufficient" ? "insufficient" : "inferred",
-          paperSupported: false,
-        };
+  ): FinalizedSynthesisEntry<TEntry> => {
+    // A found quote proves the passage, not the statement built on it.
+    const quoteVerified = hasVerifiedEvidence(entry);
+    const paperSupported = quoteVerified && entry.support === "verified";
+    return {
+      ...entry,
+      support: paperSupported
+        ? "verified"
+        : entry.support === "insufficient"
+          ? "insufficient"
+          : "inferred",
+      quoteVerified,
+      paperSupported,
+    };
+  };
   return {
     ...value,
     claims: value.claims.map(close),

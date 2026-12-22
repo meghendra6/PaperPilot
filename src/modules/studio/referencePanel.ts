@@ -5,6 +5,7 @@ import {
   parseReferences,
   referencesBibTeX,
   validateReferences,
+  zoteroReferenceID,
   type StudioReference,
 } from "./references";
 import type { StudioDocument } from "./contracts";
@@ -147,7 +148,7 @@ export function referencePanel(
               id: style.value.slice(7),
             })
           : undefined;
-        await actions.wordReferences([], style.value, xml, true, targetID);
+        await actions.wordReferences(records, style.value, xml, true, targetID);
         status.textContent =
           "Word citation fields and bibliography refreshed from all citations in this draft.";
       }),
@@ -367,21 +368,22 @@ export function referencePanel(
       const label = node("label", ` ${record.id} · ${record.title}`);
       label.prepend(input);
       list.append(label);
-      if (/^pp_\d+_/.test(record.id))
+      const zoteroID = zoteroReferenceID(record);
+      if (zoteroID)
         list.append(
           button(`Verified passages for ${record.id}`, () =>
             guarded(async () => {
               const passages = await actions.request<
                 Array<Omit<ReferencePassage, "reference">>
-              >("references.passages", { citationKey: record.id });
+              >("references.passages", { citationKey: zoteroID });
               preview.replaceChildren(
-                node("strong", `${record.title} · supporting passages`),
+                node("strong", `${record.title} · verified passages`),
               );
               if (!passages.length)
                 preview.append(
                   node(
                     "p",
-                    "No current verified passages are available. Run an evidence workflow in Research Workspace first; imported historical snapshots are not current source bindings.",
+                    "No current verified passages are available. Run an evidence workflow in Research Workspace first. Quotes behind claims that the model doubts are not listed here; they stay in the Claim Ledger. Imported historical snapshots are not current source bindings.",
                   ),
                 );
               for (const passage of passages)
@@ -391,7 +393,7 @@ export function referencePanel(
                   button("Verify and open exact PDF passage", () =>
                     guarded(async () => {
                       await actions.request("references.openPassage", {
-                        citationKey: record.id,
+                        citationKey: zoteroID,
                         atomID: passage.atomID,
                         evidenceIndex: passage.evidenceIndex,
                       });

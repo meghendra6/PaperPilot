@@ -1,3 +1,4 @@
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 import {
   ResearchWorkspaceFileMissingError,
   ResearchWorkspaceRevisionConflictError,
@@ -47,12 +48,15 @@ function sameSourceObservation(
   observation: ResearchWorkspaceLivingReviewSnapshot,
 ) {
   const observedFingerprint = observation.contentFingerprint;
-  const currentFingerprint = source.contentFingerprint?.value;
+  const currentFingerprint = source.contentFingerprint?.value ?? "";
   return {
     contentChanged: Boolean(
       observation.availability === "ready" &&
         observedFingerprint &&
-        currentFingerprint !== observedFingerprint,
+        !matchesRequestContentFingerprint(
+          observedFingerprint,
+          currentFingerprint,
+        ),
     ),
     availabilityChanged: source.availability !== observation.availability,
   };

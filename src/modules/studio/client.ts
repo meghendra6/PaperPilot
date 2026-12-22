@@ -1,7 +1,19 @@
 import { academicDraft } from "./academicDraft";
 import { SuperDoc, DOCX } from "@paperpilot/studio-editor";
 import { isCommentMutation } from "./docxEvents";
-import { closeBlankNote, isOpenNoteBlank, onNoteEdit } from "./docxNotes";
+import {
+  closeBlankNote,
+  isBlank,
+  isOpenNoteBlank,
+  onNoteEdit,
+} from "./docxNotes";
+import {
+  docxTexts,
+  hasContent,
+  openableDocx,
+  writeDocx,
+  xmlText,
+} from "./docxPackage";
 import { docxStructure } from "./docxStructure";
 import type {
   StudioDocument,
@@ -10,7 +22,7 @@ import type {
   StudioInsertion,
 } from "./contracts";
 import { MAX_DOCUMENT_BYTES } from "./contracts";
-import { SaveCoordinator } from "./saveCoordinator";
+import { SaveCoordinator, removedCharacters } from "./saveCoordinator";
 import { sourceEditor } from "./sourceEditor";
 import { dataEditor } from "./dataEditor";
 import type { TextSurface } from "./dom";
@@ -32,7 +44,11 @@ import { TEXT_DOCUMENT } from "./aiContracts";
 import { newBoard } from "./board";
 import { boardEditor } from "./boardEditor";
 import { referencePanel } from "./referencePanel";
-import { insertWordCitation, refreshWordReferences } from "./docxReferences";
+import {
+  insertWordCitation,
+  refreshWordReferences,
+  repairWordNames,
+} from "./docxReferences";
 import type { CompileResult } from "./compiler";
 import { pdfPreview } from "./pdfPreview";
 import { MAX_BACKUP_TEXT } from "./backup";
@@ -204,7 +220,7 @@ backupInput.addEventListener("change", () => {
     if (!file) return;
     if (file.size > MAX_BACKUP_TEXT)
       throw new Error("Document backups must be at most 96 MiB.");
-    await request(
+    const { notice } = await request<{ notice: string }>(
       restoringProject ? "backup.project.restore" : "backup.restore",
       { text: await file.text() },
     );
@@ -212,9 +228,16 @@ backupInput.addEventListener("change", () => {
     active = undefined;
     await refresh();
     backupDialog.close();
-    status.textContent = restoringProject
-      ? "Project documents and conversation history restored. Historical research records are in imports/project-context…json; bind Zotero sources explicitly before using them as current evidence."
-      : "Document backup restored with original versions and archive state.";
+    status.textContent = [
+      restoringProject
+        ? "Project documents and conversation history restored. Historical research records are in imports/project-context…json; bind Zotero sources explicitly before using them as current evidence."
+        : notice
+          ? "Document backup restored with archive state."
+          : "Document backup restored with original versions and archive state.",
+      notice,
+    ]
+      .filter(Boolean)
+      .join(" ");
   })
     .catch(showError)
     .finally(() => {
@@ -226,23 +249,20 @@ backupDetails.append(
   node("summary", "Local backups"),
   node(
     "p",
-    "Project bundles include all document versions, archived files, conversations and research record snapshots. Restore into a new project. Imported research records remain historical until sources are explicitly rebound in Research Workspace. Zotero attachment bytes, runtime packages and credentials are separate; import PDFs as project files to include them. Document-only backups omit live conversations and research records.",
+    "Project bundles include archived files, conversations, research record snapshots, and document versions up to 96 MiB. Restore into a new project. Imported research records remain historical until sources are explicitly rebound in Research Workspace. Zotero attachment bytes, runtime packages and credentials are separate; import PDFs as project files to include them. Document-only backups omit live conversations and research records.",
     "surface-notice",
   ),
   button("Back up documents", () =>
     documentOperation(async () => {
-      const result = await request<{ path: string }>("backup.export");
-      status.textContent = `Document backup saved to ${result.path}`;
-      revealButton.hidden = false;
-      backupDialog.close();
+      backupSaved("Document backup", await request("backup.export"));
     }),
   ),
   button("Back up local project", () =>
     documentOperation(async () => {
-      const result = await request<{ path: string }>("backup.project.export");
-      status.textContent = `Local project bundle saved to ${result.path}`;
-      revealButton.hidden = false;
-      backupDialog.close();
+      backupSaved(
+        "Local project bundle",
+        await request("backup.project.export"),
+      );
     }),
   ),
   button("Restore local project…", () => {
@@ -255,6 +275,15 @@ backupDetails.append(
   }),
   backupInput,
 );
+/** The dialog stays open to show which history the backup left out. */
+function backupSaved(label: string, result: { path: string; notice: string }) {
+  status.textContent = `${label} saved to ${result.path}`;
+  delete status.dataset.error;
+  revealButton.hidden = false;
+  backupError.textContent = "";
+  backupNotice.textContent = result.notice;
+  if (!result.notice) backupDialog.close();
+}
 const fileList = node("nav");
 const fileSearch = node("input");
 fileSearch.type = "search";
@@ -291,9 +320,12 @@ backupDialog.setAttribute("aria-label", "Local project backups");
 backupDetails.open = true;
 const backupError = node("p", undefined, "dialog-error");
 backupError.setAttribute("role", "alert");
+const backupNotice = node("p");
+backupNotice.setAttribute("role", "status");
 backupDialog.append(
   backupDetails,
   backupError,
+  backupNotice,
   button("Close backups", () => backupDialog.close()),
 );
 projectTools.append(
@@ -303,7 +335,10 @@ projectTools.append(
       await request<Awaited<ReturnType<StudioRepository["links"]>>>("links");
     projectGraph(links, active?.id, (id) => openDocument(id).catch(showError));
   }),
-  button("Backups…", () => backupDialog.showModal()),
+  button("Backups…", () => {
+    backupNotice.textContent = "";
+    backupDialog.showModal();
+  }),
 );
 sidebar.append(
   fileCommands,
@@ -788,7 +823,8 @@ const references = referencePanel(shell, {
       );
     await documentOperation(async () => {
       const engine = editor!.activeEditor!;
-      if (!bibliography) await insertWordCitation(engine, records);
+      if (bibliography) repairWordNames(engine, records);
+      else await insertWordCitation(engine, records);
       refreshWordReferences(engine, style, xml, bibliography);
       changed();
       await save();
@@ -867,7 +903,7 @@ function autosave() {
     timer = window.setTimeout(autosave, 1500);
     return;
   }
-  void save(true).catch(showError);
+  void save(true, true).catch(showError);
 }
 
 function toBase64(bytes: Uint8Array<ArrayBufferLike>) {
@@ -1165,6 +1201,7 @@ function destroyEditor() {
 
 async function mountDocx(bytes?: Uint8Array<ArrayBufferLike>) {
   const owner = generation;
+  let importError: unknown;
   return new Promise<void>((resolve, reject) => {
     const deadline = window.setTimeout(
       () =>
@@ -1191,15 +1228,35 @@ async function mountDocx(bytes?: Uint8Array<ArrayBufferLike>) {
         },
       },
       document: bytes
-        ? new Blob([bytes as BlobPart], { type: DOCX })
+        ? new Blob([openableDocx(bytes) as BlobPart], { type: DOCX })
         : undefined,
       telemetry: { enabled: false },
       user: { id: "paperpilot-local", name: "You" },
       contained: true,
       zoom: { mode: "fit-width" },
+      onEditorBeforeCreate: ({ editor: created }) => {
+        // SuperDoc starts to report exceptions only after the import.
+        created.on("exception", ({ error }: { error: unknown }) => {
+          importError ??= error;
+        });
+      },
       onReady: () => {
         clearTimeout(deadline);
         if (owner !== generation) return;
+        if (
+          importError &&
+          isBlank(editor?.activeEditor) &&
+          bytes &&
+          hasContent(bytes)
+        ) {
+          destroyEditor();
+          reject(
+            new Error(
+              "This Word document could not be opened. The saved file is unchanged. Save it again as DOCX in Word, then import the new file.",
+            ),
+          );
+          return;
+        }
         ready = true;
         onNoteEdit(editor?.activeEditor, changed);
         if (structure.element.open) {
@@ -1234,7 +1291,9 @@ async function openDocument(id: string, asSource = false) {
     await save();
     const result = await request<{ document: StudioDocument; base64: string }>(
       "read",
-      { id },
+      // What a user left in a document stays in its history. Otherwise the
+      // next autosave could replace it.
+      { id, keep: true },
     );
     destroyEditor();
     active = result.document;
@@ -1245,6 +1304,7 @@ async function openDocument(id: string, asSource = false) {
     documentTools.hidden = true;
     toolsButton.setAttribute("aria-expanded", "false");
     editRevision = savedEditRevision = 0;
+    savedTexts = undefined;
     dirty(false);
     const bytes = fromBase64(result.base64);
     if (/\.docx$/i.test(active.name)) {
@@ -1419,41 +1479,53 @@ async function openDocument(id: string, asSource = false) {
   }
 }
 
-async function currentBytes() {
+/** The open document as a file, with the text of each part of that file. */
+async function currentFile() {
   if (editor) {
-    const blob = await editor.export({
-      exportType: ["docx"],
-      triggerDownload: false,
-    });
-    if (!(blob instanceof Blob))
-      throw new Error("The editor did not produce a DOCX file.");
-    return toBase64(new Uint8Array(await blob.arrayBuffer()));
+    const bytes = await writeDocx(editor);
+    return { base64: toBase64(bytes), texts: docxTexts(bytes) };
   }
-  if (textEditor) return toBase64(new TextEncoder().encode(textEditor.text()));
+  if (textEditor) {
+    const text = textEditor.text();
+    return {
+      base64: toBase64(new TextEncoder().encode(text)),
+      texts: { text },
+    };
+  }
   throw new Error("This document cannot be edited here.");
 }
 
+const currentBytes = async () => (await currentFile()).base64;
+
+/** The text of the last stored version, or undefined after opening. */
+let savedTexts: Record<string, string> | undefined;
+
 const saveCoordinator = new SaveCoordinator(
   () => Boolean(active && ready && savedEditRevision !== editRevision),
-  async () => {
+  async (autosave) => {
     const captured = active!;
     // Closing the note is an edit, so do it before reading the revision.
     closeBlankNote(editor?.activeEditor);
     const revision = editRevision;
     const insertions = [...pendingInsertions];
     status.textContent = "Saving…";
-    const base64 = await currentBytes();
+    const { base64, texts } = await currentFile();
+    // The repository compares file sizes, which hide text that was replaced.
+    if (autosave && savedTexts && removedCharacters(savedTexts, texts) > 200)
+      await request("keep", { id: captured.id });
     const updated = await request<StudioDocument>("save", {
       id: captured.id,
       expectedRevision: captured.revision,
       base64,
       insertions,
+      autosave,
     });
     if (active?.id !== captured.id)
       throw new Error(
         "Document changed during saving. The saved version is preserved.",
       );
     active = updated;
+    savedTexts = texts;
     const recorded = new Set(insertions.map((entry) => entry.id));
     pendingInsertions = pendingInsertions.filter(
       (entry) => !recorded.has(entry.id),
@@ -1472,13 +1544,15 @@ const saveCoordinator = new SaveCoordinator(
 );
 
 /** The Save command. It also stores the removal of a note left blank. */
-function saveAndKeepEditing() {
+async function saveAndKeepEditing() {
   closeBlankNote(editor?.activeEditor);
-  return save(true);
+  await save(true);
+  // An autosave may have stored these edits before the command did.
+  if (active) await request("keep", { id: active.id });
 }
 
-async function save(keepEditing = false): Promise<void> {
-  const flight = saveCoordinator.save(keepEditing);
+async function save(keepEditing = false, autosave = false): Promise<void> {
+  const flight = saveCoordinator.save(keepEditing, autosave);
   updateActions();
   try {
     await flight;
@@ -1619,8 +1693,12 @@ importInput.addEventListener("change", () => {
   })().catch(showError);
 });
 
-function showHistory() {
+async function showHistory() {
   if (!active) return;
+  // An autosave must not replace a version that this list offers.
+  const { id } = active;
+  await request("keep", { id });
+  if (active?.id !== id) return;
   history.replaceChildren(
     node("h2", "Saved versions"),
     button("Close history", () => {
@@ -1786,12 +1864,18 @@ async function applyAIChange(
   change: StudioChange,
   editedAfter?: string,
 ): Promise<StudioConversation> {
-  if (editedAfter !== undefined) change = { ...change, after: editedAfter };
   assertCanNavigate();
   const target = manifest.documents.find((doc) => doc.id === change.documentID);
   const isDocx =
     ["replace", "draft"].includes(change.kind) &&
     /\.docx$/i.test(target?.name ?? "");
+  if (isDocx) {
+    // The host compares the reviewed text with the text of the written file.
+    const after = xmlText(editedAfter ?? change.after);
+    if (editedAfter !== undefined || after !== change.after)
+      editedAfter = after;
+  }
+  if (editedAfter !== undefined) change = { ...change, after: editedAfter };
   if (isDocx && active?.id !== change.documentID)
     await openDocument(change.documentID);
   let result: StudioConversation | undefined;
@@ -1813,9 +1897,13 @@ async function applyAIChange(
         const positions: number[] = [];
         paragraph.descendants((part: any, offset: number) => {
           if (part.isText) {
-            for (let i = 0; i < part.text.length; i++) {
-              text += part.text[i];
-              positions.push(position + 1 + offset + i);
+            let at = position + 1 + offset;
+            for (const char of part.text) {
+              // The proposal quotes the saved text.
+              const saved = xmlText(char);
+              for (let i = 0; i < saved.length; i++) positions.push(at + i);
+              text += saved;
+              at += char.length;
             }
           } else if (part.isLeaf) {
             text += "\uFFFC";

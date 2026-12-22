@@ -1,0 +1,70 @@
+{
+  "results": [
+    {
+      "id": "https://openalex.org/W3177828909",
+      "doi": "https://doi.org/10.1038/s41586-021-03819-2",
+      "title": "Highly accurate protein structure prediction with AlphaFold",
+      "publication_year": 2021,
+      "authorships": [
+        {
+          "author": {
+            "id": "https://openalex.org/A5059179935",
+            "display_name": "John Jumper"
+          }
+        },
+        {
+          "author": {
+            "id": null,
+            "display_name": "Richard Evans"
+          }
+        },
+        {
+          "author": {
+            "id": "https://openalex.org/A5062883663",
+            "display_name": "Alexander Pritzel"
+          }
+        }
+      ],
+      "primary_location": {
+        "is_oa": true,
+        "landing_page_url": "https://doi.org/10.1038/s41586-021-03819-2",
+        "pdf_url": "https://www.nature.com/articles/s41586-021-03819-2.pdf",
+        "source": {
+          "id": "https://openalex.org/S137773608",
+          "display_name": "Nature",
+          "type": "journal"
+        }
+      }
+    },
+    {
+      "id": "https://openalex.org/W2795783309",
+      "doi": "https://doi.org/10.1007/s11263-019-01198-w",
+      "title": "Group Normalization",
+      "publication_year": 2018,
+      "authorships": [
+        {
+          "author": {
+            "id": "https://openalex.org/A5018369948",
+            "display_name": "Yuxin Wu"
+          }
+        },
+        {
+          "author": {
+            "id": "https://openalex.org/A5100700361",
+            "display_name": "Kaiming He"
+          }
+        }
+      ],
+      "primary_location": {
+        "is_oa": false,
+        "landing_page_url": "https://doi.org/10.1007/s11263-019-01198-w",
+        "pdf_url": null,
+        "source": {
+          "id": "https://openalex.org/S25538012",
+          "display_name": "International Journal of Computer Vision",
+          "type": "journal"
+        }
+      }
+    }
+  ]
+}

@@ -24,6 +24,7 @@ import {
   latestCurrentArtifact,
 } from "../src/modules/researchWorkspace/operationInputs";
 import { researchWorkspaceOutputSchemaForPurpose } from "../src/modules/researchWorkspace/outputSchemas";
+import type { ContradictionGapDashboard } from "../src/modules/researchWorkspace/contradictionGap";
 import type { ResearchWorkspacePaper } from "../src/modules/researchWorkspace/paperSource";
 import type { ResearchWorkspaceFileOps } from "../src/modules/researchWorkspace/persistence/contracts";
 import { ResearchWorkspaceProjectRepository } from "../src/modules/researchWorkspace/persistence/projectRepository";
@@ -139,13 +140,92 @@ test("context projection keeps document order and early sections when relevance 
   const plan = planResearchWorkspaceContext({
     papers: [structured],
     operation: "evidence-matrix",
-    totalCharacters: 40,
-    minimumCharactersPerSource: 40,
+    totalCharacters: 55,
+    minimumCharactersPerSource: 55,
   });
   const [projection] = plan.projections;
   // Lexicographic IDs once picked element-1, then 10, 11, 12 before element-2.
-  assert.equal(projection.includedText.split("\n\n")[0], "PARA01");
-  assert.match(projection.includedText, /^PARA01\n\nPARA02\n\nPARA03/);
+  assert.match(
+    projection.includedText,
+    /^<!-- page 1 -->\n\nPARA01\n\nPARA02\n\nPARA03/,
+  );
+});
+
+test("planned text marks the page of every structured passage within the budget", () => {
+  const base = paper("A");
+  const texts = Array.from({ length: 30 }, (_, index) =>
+    `Passage ${index} ${index % 7 === 3 ? "limitation" : "filler"} `
+      .repeat(6)
+      .trim(),
+  );
+  const structured: ResearchWorkspacePaper = {
+    ...base,
+    structuredChunks: texts.map((text, index) => ({
+      id: `${base.sourceID}:element-${index}`,
+      text,
+      attachmentKey: base.attachmentKey,
+      pageIndex: Math.floor(index / 3),
+      metadata: { paperKey: base.paperKey },
+    })),
+  };
+  for (const totalCharacters of [400, 1_500, 100_000]) {
+    const [projection] = planResearchWorkspaceContext({
+      papers: [structured],
+      operation: "evidence-matrix",
+      query: "limitation",
+      totalCharacters,
+      minimumCharactersPerSource: 100,
+    }).projections;
+    assert(projection.includedCharacters <= totalCharacters);
+    let page = 0;
+    let passages = 0;
+    for (const block of projection.includedText.split("\n\n")) {
+      const marker = /^<!-- page (\d+) -->$/.exec(block);
+      if (marker) {
+        page = Number(marker[1]);
+        continue;
+      }
+      const index = Number(/^Passage (\d+)/.exec(block)?.[1]);
+      assert.equal(page, Math.floor(index / 3) + 1);
+      passages += 1;
+    }
+    assert.equal(passages, projection.includedChunkIDs.length);
+    assert.equal(projection.omittedCharacters > 0, totalCharacters < 100_000);
+  }
+});
+
+test("a paper that does not fit supplies passages for every question", () => {
+  const filler = (index: number) =>
+    `Paragraph ${index} of the study reports a result of the method. `.repeat(
+      12,
+    );
+  const paragraphs = Array.from({ length: 200 }, (_, index) => filler(index));
+  paragraphs[150] = "Training took nine days on 64 GPU nodes.";
+  paragraphs[180] =
+    "Threats to validity: a single annotator labelled the data.";
+  const source = paper("A", "v1", paragraphs.join("\n\n"));
+  const plan = (questions?: string[]) =>
+    planResearchWorkspaceContext({
+      papers: [source],
+      operation: "evidence-matrix",
+      questions,
+      totalCharacters: 20_000,
+    }).projections[0];
+  const questions = [
+    "Method\nWhat method does the study report?",
+    "Hardware\nWhich GPUs are used?",
+    "Limitation\nWhat threat to validity is stated?",
+  ];
+  const chosen = plan(questions);
+  assert(chosen.includedText.includes(paragraphs[150]));
+  assert(chosen.includedText.includes(paragraphs[180]));
+  assert(chosen.includedCharacters <= 20_000);
+  assert(
+    chosen.includedText.indexOf(paragraphs[150]) <
+      chosen.includedText.indexOf(paragraphs[180]),
+  );
+  assert.deepEqual(plan(questions), chosen);
+  assert(!plan().includedText.includes(paragraphs[180]));
 });
 
 test("total context planning is deterministic, bounded, and keeps every source", () => {
@@ -244,6 +324,7 @@ test("project synthesis rejects foreign sources and closes unsupported claims", 
     claims: [
       {
         ...parsed.claims[0],
+        support: "verified",
         evidence: [{ verification: { status: "verified" } }],
       },
     ],
@@ -304,18 +385,36 @@ test("relationship graph verification requires qualifying local provenance", () 
   assert.equal(graph.edges[0].provenance, "local-evidence");
   assert.equal(graph.edges[0].verificationState, "verified");
   assert.equal(graph.edges[0].userReviewState, "unreviewed");
-  assert.throws(
-    () =>
-      validateAndAnnotateRelationshipGraph({
-        graph: {
-          ...base,
-          edges: [{ ...base.edges[0], evidence: [] }],
+  const unsupported = validateAndAnnotateRelationshipGraph({
+    graph: { ...base, edges: [{ ...base.edges[0], evidence: [] }] },
+    papers,
+    operationVersion: "relationship-graph-v1",
+  });
+  assert.equal(unsupported.edges[0].verified, false);
+  assert.equal(unsupported.edges[0].provenance, "inferred");
+  assert.deepEqual(unsupported.edges[0].adjustments, ["quote-not-verified"]);
+  // Evidence of another attachment verifies nothing and is not saved.
+  const foreign = validateAndAnnotateRelationshipGraph({
+    graph: {
+      ...base,
+      edges: [
+        {
+          ...base.edges[0],
+          evidence: [
+            {
+              ...base.edges[0].evidence[0],
+              attachmentKey: papers[1].attachmentKey,
+            },
+          ],
         },
-        papers,
-        operationVersion: "relationship-graph-v1",
-      }),
-    /without qualifying provenance/,
-  );
+      ],
+    },
+    papers,
+    operationVersion: "relationship-graph-v1",
+  });
+  assert.equal(foreign.edges[0].verified, false);
+  assert.deepEqual(foreign.edges[0].evidence, []);
+  assert.deepEqual(foreign.edges[0].adjustments, ["source-mismatch"]);
   // A model-claimed Zotero relation is not checked locally, so it stays an
   // unverified candidate even when the model marks the edge verified.
   const asserted = validateAndAnnotateRelationshipGraph({
@@ -660,9 +759,16 @@ test("a failed or cancelled rerun keeps the complete earlier version current", a
   assert.equal(current[0].status, "complete");
 });
 
-async function matrixProject(t: TestContext) {
+type EngineRun = Parameters<
+  typeof analysisRunner.runResearchWorkspaceAnalysis
+>[0];
+
+async function matrixProject(
+  t: TestContext,
+  papers = [paper("A"), paper("B")],
+  answer: (columnID: string, run: EngineRun) => string | null = () => null,
+) {
   const { repository } = createRepository();
-  const papers = [paper("A"), paper("B")];
   t.mock.method(
     storage,
     "getResearchWorkspaceProjectRepository",
@@ -683,10 +789,8 @@ async function matrixProject(t: TestContext) {
   t.mock.method(
     analysisRunner,
     "runResearchWorkspaceAnalysis",
-    async ({
-      itemTitle,
-      prebuiltInput,
-    }: Parameters<typeof analysisRunner.runResearchWorkspaceAnalysis>[0]) => {
+    async (engineRun: EngineRun) => {
+      const { itemTitle, prebuiltInput } = engineRun;
       assert(prebuiltInput);
       const { files } = prebuiltInput;
       staged.push(
@@ -699,7 +803,7 @@ async function matrixProject(t: TestContext) {
         cells: JSON.parse(files["operation.json"]).columns.map(
           ({ id }: { id: string }) => ({
             columnId: id,
-            value: null,
+            value: answer(id, engineRun),
             evidence: [],
             confidence: null,
             notes: null,
@@ -725,7 +829,7 @@ async function matrixProject(t: TestContext) {
         entry.lineage.operation === operation && entry.status === "complete",
     );
     assert(result);
-    assert.equal(result.checkpoint?.completedUnits.length, 2);
+    assert.equal(result.checkpoint?.completedUnits.length, papers.length);
     return result;
   };
   return { repository, projectID, run, staged, papers };
@@ -760,6 +864,113 @@ for (const [repeat, other] of [
       "stale",
     );
   });
+
+test("each matrix row reads its own paper with a whole context budget", async (t) => {
+  const paragraph = (index: number) =>
+    `Paragraph ${index} explains one further step of the derivation in detail. `.repeat(
+      20,
+    );
+  const document = (paragraphs: number, facts: Record<number, string>) =>
+    Array.from({ length: paragraphs }, (_, index) =>
+      [`${index}. ${paragraph(index)}`, facts[index]]
+        .filter(Boolean)
+        .join("\n\n"),
+    ).join("\n\n");
+  // Most real papers fit in one context budget; a long survey does not.
+  const regular = document(66, {
+    40: "We evaluate on the ImageNet benchmark.",
+    60: "All runs used eight A100 accelerators.",
+    64: "A limitation is that long inputs are not covered.",
+  });
+  const long = document(260, {
+    200: "We evaluate on the ImageNet benchmark.",
+    230: "The work ran for a week on machines lent by a partner.",
+    250: "A limitation is that long inputs are not covered.",
+  });
+  assert(regular.length > 80_000 && regular.length < 120_000);
+  assert(long.length > 300_000);
+  const papers = [
+    ...["A", "B", "C", "D"].map((suffix) => paper(suffix, "v1", regular)),
+    paper("E", "v1", long),
+  ];
+  const facts: Record<string, string> = {
+    dataset: "ImageNet benchmark",
+    hardware: "eight A100 accelerators",
+    limitation: "long inputs are not covered",
+  };
+  const runs = new Map<string, EngineRun>();
+  // The engine can only report what the staged files and the prompt contain.
+  const { repository, projectID, run } = await matrixProject(
+    t,
+    papers,
+    (columnID, engineRun) => {
+      runs.set(engineRun.itemTitle, engineRun);
+      const supplied = Object.values(engineRun.prebuiltInput!.files).join("\n");
+      const fact = facts[columnID];
+      return fact && supplied.includes(fact) && engineRun.prompt.includes(fact)
+        ? fact
+        : null;
+    },
+  );
+  const matrix = await run("evidence-matrix");
+  const payload = matrix.payload as any;
+  const status = (source: ResearchWorkspacePaper, columnID: string) =>
+    payload.matrix.cells.find(
+      (cell: any) =>
+        cell.paperKey === source.paperKey && cell.columnId === columnID,
+    ).status;
+
+  for (const source of papers.slice(0, 4)) {
+    for (const columnID of Object.keys(facts))
+      assert.equal(status(source, columnID), "extracted");
+    assert.equal(status(source, "code"), "not_reported");
+    assert.doesNotMatch(runs.get(source.title)!.prompt, /only part of this/);
+  }
+  // The passages for the columns are chosen although the paper does not fit,
+  // and a blank cell of such a paper does not claim that it is not reported.
+  assert.equal(status(papers[4], "dataset"), "extracted");
+  assert.equal(status(papers[4], "limitation"), "extracted");
+  assert.equal(status(papers[4], "hardware"), "not_found_in_read_text");
+  assert.match(runs.get(papers[4].title)!.prompt, /only part of this paper/);
+
+  // A row's workspace holds the row's own paper and no other paper.
+  for (const source of papers) {
+    const { files, sourceIDs } = runs.get(source.title)!.prebuiltInput!;
+    assert.deepEqual(sourceIDs, [source.sourceID]);
+    const texts = Object.keys(files).filter((path) => /paper\.md$/.test(path));
+    assert.equal(texts.length, 1);
+    assert(files[texts[0]].includes(source.sourceID));
+    assert(files["PROJECT_INDEX.md"].includes(texts[0]));
+    assert.deepEqual(JSON.parse(files["project.json"]).sourceIDs, [
+      source.sourceID,
+    ]);
+  }
+
+  // The saved matrix records how much was read, not the text itself.
+  const projections = payload.contextPlan.projections;
+  assert.deepEqual(
+    projections.map((entry: any) => entry.omittedCharacters > 0),
+    [false, false, false, false, true],
+  );
+  assert(JSON.stringify(payload).length < 60_000);
+
+  await facade.runResearchWorkspaceContradictionGapDashboard({ projectID });
+  const dashboard = (await repository.listArtifacts(projectID)).artifacts.find(
+    (entry) => entry.type === "contradiction-gap-dashboard",
+  )!.payload as ContradictionGapDashboard;
+  const unreported = dashboard.gaps.filter((gap) =>
+    /was not reported/.test(gap.statement),
+  );
+  assert(unreported.length > 0);
+  assert(
+    unreported.every((gap) => !gap.sourceIDs.includes(papers[4].sourceID)),
+  );
+  assert(
+    dashboard.limitations.some((entry) =>
+      /blank matrix cells are not counted/.test(entry),
+    ),
+  );
+});
 
 for (const kind of ["incremental", "single", "derived"] as const)
   test(`failed final validation preserves prior ${kind} results and dependents`, async (t) => {
@@ -1535,6 +1746,91 @@ test("workspace supplies only complete current in-scope artifacts and records ev
       },
     }),
     /upstream artifact changed/,
+  );
+});
+
+test("a saved matrix does not tell a later model run that unread text reports nothing", async () => {
+  const { repository } = createRepository();
+  const projects = new ResearchWorkspaceProjectController(repository);
+  const papers = [paper("A"), paper("B")];
+  const details = await projects.createProject({ name: "Upgraded" }, papers);
+  const { projectID } = details.project;
+  const blank = (source: ResearchWorkspacePaper) => ({
+    paperKey: source.paperKey,
+    columnId: "hardware",
+    value: null,
+    displayValue: "",
+    status: "not_reported",
+    evidence: [],
+  });
+  // The shape that 1.0.3 saved after it cut the second paper.
+  const payload = {
+    matrix: {
+      columns: [{ id: "hardware", label: "Hardware" }],
+      cells: papers.map(blank),
+      rows: papers.map((source) => ({
+        paperKey: source.paperKey,
+        title: source.title,
+        cells: [blank(source)],
+      })),
+    },
+    contextPlan: {
+      requestedBudget: 180_000,
+      projections: papers.map((source, index) => ({
+        sourceID: source.sourceID,
+        availableCharacters: 200_000,
+        omittedCharacters: index * 120_000,
+        omittedChunkIDs: index ? ["plain-9"] : [],
+      })),
+    },
+  };
+  const saved = await new ResearchWorkspaceOperationCoordinator(repository).run(
+    {
+      projectID,
+      papers,
+      sourcesPrepared: true,
+      operation: "evidence-matrix",
+      operationVersion: "evidence-matrix-v1",
+      artifactType: "evidence-matrix",
+      artifactTitle: "Evidence Matrix",
+      providerMode: "local",
+      execute: async () => payload,
+    },
+  );
+  const { files } = buildResearchWorkspaceProjectWorkspace({
+    details: await projects.details(projectID),
+    papers,
+    contextPlan: planResearchWorkspaceContext({
+      papers,
+      operation: "project-synthesis",
+    }),
+    descriptor: {
+      operation: "project-synthesis",
+      operationVersion: "v1",
+      promptVersion: "v1",
+      parserVersion: "v1",
+    },
+    outputSchema: researchWorkspaceOutputSchemaForPurpose("project-synthesis"),
+  });
+  const { matrix } = JSON.parse(
+    files[`prior-artifacts/${saved.artifact.artifact.artifactID}.json`],
+  ).payload;
+  const expected = ["not_reported", "not_found_in_read_text"];
+  assert.deepEqual(
+    matrix.cells.map((cell: any) => cell.status),
+    expected,
+  );
+  assert.deepEqual(
+    matrix.rows.map((row: any) => row.cells[0].status),
+    expected,
+  );
+  // The saved matrix itself stays as it was.
+  assert.deepEqual(
+    (await repository.getArtifact(
+      projectID,
+      saved.artifact.artifact.artifactID,
+    ))!.artifact.payload,
+    payload,
   );
 });
 

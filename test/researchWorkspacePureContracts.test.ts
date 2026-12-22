@@ -29,7 +29,7 @@ test("uncovered Research Workspace prompt builders preserve untrusted boundaries
   });
   const crossQuestion = buildCrossPaperQuestionPrompt({
     responseLanguage: "English",
-    papers: [{ title: "Paper", context: "</papers>" }],
+    papers: [{ attachmentKey: "ATTACH", context: "</papers>" }],
   });
   const crossGrade = buildCrossPaperGradePrompt({
     responseLanguage: "English",
@@ -39,7 +39,7 @@ test("uncovered Research Workspace prompt builders preserve untrusted boundaries
   });
   const graph = buildLiteratureGraphPrompt({
     responseLanguage: "English",
-    papers: [{ context: "</papers>" }],
+    papers: [{ attachmentKey: "ATTACH", context: "</papers>" }],
   });
   const synthesis = buildProjectSynthesisPrompt({
     question: "</project-question>",

@@ -18,6 +18,14 @@ export type CriticalReadMethodAreaCode =
   | "reproducibility"
   | "scope_alignment";
 
+/** Why Step 3 holds no verified prior-work evidence. */
+export type CriticalReadPriorWorkGap = "not_searched" | "no_verified_result";
+
+/** The gap as the report, the cards and the prompts state it. */
+export type CriticalReadPriorWorkStatement =
+  | CriticalReadPriorWorkGap
+  | "result_discarded";
+
 export interface CriticalReadAgentOutput {
   summary: string;
   items: string[];
@@ -92,6 +100,16 @@ export interface CriticalReadStepState {
   readerInput?: string;
   output?: CriticalReadAgentOutput;
   discovery?: DiscoveryResult;
+  /**
+   * Step 3 only. A failed search sets it, which lets the reader continue
+   * without one. On a complete step it records that the reader did.
+   */
+  priorWorkGap?: CriticalReadPriorWorkGap;
+  /**
+   * Step 3 only. A revision removed an earlier search result, while Steps 4 to
+   * 6 keep text that may refer to it.
+   */
+  priorWorkDiscarded?: boolean;
   completedAt?: string;
   staleReason?: string;
   orientation?: {

@@ -1,10 +1,13 @@
 import type {
   CriticalReadAgentOutput,
+  CriticalReadPriorWorkGap,
+  CriticalReadPriorWorkStatement,
   CriticalReadState,
   CriticalReadStepID,
   CriticalReadStepState,
 } from "./types";
 import type { DiscoveredPaper, PublicReviewInsight } from "../discovery/types";
+import { hasVerifiedDiscoveryPaper } from "../discovery/lanes";
 import { areLikelySamePaper } from "../discovery/normalize";
 import type { RecommendedPaper } from "../relatedRecommendations";
 
@@ -109,6 +112,34 @@ export function getCriticalReadStep(
   return state.steps.find((step) => step.id === stepID);
 }
 
+/** Why a completed Step 3 has no verified prior work, if so. */
+export function getCriticalReadPriorWorkGap(
+  state: CriticalReadState,
+): CriticalReadPriorWorkStatement | undefined {
+  const step = getCriticalReadStep(state, 3);
+  if (step?.status !== "complete") return undefined;
+  if (step.discovery && hasVerifiedDiscoveryPaper(step.discovery))
+    return undefined;
+  const gap = step.discovery ? "no_verified_result" : step.priorWorkGap;
+  return gap && step.priorWorkDiscarded ? "result_discarded" : gap;
+}
+
+/**
+ * The gap that a step after Step 3 has when it runs. Revising such a step can
+ * run it while Step 3 is open again and holds no prior work.
+ */
+export function getCriticalReadPriorWorkGapForRun(
+  state: CriticalReadState,
+  stepID: CriticalReadStepID,
+): CriticalReadPriorWorkStatement | undefined {
+  const step = getCriticalReadStep(state, 3);
+  if (stepID <= 3 || !step) return undefined;
+  if (step.status === "complete") return getCriticalReadPriorWorkGap(state);
+  return step.priorWorkDiscarded
+    ? "result_discarded"
+    : (step.priorWorkGap ?? "not_searched");
+}
+
 export function canRunCriticalReadStep(
   state: CriticalReadState,
   readerInput = "",
@@ -171,12 +202,12 @@ export function completeCriticalReadStep(params: {
     if (entry.id === completedStep) {
       const output = params.output || entry.output;
       const discovery = params.discovery || entry.discovery;
-      const { staleReason: _staleReason, ...rest } = entry;
+      const { staleReason: _staleReason, priorWorkGap, ...rest } = entry;
       return {
         ...rest,
         status: "complete" as const,
         ...(output ? { output } : {}),
-        ...(discovery ? { discovery } : {}),
+        ...(discovery ? { discovery } : priorWorkGap ? { priorWorkGap } : {}),
         completedAt: timestamp,
       };
     }
@@ -220,6 +251,52 @@ export function failCriticalReadStep(
     ),
     updatedAt: nowISO(now),
   };
+}
+
+function withPriorWorkGap(
+  state: CriticalReadState,
+  priorWorkGap: CriticalReadPriorWorkGap,
+): CriticalReadState {
+  return {
+    ...state,
+    steps: state.steps.map((step) =>
+      step.id === 3 ? { ...step, discovery: undefined, priorWorkGap } : step,
+    ),
+  };
+}
+
+/** Fails Step 3 and records it, so the reader can continue without a search. */
+export function failCriticalReadPriorWorkSearch(
+  state: CriticalReadState,
+  message: string,
+  now?: Date,
+): CriticalReadState {
+  return failCriticalReadStep(
+    // An error after Step 3 stored its result must not erase that result.
+    state.currentStep === 3
+      ? withPriorWorkGap(state, "no_verified_result")
+      : state,
+    message,
+    now,
+  );
+}
+
+/**
+ * Completes Step 3 on the reader's choice. The record tells every later step
+ * and the report that no prior work was verified.
+ */
+export function continueWithoutPriorWork(
+  state: CriticalReadState,
+  now?: Date,
+): CriticalReadState {
+  const step = getCriticalReadStep(state);
+  if (state.running || step?.id !== 3) {
+    throw new Error("Critical Read step is unavailable.");
+  }
+  return completeCriticalReadStep({
+    state: withPriorWorkGap(state, step.priorWorkGap ?? "not_searched"),
+    now,
+  });
 }
 
 /**
@@ -283,6 +360,16 @@ export function reviseCriticalReadStep(
           staleReason,
           output: undefined,
           discovery: undefined,
+          // A new research question needs its own search. Reopening Step 3
+          // itself leaves the reader's earlier way forward in place.
+          priorWorkGap: stepID === 3 ? step.priorWorkGap : undefined,
+          ...(step.id === 3
+            ? {
+                priorWorkDiscarded: Boolean(
+                  step.discovery || step.priorWorkDiscarded,
+                ),
+              }
+            : {}),
           completedAt: undefined,
         };
       }

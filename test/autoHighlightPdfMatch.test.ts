@@ -9,6 +9,7 @@ import {
   extractPdfTextPagesFromReader,
   extractPdfTextPagesWithFallback,
   extractPdfTextPagesWithOwnedWorker,
+  countQuoteOccurrences,
   matchQuoteInPages,
   mergeRectsOnSameLine,
   parsePdfExtractionSubprocessOutput,
@@ -447,6 +448,123 @@ test("matchQuoteInPages returns the exact locally matched span text", () => {
 
   assert.ok(match);
   assert.equal(match.quote, "novel approach—works reliably across datasets");
+});
+
+/** Text runs as PDF.js returns them: one run per printed line or symbol. */
+async function pagesFromRuns(
+  runs: Array<{
+    str: string;
+    y: number;
+    x?: number;
+    width?: number;
+    height?: number;
+  }>,
+) {
+  return extractPdfTextPagesFromPdfDocument({
+    numPages: 1,
+    getPage: async () => ({
+      getTextContent: async () => ({
+        items: runs.map(({ str, y, x = 72, width = 218, height = 10 }) => ({
+          str,
+          dir: "ltr",
+          width,
+          height,
+          transform: [height, 0, 0, height, x, y],
+          fontName: "g_d0_f1",
+          hasEOL: false,
+        })),
+      }),
+    }),
+  });
+}
+
+test("evidence quotes match when only a printed line-end hyphen differs", async () => {
+  const pages = await pagesFromRuns([
+    { str: "Bidirectional Encoder Repre-", y: 500 },
+    { str: "sentations beat several state-of-the-", y: 487 },
+    { str: "art baselines on 3 of the 152-", y: 474 },
+    { str: "layer benchmarks at \u22121.2 points.", y: 461 },
+  ]);
+  const read = (quote: string) =>
+    matchQuoteInPages(quote, pages, "evidence")?.quote;
+
+  // The text extractors delete every hyphen at a line end.
+  const extracted =
+    "Bidirectional Encoder Representations beat several state-of-theart baselines on 3 of the 152layer benchmarks at \u22121.2 points.";
+  assert.equal(read(extracted), extracted);
+  // A model may put the hyphen of a real compound back.
+  const repaired = extracted
+    .replace("theart", "the-art")
+    .replace("152layer", "152-layer");
+  assert.equal(read(repaired), repaired);
+  assert.equal(countQuoteOccurrences(repaired, pages, 2, "evidence"), 1);
+  assert.equal(matchQuoteInPages(repaired, pages, "evidence")?.rects.length, 4);
+
+  for (const altered of [
+    extracted.replace("on 3 of", "on 4 of"),
+    extracted.replace("several ", ""),
+    extracted.replace("\u22121.2", "+1.2"),
+    extracted.replace("\u22121.2", "1.2"),
+    extracted.replace("state-of", "stateof"),
+  ]) {
+    assert.equal(read(altered), undefined, altered);
+    assert.equal(countQuoteOccurrences(altered, pages, 2, "evidence"), 0);
+  }
+});
+
+test("evidence quotes keep hyphens that carry meaning at a line end", async () => {
+  const pages = await pagesFromRuns([
+    { str: "We compare our approach with GPT-", y: 500 },
+    { str: "3 and with k", y: 487, width: 60 },
+    { str: "-", y: 487, x: 132, width: 4 },
+    { str: "means on every benchmark we list", y: 474 },
+    { str: "Baseline score", y: 461, width: 70 },
+    { str: "-", y: 461, x: 200, width: 4 },
+    { str: "Another baseline of the same size", y: 448 },
+  ]);
+  const matches = (quote: string) =>
+    Boolean(matchQuoteInPages(quote, pages, "evidence"));
+
+  assert.equal(matches("our approach with GPT-3 and with k-means on"), true);
+  assert.equal(matches("our approach with GPT-3 and with kmeans on"), true);
+  assert.equal(matches("our approach with GPT3 and with k-means on"), false);
+  // A lone dash away from the text before it is a table value.
+  assert.equal(matches("Baseline score - Another baseline of"), true);
+  assert.equal(matches("Baseline score Another baseline of"), false);
+});
+
+test("a raised charge sign inside a line is not a line-end hyphen", async () => {
+  const pages = await pagesFromRuns([
+    { str: "The electrolyte contained SO4", y: 500, width: 120 },
+    { str: "2-", y: 503.6, x: 192, width: 6, height: 7 },
+    { str: " ions at a high concentration.", y: 500, x: 198, width: 120 },
+  ]);
+  const matches = (quote: string) =>
+    Boolean(matchQuoteInPages(quote, pages, "evidence"));
+  const quote = "The electrolyte contained SO42- ions at a high concentration.";
+  assert.equal(matches(quote), true);
+  assert.equal(matches(quote.replace("42-", "42")), false);
+});
+
+test("a quote that crosses a line-end hyphen twice in the PDF stays ambiguous", async () => {
+  const lines = ["The proposed method signifi-", "cantly improves accuracy."];
+  const pages = await pagesFromRuns(
+    [...lines, ...lines].map((str, index) => ({ str, y: 500 - index * 13 })),
+  );
+  const quote = "The proposed method significantly improves accuracy.";
+  assert.equal(matchQuoteInPages(quote, pages, "evidence"), undefined);
+  assert.equal(countQuoteOccurrences(quote, pages, 2, "evidence"), 2);
+});
+
+test("highlight text joins a word that the PDF breaks at a line end", async () => {
+  const pages = await pagesFromRuns([
+    { str: "The proposed method signifi-", y: 500 },
+    { str: "cantly improves accuracy.", y: 487 },
+  ]);
+  const quote = "The proposed method significantly improves accuracy.";
+  const match = matchQuoteInPages(quote, pages);
+  assert.equal(match?.quote, quote);
+  assert.equal(match?.rects.length, 2);
 });
 
 test("matchQuoteInPages merges adjacent rects on the same line", () => {

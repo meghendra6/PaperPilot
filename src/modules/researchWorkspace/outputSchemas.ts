@@ -1,4 +1,6 @@
 import type { StructuredOutputSchema } from "../ai/structuredOutput";
+import { MIN_HIGHLIGHT_NORMALIZED_LENGTH } from "../autoHighlight/pdfMatch";
+import { MAX_QUOTE_LENGTH } from "./core/evidence/types";
 
 type JsonSchema = Record<string, unknown>;
 
@@ -63,11 +65,15 @@ const attachmentEvidenceReference = strictObject({
 const sourceEvidenceArray = arrayOf(sourceEvidenceReference);
 const attachmentEvidenceArray = arrayOf(attachmentEvidenceReference);
 
-export function buildEvidenceReferencePromptExample(params: {
+export interface EvidencePromptSource {
   attachmentKey: string;
   sourceID?: string;
   libraryID?: number;
-}) {
+}
+
+export function buildEvidenceReferencePromptExample(
+  params: EvidencePromptSource,
+) {
   return {
     ...(params.sourceID
       ? {
@@ -76,13 +82,34 @@ export function buildEvidenceReferencePromptExample(params: {
         }
       : {}),
     attachmentKey: params.attachmentKey,
-    pageIndex: 0,
+    pageIndex: 2,
     pageLabel: null,
     sectionPath: ["Methods"],
     elementType: "paragraph",
-    quote: null,
+    quote: "One full sentence copied exactly as the paper prints it.",
     confidence: null,
   };
+}
+
+/**
+ * The rules that evidenceVerification.ts and pdfMatch.ts enforce. Every prompt
+ * that asks for evidence states them with this text. Pass the source when the
+ * prompt does not already print an example reference.
+ */
+export function buildEvidencePromptRules(source?: EvidencePromptSource) {
+  return [
+    "Evidence rules. Paper Pilot searches the local PDF for every quote, and only a quote that it finds counts as evidence.",
+    "- quote is one continuous passage, copied from the paper character for character: same words, case, punctuation and numbers. Never paraphrase, translate, shorten or join passages. Leave out Markdown marks and page markers.",
+    `- quote needs at least ${MIN_HIGHLIGHT_NORMALIZED_LENGTH} letters or digits, not counting text in square brackets, and at most ${MAX_QUOTE_LENGTH} characters. Prefer one full sentence of prose to a formula or a table row.`,
+    "- quote must lie on one page and occur there only once. If pageIndex is null, it must occur only once in the whole paper. Copy a longer passage when a short one repeats.",
+    "- pageIndex counts from 0. The marker <!-- page N --> stands before the text of page N, so the pageIndex of that text is N - 1. A wrong page makes a correct quote fail.",
+    "- Never guess. Use null for pageIndex, pageLabel or elementType, and [] for sectionPath, when the supplied text does not show it. Use null for quote when no passage meets these rules.",
+    ...(source
+      ? [
+          `Example reference: ${JSON.stringify(buildEvidenceReferencePromptExample(source))}`,
+        ]
+      : []),
+  ].join("\n");
 }
 
 const claimLedger = strictObject({

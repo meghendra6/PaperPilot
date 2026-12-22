@@ -35,10 +35,17 @@ import {
 import {
   buildInitialCriticalReadState,
   completeCriticalReadStep,
+  continueWithoutPriorWork,
+  failCriticalReadPriorWorkSearch,
+  getCriticalReadPriorWorkGap,
   markCriticalReadStepRunning,
+  reviseCriticalReadStep,
   startCriticalRead,
 } from "../src/modules/criticalRead/workflow";
 import { buildCriticalReadReportMarkdown } from "../src/modules/criticalRead/report";
+import type { CriticalReadState } from "../src/modules/criticalRead/types";
+import { discoveryResultToRecommendationGroups } from "../src/modules/relatedRecommendations";
+import { verifiedDiscovery } from "./helpers/discoveryResult";
 
 class MemoryFileOps implements SessionHistoryFileOps {
   files = new Map<string, string>();
@@ -2694,6 +2701,103 @@ test("snapshot migration retains current live evidence and rebuilds a reviewer-a
   }
 });
 
+test("a Critical Read continued without prior work survives a save and reopen", async () => {
+  const { globals, service } = createService({
+    saveDocumentSessions: true,
+    privacyStoreLocalHistory: true,
+    privacySavePromptsOnly: false,
+    privacySaveResponses: true,
+  });
+  const itemID = 510;
+  const states = globals.data.criticalReadStates;
+  const save = async (criticalRead: CriticalReadState) => {
+    const { sessionId } = sessionStore.getOrCreate(
+      itemID,
+      "claude_code",
+      "Saved paper",
+    );
+    states.set(itemID, { ...criticalRead, itemID, sessionID: sessionId });
+    await service.persistActiveSession({ itemID, paperTitle: "Saved paper" });
+    states.clear();
+    await service.openSavedSession({ itemID, sessionId });
+    return states.get(itemID) as CriticalReadState;
+  };
+  try {
+    let stepThree = startCriticalRead(buildInitialCriticalReadState());
+    for (const typed of [
+      {
+        scanObservations: {
+          abstractSignal: "A scoped claim",
+          figureTableSignals: ["A visible trend"],
+          openQuestions: ["External validity"],
+        },
+      },
+      {
+        researchQuestion: {
+          question: "What works?",
+          problem: "A problem",
+          setting: "A setting",
+          claimedGap: "A gap",
+          readerComparison: "Aligned",
+        },
+      },
+    ]) {
+      stepThree = completeCriticalReadStep({
+        state: markCriticalReadStepRunning(stepThree, "Reader notes"),
+        output: {
+          summary: "Synthesis",
+          items: ["Observation"],
+          sourceLocators: ["Section 1"],
+          limitations: ["Fixture"],
+          ...typed,
+        },
+      });
+    }
+
+    const skipped = await save(continueWithoutPriorWork(stepThree));
+    assert.equal(skipped.currentStep, 4);
+    assert.equal(skipped.steps[2].status, "complete");
+    assert.equal(skipped.steps[2].staleReason, undefined);
+    assert.equal(getCriticalReadPriorWorkGap(skipped), "not_searched");
+
+    // A failed search keeps offering the way forward after a restart.
+    const failed = await save(
+      failCriticalReadPriorWorkSearch(
+        markCriticalReadStepRunning(stepThree),
+        "Discovery response did not include any usable papers.",
+      ),
+    );
+    assert.equal(failed.currentStep, 3);
+    assert.equal(failed.steps[2].status, "ready");
+    assert.equal(failed.steps[2].priorWorkGap, "no_verified_result");
+    const tried = await save(continueWithoutPriorWork(failed));
+    assert.equal(getCriticalReadPriorWorkGap(tried), "no_verified_result");
+
+    // Version 1.0.3 left readers at a ready Step 3 with no record.
+    const old = await save(stepThree);
+    assert.equal(old.currentStep, 3);
+    assert.equal(old.steps[1].readerInput, "Reader notes");
+    assert.equal(old.steps[2].status, "ready");
+    assert.equal(old.steps[2].priorWorkGap, undefined);
+
+    // Any other completed Step 3 without live evidence is still reopened.
+    for (const priorWorkGap of [undefined, "verified"]) {
+      const unproven = await save({
+        ...continueWithoutPriorWork(stepThree),
+        steps: continueWithoutPriorWork(stepThree).steps.map((step) =>
+          step.id === 3 ? { ...step, priorWorkGap } : step,
+        ),
+      } as CriticalReadState);
+      assert.equal(unproven.currentStep, 3);
+      assert.equal(unproven.steps[2].status, "ready");
+      assert.match(unproven.steps[2].staleReason ?? "", /fresh validation/);
+    }
+  } finally {
+    globals.restore();
+    sessionStore.reset(itemID);
+  }
+});
+
 test("snapshot migration rebuilds recommendation lane labels from trusted discovery", async () => {
   const { globals, repository, service } = createService({
     saveDocumentSessions: true,
@@ -2850,6 +2954,279 @@ test("snapshot migration keeps empty verified lanes so lane messaging survives r
   } finally {
     globals.restore();
     sessionStore.reset(509);
+  }
+});
+
+test("a restored session keeps unverified publications out of the peer-reviewed lane", async () => {
+  const { globals, service } = createService({
+    saveDocumentSessions: true,
+    privacyStoreLocalHistory: true,
+    privacySavePromptsOnly: false,
+    privacySaveResponses: true,
+  });
+  const itemID = 511;
+  const { criticalReadStates, relatedRecommendationStates } = globals.data;
+  const reopen = async (discovery: ReturnType<typeof verifiedDiscovery>) => {
+    const { sessionId } = sessionStore.getOrCreate(
+      itemID,
+      "codex_cli",
+      "Saved paper",
+    );
+    relatedRecommendationStates.set(itemID, {
+      sessionID: sessionId,
+      running: false,
+      status: "Found papers",
+      groups: discoveryResultToRecommendationGroups(discovery),
+      discovery,
+    });
+    const initial = startCriticalRead(buildInitialCriticalReadState());
+    criticalReadStates.set(itemID, {
+      ...completeCriticalReadStep({
+        state: markCriticalReadStepRunning({ ...initial, currentStep: 3 }),
+        discovery,
+      }),
+      itemID,
+      sessionID: sessionId,
+    });
+    await service.persistActiveSession({ itemID, paperTitle: "Saved paper" });
+    relatedRecommendationStates.clear();
+    criticalReadStates.clear();
+    await service.openSavedSession({ itemID, sessionId });
+    return {
+      lanes: relatedRecommendationStates
+        .get(itemID)
+        .groups.map((group: { category: string; papers: unknown[] }) => [
+          group.category,
+          group.papers.length,
+        ]),
+      criticalRead: criticalReadStates.get(itemID) as CriticalReadState,
+    };
+  };
+  try {
+    const claimedOnly = await reopen(
+      verifiedDiscovery([["Claimed Paper", "unverified"]]),
+    );
+    assert.deepEqual(claimedOnly.lanes, [
+      ["Verified main-conference papers", 0],
+      ["Other peer-reviewed work", 0],
+      ["Frontier / novelty radar", 0],
+      ["Publication not verified", 1],
+    ]);
+    assert.equal(claimedOnly.criticalRead.steps[2].status, "complete");
+    assert.equal(
+      getCriticalReadPriorWorkGap(claimedOnly.criticalRead),
+      "no_verified_result",
+    );
+
+    const mixed = await reopen(
+      verifiedDiscovery([
+        ["Claimed Paper", "unverified"],
+        ["Journal Paper", "verified_journal"],
+      ]),
+    );
+    assert.deepEqual(mixed.lanes, [
+      ["Verified main-conference papers", 0],
+      ["Other peer-reviewed work", 1],
+      ["Frontier / novelty radar", 0],
+      ["Publication not verified", 1],
+    ]);
+    assert.equal(getCriticalReadPriorWorkGap(mixed.criticalRead), undefined);
+  } finally {
+    globals.restore();
+    sessionStore.reset(itemID);
+  }
+});
+
+test("a restored Critical Read still knows that a search result was discarded", async () => {
+  const { globals } = createService({ saveDocumentSessions: true });
+  const itemID = 512;
+  // Output that every step of the parser accepts.
+  const output = {
+    summary: "Compared with Found Paper.",
+    items: ["Observation"],
+    sourceLocators: ["Section 1"],
+    limitations: ["Fixture"],
+    scanObservations: {
+      abstractSignal: "A scoped claim",
+      figureTableSignals: ["A visible trend"],
+      openQuestions: ["External validity"],
+    },
+    researchQuestion: {
+      question: "What works?",
+      problem: "A problem",
+      setting: "A setting",
+      claimedGap: "A gap",
+      readerComparison: "Aligned",
+    },
+    methodChecks: (
+      [
+        "data_provenance",
+        "data_splits",
+        "baselines",
+        "metrics",
+        "controls",
+        "assumptions_validity",
+        "statistics",
+        "reproducibility",
+        "scope_alignment",
+      ] as const
+    ).map((areaCode) => ({
+      areaCode,
+      area: areaCode,
+      status: "supported" as const,
+      finding: "Checked",
+    })),
+    methodComparison: {
+      agreements: ["Aligned"],
+      differences: [],
+      unresolved: [],
+    },
+    evidenceConclusion: {
+      supports: ["Claim"],
+      doesNotSupport: ["Universal claim"],
+      strongestResult: "Result A",
+      weakestResult: "Result B",
+      confidence: "medium" as const,
+    },
+    authorComparison: {
+      authorConclusionStatus: "available" as const,
+      agreements: ["Core claim"],
+      readerOmissions: [],
+      strongerAuthorClaims: [],
+      authorCaveats: [],
+      interpretiveDifferences: [],
+    },
+    provenance: [
+      { source: "paper_claim" as const, text: "The paper claims a result." },
+      { source: "agent_inference" as const, text: "It may be narrow." },
+    ],
+    alternatives: [
+      {
+        explanation: "A confound",
+        explainedResult: "The gain",
+        challengedAssumption: "Stable workload",
+        discriminatingExperiment: "Ablation",
+        addressedByPaper: "partly" as const,
+      },
+    ],
+    finalSynthesis: {
+      strongestSupportedClaim: "Scoped improvement",
+      keyResidualUncertainty: "Generality",
+      nextReadingOrExperiment: "Replication",
+    },
+  };
+  const finish = (
+    state: CriticalReadState,
+    passStepThree: (state: CriticalReadState) => CriticalReadState,
+  ) => {
+    let next = state;
+    while (next.phase !== "complete")
+      next =
+        next.currentStep === 3
+          ? passStepThree(next)
+          : completeCriticalReadStep({
+              state: markCriticalReadStepRunning(next, "Reader notes"),
+              output,
+            });
+    return next;
+  };
+  const search = (state: CriticalReadState) =>
+    completeCriticalReadStep({
+      state: markCriticalReadStepRunning(state),
+      discovery: verifiedDiscovery([["Found Paper", "verified_main"]]),
+    });
+  const start = () => startCriticalRead(buildInitialCriticalReadState());
+  const reopen = (criticalRead: CriticalReadState) => {
+    applySessionSnapshot(
+      JSON.parse(
+        JSON.stringify({ ...buildSavedSnapshot(itemID), criticalRead }),
+      ),
+    );
+    return globals.data.criticalReadStates.get(itemID) as CriticalReadState;
+  };
+  const stepThree = (state: CriticalReadState) => state.steps[2];
+  /** What 1.0.3 writes: it knows neither of the two records. */
+  const asSavedBy103 = (state: CriticalReadState) => ({
+    ...state,
+    steps: state.steps.map((step) => {
+      const saved = { ...step };
+      delete saved.priorWorkGap;
+      delete saved.priorWorkDiscarded;
+      return saved;
+    }),
+  });
+  try {
+    const searched = finish(start(), search);
+    const discarded = reviseCriticalReadStep(searched, 3);
+    for (const saved of [discarded, asSavedBy103(discarded)]) {
+      const restored = reopen(saved);
+      assert.equal(restored.currentStep, 3);
+      assert.equal(stepThree(restored).status, "ready");
+      const continued = continueWithoutPriorWork(restored);
+      assert.equal(getCriticalReadPriorWorkGap(continued), "result_discarded");
+      // The record survives the next restart as well.
+      const complete = reopen(finish(continued, search));
+      assert.equal(complete.phase, "complete");
+      assert.equal(getCriticalReadPriorWorkGap(complete), "result_discarded");
+      assert.match(
+        buildCriticalReadReportMarkdown({
+          paperTitle: "Saved paper",
+          state: complete,
+        }),
+        /Compared with Found Paper\.[\s\S]*search result was discarded/,
+      );
+    }
+
+    // A result that no longer passes the check is discarded on restore.
+    const outdated = reopen({
+      ...searched,
+      steps: searched.steps.map((step) =>
+        step.discovery
+          ? {
+              ...step,
+              discovery: { ...step.discovery, liveVerification: undefined },
+            }
+          : step,
+      ),
+    });
+    assert.equal(stepThree(outdated).status, "ready");
+    assert.equal(
+      getCriticalReadPriorWorkGap(continueWithoutPriorWork(outdated)),
+      "result_discarded",
+    );
+
+    // A kept result, a skipped search and a first visit discard nothing.
+    assert.equal(getCriticalReadPriorWorkGap(reopen(searched)), undefined);
+    const skipped = finish(start(), continueWithoutPriorWork);
+    for (const state of [
+      reviseCriticalReadStep(skipped, 3),
+      completeCriticalReadStep({
+        state: markCriticalReadStepRunning(
+          reviseCriticalReadStep(skipped, 2),
+          "New question",
+        ),
+        output,
+      }),
+      asSavedBy103({
+        ...start(),
+        currentStep: 3,
+        steps: start().steps.map((step) => ({
+          ...step,
+          status: step.id < 3 ? "complete" : step.id === 3 ? "ready" : "locked",
+          ...(step.id < 3 ? { output } : {}),
+        })),
+      }),
+    ]) {
+      const restored = reopen(state);
+      assert.equal(restored.currentStep, 3);
+      assert.equal(
+        getCriticalReadPriorWorkGap(continueWithoutPriorWork(restored)),
+        "not_searched",
+      );
+    }
+  } finally {
+    globals.restore();
+    sessionStore.reset(itemID);
   }
 });
 

@@ -2,6 +2,7 @@ import {
   buildRecommendationMetadataLine,
   type RecommendedPaper,
 } from "../relatedRecommendations";
+import { isPublicationUnverified } from "../discovery/lanes";
 import { isPublicReviewURL } from "../discovery/normalize";
 
 export interface DiscoveryRowActions {
@@ -23,7 +24,13 @@ function publicationBadge(paper: RecommendedPaper) {
     return "Main paper · officially verified";
   }
   if (paper.publicationClass === "published_track_unknown") {
-    return "Published · track unresolved";
+    const publishedBy = (paper.publicationEvidence || []).filter((entry) =>
+      entry.supports.includes("published"),
+    );
+    return publishedBy.length &&
+      publishedBy.every((entry) => entry.type === "scholarly_index")
+      ? "Published · not officially verified"
+      : "Published · track unresolved";
   }
   if (paper.publicationClass?.startsWith("verified_")) {
     return paper.publicationClass
@@ -184,7 +191,7 @@ export function buildDiscoveryRow(params: {
   const venue = doc.createElement("span");
   venue.className = "pp-chip";
   venue.textContent = paper.leadingVenueAssessment
-    ? `Leading venue · agent-assessed (${paper.leadingVenueAssessment.confidence})`
+    ? `${isPublicationUnverified(paper) ? "Claimed venue" : "Leading venue"} · agent-assessed (${paper.leadingVenueAssessment.confidence})`
     : "Venue standing · not assessed";
   const confidence = doc.createElement("span");
   confidence.className = "pp-chip";

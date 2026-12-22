@@ -48,8 +48,14 @@ import {
 } from "./discovery/providers/search";
 import { verifyDiscoveryEvidenceLive } from "./discovery/workflow";
 import {
+  DISCOVERY_LANE_LABELS,
+  getDiscoveryDisplayLanes,
+  isPublicationUnverified,
+} from "./discovery/lanes";
+import {
   areLikelySamePaper,
   deduplicateProviderCandidates,
+  discoveryRecordKey,
   isPublicReviewURL,
   normalizeDiscoveryDOI,
 } from "./discovery/normalize";
@@ -136,14 +142,16 @@ export function buildRelatedRunSuccessState(params: {
   groups: RecommendationGroup[];
   discovery?: DiscoveryResult;
 }): RelatedRecommendationPaneState {
-  const paperCount = params.groups.reduce(
-    (count, group) => count + group.papers.length,
-    0,
-  );
+  const papers = params.groups.flatMap((group) => group.papers);
+  const unverifiedCount = papers.filter(isPublicationUnverified).length;
   return {
     sessionID: params.sessionID,
     running: false,
-    status: `Found ${paperCount} papers across verified evidence lanes`,
+    status: `Found ${papers.length - unverifiedCount} papers across verified evidence lanes${
+      unverifiedCount
+        ? ` and ${unverifiedCount} with publication not verified`
+        : ""
+    }`,
     groups: params.groups,
     discovery: params.discovery,
     concern: params.submission.concern,
@@ -201,15 +209,13 @@ function safePaperURLs(
 }
 
 export const PREFERRED_CATEGORY_ORDER = [
-  "Verified main-conference papers",
-  "Other peer-reviewed work",
-  "Frontier / novelty radar",
+  ...DISCOVERY_LANE_LABELS,
   "Closest match",
   "Foundational / background",
   "Methods / technique",
   "Applications / extensions",
   "Contrasting / alternative",
-] as const;
+];
 
 function discoveredPaperToRecommendation(
   paper: DiscoveredPaper,
@@ -244,30 +250,30 @@ function discoveredPaperToRecommendation(
 export function discoveryResultToRecommendationGroups(
   discovery: DiscoveryResult,
 ) {
-  return [
-    {
-      category: "Verified main-conference papers",
-      papers: discovery.verifiedMain.map((paper) =>
-        discoveredPaperToRecommendation(paper, discovery.plan.concernSummary),
-      ),
-    },
-    {
-      category: "Other peer-reviewed work",
-      papers: discovery.otherPeerReviewed.map((paper) =>
-        discoveredPaperToRecommendation(paper, discovery.plan.concernSummary),
-      ),
-    },
-    {
-      category: "Frontier / novelty radar",
-      papers: discovery.noveltyRadar.map((paper) =>
-        discoveredPaperToRecommendation(paper, discovery.plan.concernSummary),
-      ),
-    },
-  ];
+  return getDiscoveryDisplayLanes(discovery).map(({ label, papers }) => ({
+    category: label,
+    papers: papers.map((paper) =>
+      discoveredPaperToRecommendation(paper, discovery.plan.concernSummary),
+    ),
+  }));
 }
 
 function normalizeWhitespace(value: string) {
   return value.replace(/\s+/g, " ").trim();
+}
+
+/** Leaves out a DOI that only the search agent gave for an unverified paper. */
+function confirmedDOI(paper: RecommendedPaper) {
+  const doi = paper.doi && normalizeDiscoveryDOI(paper.doi);
+  // The key is the same for an arXiv or SSRN page and its DOI.
+  const key = discoveryRecordKey(`https://doi.org/${doi}`);
+  return doi &&
+    (!isPublicationUnverified(paper) ||
+      paper.publicationEvidence?.some(
+        (entry) => discoveryRecordKey(entry.url) === key,
+      ))
+    ? doi
+    : undefined;
 }
 
 export function normalizeDOI(value: string) {
@@ -483,7 +489,9 @@ export function buildRecommendationMetadataLine(paper: RecommendedPaper) {
   return [
     paper.authors.length > 3 ? `${authorText} et al.` : authorText,
     paper.year,
-    paper.venue,
+    paper.venue && isPublicationUnverified(paper)
+      ? `claimed venue: ${paper.venue}`
+      : paper.venue,
     paper.relationship
       ? `${paper.relationship[0].toUpperCase()}${paper.relationship.slice(1)} relationship`
       : undefined,
@@ -538,10 +546,10 @@ export function buildDiscoveryEvidenceExtra(
   }
   return [
     "Paper Pilot discovery evidence:",
-    paper.doi && normalizeDiscoveryDOI(paper.doi)
-      ? `Suggested DOI (not applied to existing metadata): ${normalizeDiscoveryDOI(paper.doi)}`
+    confirmedDOI(paper)
+      ? `Suggested DOI (not applied to existing metadata): ${confirmedDOI(paper)}`
       : undefined,
-    paper.venue
+    paper.venue && !isPublicationUnverified(paper)
       ? `Suggested venue (not applied to existing metadata): ${paper.venue}`
       : undefined,
     safePaperURLs(paper)[0]
@@ -1188,11 +1196,12 @@ export async function addRecommendationToCollection(params: {
     if (params.paper.year) {
       item.setField("date", String(params.paper.year));
     }
-    if (params.paper.venue) {
+    if (params.paper.venue && !isPublicationUnverified(params.paper)) {
       item.setField("publicationTitle", params.paper.venue);
     }
-    if (params.paper.doi) {
-      item.setField("DOI", normalizeDOI(params.paper.doi));
+    const doi = confirmedDOI(params.paper);
+    if (doi) {
+      item.setField("DOI", doi);
     }
     const safeURL =
       params.includeReviewURL === false

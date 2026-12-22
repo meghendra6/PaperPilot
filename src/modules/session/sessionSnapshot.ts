@@ -13,6 +13,7 @@ import { redactPersistenceFields } from "../workspace/redaction";
 import { buildSessionTitle } from "./sessionTitle";
 import { readingMessageText } from "./readingText";
 import type { PaperSession } from "./types";
+import { getDiscoveryDisplayLanes } from "../discovery/lanes";
 import { migrateDiscoveryResult } from "../discovery/parser";
 import {
   buildInitialCriticalReadState,
@@ -20,6 +21,7 @@ import {
 } from "../criticalRead/workflow";
 import { parseCriticalReadOutput } from "../criticalRead/parser";
 import type {
+  CriticalReadPriorWorkGap,
   CriticalReadState,
   CriticalReadStepID,
 } from "../criticalRead/types";
@@ -223,21 +225,9 @@ function migrateRecommendationState(value: unknown) {
       });
     },
   );
-  const byLane = discovery
-    ? [
-        {
-          category: "Verified main-conference papers",
-          lane: discovery.verifiedMain,
-        },
-        {
-          category: "Other peer-reviewed work",
-          lane: discovery.otherPeerReviewed,
-        },
-        { category: "Frontier / novelty radar", lane: discovery.noveltyRadar },
-      ]
-    : [];
-  const groups = byLane.flatMap(({ category, lane }) => {
-    const papers = lane.flatMap((candidate) => {
+  const byLane = discovery ? getDiscoveryDisplayLanes(discovery) : [];
+  const groups = byLane.map((lane) => {
+    const papers = lane.papers.flatMap((candidate) => {
       const matching = migratedPapers.filter(
         (paper) =>
           isPlainObject(paper) &&
@@ -260,7 +250,7 @@ function migrateRecommendationState(value: unknown) {
     });
     // Empty lanes stay present: the empty primary lane is how the UI states
     // that no paper met the verified main-conference criteria after restore.
-    return [{ category, papers }];
+    return { category: lane.label, papers };
   });
   return {
     ...cloneValue(value),
@@ -327,6 +317,32 @@ function hasCriticalReadState(value: unknown) {
   );
 }
 
+/** Whether Steps 4 to 6 may refer to a search result that Step 3 lost. */
+function isPriorWorkDiscarded(
+  savedSteps: unknown[],
+  restored: CriticalReadState["steps"][number],
+) {
+  const saved = savedSteps.find(
+    (entry) => isPlainObject(entry) && entry.id === 3,
+  );
+  if (!isPlainObject(saved)) return false;
+  if (saved.priorWorkDiscarded === true) return true;
+  if (isPlainObject(saved.discovery)) return !restored.discovery;
+  // Version 1.0.3 kept no record when a revision removed the result. There, a
+  // later step could be complete only after a search.
+  return (
+    restored.status !== "complete" &&
+    saved.priorWorkDiscarded === undefined &&
+    saved.priorWorkGap === undefined &&
+    savedSteps.some(
+      (entry) =>
+        isPlainObject(entry) &&
+        Number(entry.id) > 3 &&
+        entry.status === "complete",
+    )
+  );
+}
+
 function migrateCriticalReadState(
   value: unknown,
 ): CriticalReadState | undefined {
@@ -363,6 +379,12 @@ function migrateCriticalReadState(
       : "locked";
     const discovery =
       definition.id === 3 ? migrateDiscoveryResult(raw.discovery) : undefined;
+    const priorWorkGap: CriticalReadPriorWorkGap | undefined =
+      definition.id === 3 &&
+      (raw.priorWorkGap === "not_searched" ||
+        raw.priorWorkGap === "no_verified_result")
+        ? raw.priorWorkGap
+        : undefined;
     let output: CriticalReadState["steps"][number]["output"];
     if (definition.id !== 3 && status === "complete") {
       try {
@@ -375,10 +397,11 @@ function migrateCriticalReadState(
         invalidSteps.add(definition.id);
       }
     }
-    if (definition.id === 3 && status === "complete") {
+    if (definition.id === 3 && status === "complete" && !priorWorkGap) {
       // Only evidence reconstructed by this verifier generation can cross a
       // restart. Legacy/model-authored snapshots have no trusted marker and
-      // must be checked live again.
+      // must be checked live again. A reader's choice to continue without
+      // prior work claims no evidence, so it stays complete.
       if (discovery?.liveVerification?.verifierVersion !== 2) {
         status = "ready";
         invalidSteps.add(3);
@@ -390,7 +413,8 @@ function migrateCriticalReadState(
       readerInput:
         typeof raw.readerInput === "string" ? raw.readerInput : undefined,
       output,
-      discovery,
+      discovery: priorWorkGap ? undefined : discovery,
+      priorWorkGap,
       completedAt:
         status === "complete" && typeof raw.completedAt === "string"
           ? raw.completedAt
@@ -439,7 +463,7 @@ function migrateCriticalReadState(
   ) {
     invalidSteps.add(7);
   }
-  const migratedSteps = steps.map((step) =>
+  const validatedSteps = steps.map((step) =>
     invalidSteps.has(step.id)
       ? {
           ...step,
@@ -447,9 +471,15 @@ function migrateCriticalReadState(
             step.status === "ready" ? ("ready" as const) : ("locked" as const),
           output: undefined,
           discovery: undefined,
+          priorWorkGap: undefined,
           completedAt: undefined,
           staleReason: "Restored output requires fresh validation.",
         }
+      : step,
+  );
+  const migratedSteps = validatedSteps.map((step) =>
+    step.id === 3
+      ? { ...step, priorWorkDiscarded: isPriorWorkDiscarded(sourceSteps, step) }
       : step,
   );
   const firstIncomplete =

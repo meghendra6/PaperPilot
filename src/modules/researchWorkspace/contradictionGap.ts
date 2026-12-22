@@ -9,7 +9,13 @@ import type {
 } from "./persistence/contracts";
 import type { ResearchWorkspaceProjectDetails } from "./projectController";
 import { researchWorkspaceArtifactPayloadFingerprint } from "./artifactFingerprint";
+import {
+  evidenceMatrixCellStatus,
+  evidenceMatrixTextRead,
+  NOT_FOUND_IN_READ_TEXT,
+} from "./evidenceMatrixTextRead";
 import { stableHash } from "./identity";
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 
 export { researchWorkspaceArtifactPayloadFingerprint };
 
@@ -278,7 +284,12 @@ function artifactAdmissionReason(
     if (source.availability !== "ready") {
       return `source-${source.availability}`;
     }
-    if (input.contentFingerprint !== sourceFingerprint(source)) {
+    if (
+      !matchesRequestContentFingerprint(
+        sourceFingerprint(source),
+        input.contentFingerprint,
+      )
+    ) {
       return "source-fingerprint-mismatch";
     }
   }
@@ -358,6 +369,30 @@ function arrayRecords(value: unknown) {
     : [];
 }
 
+/**
+ * The doubt that a ledger records about a claim. Quotes behind such a claim are
+ * no support for it, even when they were found.
+ */
+function claimDoubt(claim: UnknownRecord) {
+  // Also set without the model's own label, when a quote against the claim was
+  // found. Ledgers saved up to 1.0.3 have only this status, and a quote against
+  // the claim that was not found is their only trace of the model's doubt.
+  if (
+    claim.verificationStatus === "conflicting" ||
+    (!claim.modelStatus && arrayRecords(claim.contradictions).length)
+  )
+    return "conflicting";
+  switch (claim.modelStatus) {
+    case "conflicting":
+    case "unverified":
+      return claim.modelStatus;
+    case "partially_verified":
+      return "partially verified";
+    default:
+      return undefined;
+  }
+}
+
 function collectClaimLedger(
   artifact: ResearchWorkspaceArtifact,
   collector: AtomCollector,
@@ -368,19 +403,29 @@ function collectClaimLedger(
   for (const [index, claim] of arrayRecords(ledger.claims).entries()) {
     const statement = cleanText(claim.text ?? claim.statement);
     const dimension = claim.kind === "empirical_result" ? "outcome" : "claim";
-    const supported = addAtoms({
-      collector,
-      artifact,
-      sourcePath: `claims[${index}].support`,
-      statement,
-      dimension,
-      evidence: claim.support,
-    });
+    const doubt = claimDoubt(claim);
+    const quotedInDoubt =
+      doubt &&
+      arrayRecords(claim.support).some(
+        (reference) => record(reference.verification)?.status === "verified",
+      );
+    const supported = quotedInDoubt
+      ? []
+      : addAtoms({
+          collector,
+          artifact,
+          sourcePath: `claims[${index}].support`,
+          statement,
+          dimension,
+          evidence: claim.support,
+        });
     if (statement && !supported.length) {
       gaps.push(
         createGap({
           kind: "missing-verified-evidence",
-          statement: `The current claim ledger contains “${statement}” without a locally verified evidence locator.`,
+          statement: quotedInDoubt
+            ? `The current claim ledger quotes the paper for “${statement}” but calls the claim ${doubt}.`
+            : `The current claim ledger contains “${statement}” without a locally verified evidence locator.`,
           sourceIDs: [...artifact.sourceIDs],
         }),
       );
@@ -454,6 +499,8 @@ function collectMatrix(
 ) {
   const payload = record(artifact.payload) ?? {};
   const matrix = record(payload.matrix) ?? payload;
+  const { shares } = evidenceMatrixTextRead(payload);
+  let unreadBlanks = 0;
   const columns = new Map(
     arrayRecords(matrix.columns).map((column) => {
       const id = cleanText(column.id, 256);
@@ -481,7 +528,10 @@ function collectMatrix(
           ? cell.value
           : ""),
     );
-    const status = cleanText(cell.status, 64) || "unknown";
+    const status = evidenceMatrixCellStatus(
+      cleanText(cell.status, 64) || "unknown",
+      shares.get(sourceID),
+    );
     const created = addAtoms({
       collector,
       artifact,
@@ -519,6 +569,8 @@ function collectMatrix(
           sourceIDs: [sourceID],
         }),
       );
+    } else if (status === NOT_FOUND_IN_READ_TEXT || status === "not_found") {
+      unreadBlanks += 1;
     } else if (statement && !created.length) {
       gaps.push(
         createGap({
@@ -531,7 +583,12 @@ function collectMatrix(
       );
     }
   }
-  return observations;
+  return { observations, unreadBlanks };
+}
+
+/** Whether an atom comes from the contradictions list of a synthesis. */
+export function isSynthesisContrast(atom: VerifiedFactAtom) {
+  return atom.sourcePath.startsWith("contradictions[");
 }
 
 function collectSynthesis(
@@ -544,6 +601,23 @@ function collectSynthesis(
   for (const field of ["claims", "agreements", "contradictions"] as const) {
     for (const [index, entry] of arrayRecords(payload[field]).entries()) {
       const statement = cleanText(entry.statement ?? entry.claim);
+      // Quotes behind a statement the model itself calls inferred or
+      // insufficient are no support for it. A contrast stays a candidate.
+      if (
+        statement &&
+        field !== "contradictions" &&
+        entry.quoteVerified === true &&
+        entry.support !== "verified"
+      ) {
+        gaps.push(
+          createGap({
+            kind: "missing-verified-evidence",
+            statement: `The current synthesis quotes the papers for “${statement}” but calls the support ${cleanText(entry.support, 64)}.`,
+            sourceIDs: [...artifact.sourceIDs],
+          }),
+        );
+        continue;
+      }
       const atoms = addAtoms({
         collector,
         artifact,
@@ -935,11 +1009,14 @@ export function buildContradictionGapDashboard(params: {
   const relationships: ContradictionRelationship[] = [];
   const gaps: EvidenceGap[] = [];
   const observations: MatrixObservation[] = [];
+  let unreadBlanks = 0;
   for (const artifact of admitted) {
     if (artifact.type === "claim-ledger") {
       collectClaimLedger(artifact, collector, gaps);
     } else if (artifact.type === "evidence-matrix") {
-      observations.push(...collectMatrix(artifact, collector, gaps));
+      const collected = collectMatrix(artifact, collector, gaps);
+      observations.push(...collected.observations);
+      unreadBlanks += collected.unreadBlanks;
     } else if (artifact.type === "synthesis") {
       collectSynthesis(artifact, collector, relationships, gaps);
     } else {
@@ -1010,11 +1087,15 @@ export function buildContradictionGapDashboard(params: {
     statementGroups.set(key, group);
   }
   const supportGroups = [...statementGroups.entries()]
-    .map(([key, atoms]) => ({
-      key,
-      atoms,
-      sourceIDs: [...new Set(atoms.map((atom) => atom.sourceID))].sort(),
-    }))
+    .map(([key, group]) => {
+      // The quotes behind a contrast come from its opposite sides.
+      const atoms = group.filter((atom) => !isSynthesisContrast(atom));
+      return {
+        key,
+        atoms,
+        sourceIDs: [...new Set(atoms.map((atom) => atom.sourceID))].sort(),
+      };
+    })
     .filter((entry) => entry.sourceIDs.length >= 2)
     .map((entry) => ({
       groupID: `support-${stableHash(entry.key)}`,
@@ -1125,6 +1206,11 @@ export function buildContradictionGapDashboard(params: {
       "Only evidence references produced by the current local verifier with an exact project source identity and a supported locator method are admitted as evidence-linked assertions.",
       "Local evidence verification confirms that the stored locator and quoted content are present; it does not prove entailment, truth, or study quality.",
       "An opposite result becomes a rule-detected contradiction candidate only when different sources address the same concrete stored outcome or metric and at least two stored design dimensions match exactly.",
+      ...(unreadBlanks
+        ? [
+            `${unreadBlanks} blank matrix cell${unreadBlanks === 1 ? " is" : "s are"} not counted as missing reporting, because the paper was read only in part or the matrix does not record how much was read.`,
+          ]
+        : []),
       ...(omittedGaps
         ? [
             `${omittedGaps} lower-priority gap${omittedGaps === 1 ? " was" : "s were"} omitted to keep the dashboard within ${MAX_DASHBOARD_GAPS} gaps; "not assessed" reporting notes are omitted first.`,

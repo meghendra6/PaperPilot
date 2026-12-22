@@ -15,7 +15,8 @@ import { nativeCompiler, quiesceNativeCompiler } from "./nativeCompiler";
 import { StudioProjectLifecycle } from "./projectLifecycle";
 import { quiescePersistedStudioProcesses } from "./nativeProcess";
 import { documentHash } from "./documentHash";
-import { projectBundle, assertProjectSnapshotRevision } from "./projectBundle";
+import { wellFormedDocx } from "./docxPackage";
+import { omittedHistoryNotice, restoredHistoryNotice } from "./backup";
 import { referencePassages } from "./referenceEvidence";
 import { openVerifiedResearchWorkspaceEvidence } from "../researchWorkspace/evidenceNavigation";
 import {
@@ -136,28 +137,26 @@ async function openStudioWindow(projectID: string) {
               let result: unknown;
               switch (message.method) {
                 case "backup.project.export": {
-                  const documents = JSON.parse(
-                    await files.exportDocuments(projectID, true),
-                  );
-                  const evidence =
-                    await getResearchWorkspaceProjectRepository().exportProject(
-                      projectID,
-                    );
-                  const context = await assistant.exportProjectContext(
-                    current.project.name,
-                    { ...evidence },
-                  );
-                  assertProjectSnapshotRevision(
-                    documents,
-                    (await files.list(projectID)).revision,
+                  const { text, omitted } = await files.exportProjectBundle(
+                    projectID,
+                    async () => {
+                      const evidence =
+                        await getResearchWorkspaceProjectRepository().exportProject(
+                          projectID,
+                        );
+                      return assistant.exportProjectContext(
+                        current.project.name,
+                        { ...evidence },
+                      );
+                    },
                   );
                   const path = `${getResearchWorkspaceStorageRoot()}/exports/documents/${projectID}/project-${win.crypto.randomUUID()}.paperpilot.json`;
                   await createResearchWorkspaceStorage().writeTextAtomic(
                     path,
-                    projectBundle(documents, context),
+                    text,
                   );
                   lastExport = path;
-                  result = { path };
+                  result = { path, notice: omittedHistoryNotice(omitted) };
                   break;
                 }
                 case "backup.project.restore":
@@ -174,7 +173,12 @@ async function openStudioWindow(projectID: string) {
                     throw new Error(
                       "Restore into a new project without existing research records.",
                     );
-                  result = await assistant.restoreProjectBundle(payload.text);
+                  result = {
+                    notice: restoredHistoryNotice(
+                      (await assistant.restoreProjectBundle(payload.text))
+                        .omitted,
+                    ),
+                  };
                   break;
                 case "assets.pdf-worker":
                   result = (
@@ -185,21 +189,26 @@ async function openStudioWindow(projectID: string) {
                   ).responseText;
                   break;
                 case "backup.export": {
-                  const text = await files.exportDocuments(projectID);
+                  const documents = await files.backup(projectID);
                   const path = `${getResearchWorkspaceStorageRoot()}/exports/documents/${projectID}/documents-${win.crypto.randomUUID()}.paperpilot.json`;
                   await createResearchWorkspaceStorage().writeTextAtomic(
                     path,
-                    text,
+                    JSON.stringify(documents),
                   );
                   lastExport = path;
-                  result = { path };
+                  result = {
+                    path,
+                    notice: omittedHistoryNotice(documents.omitted),
+                  };
                   break;
                 }
                 case "backup.restore":
-                  result = await files.restoreDocuments(
-                    projectID,
-                    payload.text,
-                  );
+                  result = {
+                    notice: restoredHistoryNotice(
+                      (await files.restoreDocuments(projectID, payload.text))
+                        .omitted,
+                    ),
+                  };
                   break;
                 case "compiler.build":
                   result = await compiler.build(
@@ -279,6 +288,7 @@ async function openStudioWindow(projectID: string) {
                     projectID,
                     payload.id,
                     payload.revision,
+                    payload.keep === true,
                   );
                   break;
                 case "create":
@@ -324,7 +334,12 @@ async function openStudioWindow(projectID: string) {
                     "You",
                     "edit",
                     payload.insertions,
+                    payload.autosave === true,
                   );
+                  break;
+                case "keep":
+                  await files.keep(projectID, [payload.id]);
+                  result = true;
                   break;
                 case "rename":
                   result = await files.rename(
@@ -366,7 +381,11 @@ async function openStudioWindow(projectID: string) {
                   });
                   const name = saved.document.name.split("/").at(-1)!;
                   const path = `${directory}/${name}`;
-                  await IOUtils.write(path, bytes, {
+                  // Drafts from 1.0.3 and earlier may have text that Word rejects.
+                  const output = /\.docx$/i.test(name)
+                    ? wellFormedDocx(bytes)
+                    : bytes;
+                  await IOUtils.write(path, output, {
                     tmpPath: `${path}.tmp`,
                     flush: true,
                   });

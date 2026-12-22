@@ -206,7 +206,9 @@ function citationMarkers(sentence: string): CitationMarker[] {
 
 function referenceSection(value: string) {
   const match =
-    /(?:^|\n)\s*(references|bibliography|works cited)\s*(?:\n|$)/i.exec(value);
+    /(?:^|\n)\s*(?:#{1,6}\s+)?(references|bibliography|works cited)\s*(?:\n|$)/i.exec(
+      value,
+    );
   if (!match) return { body: value, references: "" };
   return {
     body: value.slice(0, match.index),
@@ -215,7 +217,11 @@ function referenceSection(value: string) {
 }
 
 function referenceLines(value: string) {
-  const rawLines = value.split(/\n+/).map(normalizeWhitespace).filter(Boolean);
+  // The extractor's Markdown puts "- " before every list entry.
+  const rawLines = value
+    .split(/\n+/)
+    .map((line) => normalizeWhitespace(line).replace(/^[-*•]\s+/, ""))
+    .filter(Boolean);
   const entries: Array<{ key?: string; raw: string }> = [];
   for (const line of rawLines) {
     const numbered = line.match(/^\s*(?:\[(\d+)\]|(\d+)[.)])\s*(.+)$/);
@@ -277,6 +283,7 @@ function buildReferenceIndex(paper: ResearchWorkspacePaper) {
   const entries: Array<{ key?: string; raw: string }> = [];
   if (paper.structuredChunks?.length) {
     for (const chunk of paper.structuredChunks) {
+      if (chunk.metadata.elementType === "heading") continue;
       const path = chunk.sectionPath?.join(" / ") ?? chunk.title ?? "";
       if (/\b(references|bibliography|works cited)\b/i.test(path)) {
         entries.push(...referenceLines(chunk.text));
@@ -287,9 +294,17 @@ function buildReferenceIndex(paper: ResearchWorkspacePaper) {
     entries.push(...referenceLines(referenceSection(paper.context).references));
   }
   const byKey = new Map<string, ExtractedCitationReference>();
+  const numbered = new Set<string>();
   for (const [index, entry] of entries.entries()) {
     const parsed = parseReference(entry.raw, entry.key);
-    byKey.set(entry.key ?? String(index + 1), parsed);
+    const key = entry.key ?? String(index + 1);
+    // A numbered list after the references, such as a checklist, can still
+    // carry their section path. The first entry with a number is the reference.
+    // An entry without one, such as the rest of a reference that continues on
+    // the next page, has only its position and gives way to it.
+    if (entry.key ? !numbered.has(key) : !byKey.has(key))
+      byKey.set(key, parsed);
+    if (entry.key) numbered.add(key);
     if (parsed.firstAuthor && parsed.year) {
       byKey.set(`${parsed.firstAuthor}:${parsed.year}`, parsed);
     }
@@ -438,6 +453,8 @@ function resolveReference(
 function analyzableChunks(paper: ResearchWorkspacePaper) {
   if (paper.structuredChunks?.length) {
     return paper.structuredChunks.filter((chunk) => {
+      // Table rows are not sentences, so they give no citation context.
+      if (chunk.metadata.elementType === "table") return false;
       const path = chunk.sectionPath?.join(" / ") ?? chunk.title ?? "";
       return !/\b(references|bibliography|works cited)\b/i.test(path);
     });
@@ -468,6 +485,9 @@ export function extractResearchWorkspaceCitationContexts(params: {
   );
   for (const paper of orderedPapers) {
     const references = buildReferenceIndex(paper);
+    // Resolving compares a reference with the whole library, so each one is
+    // resolved once and not again for every place that cites it.
+    const resolutions = new Map<string, ReturnType<typeof resolveReference>>();
     const chunks = analyzableChunks(paper);
     for (const chunk of chunks) {
       sourceCharacters += chunk.text.length;
@@ -499,11 +519,16 @@ export function extractResearchWorkspaceCitationContexts(params: {
               ? { year: marker.year }
               : {}),
           };
-          const resolution = resolveReference(
-            reference,
-            params.papers,
-            params.libraryCandidates ?? [],
-          );
+          const referenceKey = JSON.stringify(reference);
+          let resolution = resolutions.get(referenceKey);
+          if (!resolution) {
+            resolution = resolveReference(
+              reference,
+              params.papers,
+              params.libraryCandidates ?? [],
+            );
+            resolutions.set(referenceKey, resolution);
+          }
           const previous = slices[sentenceIndex - 1]?.text;
           const following = slices[sentenceIndex + 1]?.text;
           const context = [previous, sentence.text, following]
@@ -539,7 +564,7 @@ export function extractResearchWorkspaceCitationContexts(params: {
               ? { sectionPath: [...chunk.sectionPath] }
               : {}),
             reference,
-            resolution,
+            resolution: { ...resolution },
             extraction: {
               extractorVersion: CITATION_CONTEXT_EXTRACTOR_VERSION,
               sourceKind: paper.structuredChunks?.length

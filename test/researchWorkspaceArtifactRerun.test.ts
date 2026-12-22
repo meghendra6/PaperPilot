@@ -6,10 +6,15 @@ import {
 } from "../src/modules/researchWorkspace/artifactRerun";
 import type { ResearchWorkspaceArtifact } from "../src/modules/researchWorkspace/persistence/contracts";
 
-function artifact(operation: string, sourceIDs = ["zotero:1:A:PA"]) {
+function artifact(
+  operation: string,
+  sourceIDs = ["zotero:1:A:PA"],
+  payload?: unknown,
+) {
   return {
     lineage: { operation } as ResearchWorkspaceArtifact["lineage"],
     sourceIDs,
+    payload,
   };
 }
 
@@ -48,6 +53,42 @@ test("model artifacts rerun through the matching analysis button and exact sourc
     stance.kind === "operation" ? (stance.note ?? "") : "",
     /approve them again/,
   );
+});
+
+test("a synthesis plan carries its saved question, or explains why it cannot run", () => {
+  const plan = planResearchWorkspaceArtifactRerun(
+    artifact("project-synthesis", ["S1", "S2"], { question: " Which one? " }),
+  );
+  assert.equal(plan.kind === "operation" && plan.question, "Which one?");
+  for (const payload of [undefined, null, {}, { question: "  " }]) {
+    const unknown = planResearchWorkspaceArtifactRerun(
+      artifact("project-synthesis", ["S1", "S2"], payload),
+    );
+    assert.equal(unknown.kind, "reader");
+    assert.match(
+      unknown.kind === "reader" ? unknown.message : "",
+      /does not record its question/,
+    );
+  }
+});
+
+test("a checklist plan carries the draft that was saved with it", () => {
+  const plan = planResearchWorkspaceArtifactRerun(
+    artifact("citation-reference-health", ["S1"], {
+      draft: {
+        name: "paper.md",
+        excerpt: "Saved part.",
+        sourceCharacters: 40_000,
+        truncated: true,
+      },
+    }),
+  );
+  assert.deepEqual(plan.kind === "panel" && plan.draft, {
+    name: "paper.md",
+    text: "Saved part.",
+    sourceCharacters: 40_000,
+    truncated: true,
+  });
 });
 
 test("derived dashboards rebuild from their own panel", () => {

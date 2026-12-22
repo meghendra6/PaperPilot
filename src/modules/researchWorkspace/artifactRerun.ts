@@ -13,12 +13,21 @@ export type ResearchWorkspaceArtifactRerunPlan =
       sourceIDs: readonly string[];
       minSources: number;
       note?: string;
+      /** The question the reader asked. The rerun asks it again. */
+      question?: string;
     }
   | {
       kind: "panel";
       /** Class of the project panel that rebuilds this derived artifact. */
       panelClass: string;
       buttonLabel: string;
+      /** The manuscript text the reader imported, as far as it was saved. */
+      draft?: {
+        name?: string;
+        text: string;
+        sourceCharacters: number;
+        truncated: boolean;
+      };
     }
   | { kind: "reader"; message: string };
 
@@ -69,11 +78,47 @@ export function canRerunResearchWorkspaceArtifact(
   return artifact.status === "stale" || artifact.status === "partial";
 }
 
+function savedDraft(payload: unknown) {
+  const draft = (payload as { draft?: Record<string, unknown> } | null)?.draft;
+  if (typeof draft?.excerpt !== "string" || !draft.excerpt.trim())
+    return undefined;
+  return {
+    ...(typeof draft.name === "string" ? { name: draft.name } : {}),
+    text: draft.excerpt,
+    sourceCharacters: Number(draft.sourceCharacters) || draft.excerpt.length,
+    truncated: draft.truncated === true,
+  };
+}
+
+/**
+ * The plan carries what the reader typed for this result. The panels hold
+ * other text by then: the project's own question, or nothing.
+ */
 export function planResearchWorkspaceArtifactRerun(
-  artifact: Pick<ResearchWorkspaceArtifact, "lineage" | "sourceIDs">,
+  artifact: Pick<ResearchWorkspaceArtifact, "lineage" | "sourceIDs"> & {
+    payload?: unknown;
+  },
 ): ResearchWorkspaceArtifactRerunPlan {
   const operation = artifact.lineage.operation;
   const direct = OPERATION_BUTTONS[operation];
+  if (direct && operation === "project-synthesis") {
+    const question = (artifact.payload as { question?: unknown } | null)
+      ?.question;
+    if (typeof question !== "string" || !question.trim())
+      return {
+        kind: "reader",
+        message:
+          "This result does not record its question, so it cannot be rerun. Ask the question with Project synthesis in the Analyze tab.",
+      };
+    return {
+      kind: "operation",
+      buttonLabel: direct.buttonLabel,
+      sourceIDs: [...artifact.sourceIDs],
+      minSources: direct.minSources,
+      note: `Question: “${question.trim()}”`,
+      question: question.trim(),
+    };
+  }
   if (direct) {
     return {
       kind: "operation",
@@ -84,7 +129,13 @@ export function planResearchWorkspaceArtifactRerun(
     };
   }
   const panel = PANEL_REBUILDS[operation];
-  if (panel) return { kind: "panel", ...panel };
+  if (panel) {
+    const draft =
+      operation === "citation-reference-health"
+        ? savedDraft(artifact.payload)
+        : undefined;
+    return { kind: "panel", ...panel, ...(draft ? { draft } : {}) };
+  }
   return {
     kind: "reader",
     message:

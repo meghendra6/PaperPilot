@@ -34,6 +34,8 @@ import {
 } from "./citationHealth";
 import {
   applyResearchWorkspaceContextPlan,
+  combineResearchWorkspaceContextPlans,
+  contextProjectionFingerprint,
   planResearchWorkspaceContext,
 } from "./contextPlanner";
 import {
@@ -49,8 +51,8 @@ import {
 } from "./core/citationStance/corrections";
 import { createResearchWorkspaceState } from "./core/researchWorkspace/state";
 import {
+  evidenceMatrixPassageQuestions,
   getEvidenceMatrixPreset,
-  type EvidenceMatrixPresetID,
 } from "./evidenceMatrixPresets";
 import { verifyResearchWorkspaceEvidence } from "./evidenceVerification";
 import {
@@ -76,6 +78,7 @@ import type {
   ResearchWorkspaceArtifact,
   ResearchWorkspaceReviewStatus,
   ResearchWorkspaceCandidate,
+  ResearchWorkspaceProjectBundle,
   ResearchWorkspaceProjectMember,
 } from "./persistence/contracts";
 import { ResearchWorkspaceRevisionConflictError } from "./persistence/contracts";
@@ -94,6 +97,7 @@ import {
   buildCitationStanceWorkspaceFiles,
   buildResearchWorkspaceProjectWorkspace,
 } from "./projectWorkspaceBuilder";
+import { saveReviewedData } from "./reviewedSave";
 import {
   buildRunOutcome,
   type ResearchWorkspaceRunOutcome,
@@ -216,11 +220,17 @@ async function createBoundService(params: {
   // Matrix rows) reserve their own paper, so a busy anchor paper does not
   // fail every row, and a row does not block the anchor's reader chat.
   let reservationPaper = params.anchor;
-  // Set only while a per-paper unit runs, so its status names the paper.
+  // Set only while a per-paper unit runs, so its status names the paper and
+  // its workspace holds only that paper.
   let unitPaper: ResearchWorkspacePaper | undefined;
-  const reserveFor = (paper: ResearchWorkspacePaper | undefined) => {
+  let unitFiles: WorkspaceSupplementalFiles | undefined;
+  const reserveFor = (
+    paper: ResearchWorkspacePaper | undefined,
+    workspaceFiles?: WorkspaceSupplementalFiles,
+  ) => {
     reservationPaper = paper ?? params.anchor;
     unitPaper = paper;
+    unitFiles = workspaceFiles;
   };
   const service = new ResearchWorkspaceService({
     repository,
@@ -246,8 +256,8 @@ async function createBoundService(params: {
           purpose,
           outputSchema,
           prebuiltInput: {
-            files,
-            sourceIDs,
+            files: unitFiles ?? files,
+            sourceIDs: unitPaper ? [unitPaper.sourceID] : sourceIDs,
             scopeFingerprint:
               params.admission?.scopeFingerprint ??
               researchWorkspaceArtifactPayloadFingerprint(sourceIDs),
@@ -341,10 +351,31 @@ export async function bindResearchWorkspaceCandidatePDF(params: {
 export function updateResearchWorkspaceCandidateNote(params: {
   projectID: string;
   candidateID: string;
-  expectedRevision: number;
+  /** The saved note beside the field, and the inbox revision it came from. */
+  shown: { revision: number; note: string };
   userNote: string;
 }) {
-  return projectController().updateCandidate(params);
+  const { shown, ...input } = params;
+  return saveReviewedData({
+    shown,
+    load: async () => {
+      const inbox = await getResearchWorkspaceProjectRepository().getCandidates(
+        params.projectID,
+      );
+      const candidate = inbox.candidates.find(
+        (entry) => entry.candidateID === params.candidateID,
+      );
+      return { revision: inbox.revision, note: candidate?.userNote ?? "" };
+    },
+    reviewed: ({ note }) => note,
+    save: ({ revision }) =>
+      projectController().updateCandidate({
+        ...input,
+        expectedRevision: revision,
+      }),
+    conflictMessage:
+      "This note was changed elsewhere, so yours was not saved. Your text is still here. Save it again to replace the other version.",
+  });
 }
 
 export function updateResearchWorkspaceReadingState(params: {
@@ -825,16 +856,52 @@ async function runResearchWorkspaceMultiOperationOnce(params: {
       }
     }
   }
-  const contextPlan = planResearchWorkspaceContext({
-    papers: params.papers,
-    operation: params.operation,
-    query: [
-      details.project.researchQuestion,
-      ...comparisonColumns.map((column) => column.question),
-    ]
-      .filter(Boolean)
-      .join("\n"),
-  });
+  const matrixPreset =
+    params.operation === "evidence-matrix" ||
+    params.operation === "quick-compare"
+      ? getEvidenceMatrixPreset(
+          params.operation === "quick-compare" ? "quick-compare-v1" : "full",
+        )
+      : undefined;
+  const operationColumns = [
+    ...(matrixPreset?.columns ?? []),
+    ...comparisonColumns,
+  ];
+  const researchQuestion = details.project.researchQuestion;
+  const planContext = (
+    papers: readonly ResearchWorkspacePaper[],
+    questions?: readonly string[],
+  ) =>
+    planResearchWorkspaceContext({
+      papers,
+      operation: params.operation,
+      query: [
+        researchQuestion,
+        ...comparisonColumns.map((column) => column.question),
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      questions,
+    });
+  // A matrix row is one model run about one paper, so each paper gets the
+  // whole context budget. Other operations read all papers in one run.
+  const rowPlans = new Map(
+    matrixPreset
+      ? params.papers.map((paper) => [
+          paper.sourceID,
+          planContext(
+            [paper],
+            [
+              ...evidenceMatrixPassageQuestions(operationColumns),
+              ...(researchQuestion ? [researchQuestion] : []),
+            ],
+          ),
+        ])
+      : [],
+  );
+  const contextPlan = matrixPreset
+    ? combineResearchWorkspaceContextPlans([...rowPlans.values()])
+    : planContext(params.papers);
   const projectedPapers = applyResearchWorkspaceContextPlan(
     params.papers,
     contextPlan,
@@ -846,7 +913,7 @@ async function runResearchWorkspaceMultiOperationOnce(params: {
     throw new Error(`${descriptor.label} does not produce a project artifact.`);
   }
   const purpose = multiOperationPurpose(params.operation);
-  const projectWorkspace = buildResearchWorkspaceProjectWorkspace({
+  const workspaceInput = {
     details,
     papers: projectedPapers,
     contextPlan,
@@ -856,22 +923,13 @@ async function runResearchWorkspaceMultiOperationOnce(params: {
       promptVersion: descriptor.promptVersion,
       parserVersion: descriptor.parserVersion,
       question: details.project.researchQuestion,
-      columns:
-        params.operation === "evidence-matrix" ||
-        params.operation === "quick-compare"
-          ? [
-              ...getEvidenceMatrixPreset(
-                params.operation === "quick-compare"
-                  ? "quick-compare-v1"
-                  : "full",
-              ).columns,
-              ...comparisonColumns,
-            ]
-          : comparisonColumns,
+      columns: operationColumns,
     },
     outputSchema: researchWorkspaceOutputSchemaForPurpose(purpose),
     consumedArtifacts: priorCrossArtifact ? [priorCrossArtifact] : [],
-  });
+  };
+  const projectWorkspace =
+    buildResearchWorkspaceProjectWorkspace(workspaceInput);
   const { service, executionSettings, reserveFor } = await createBoundService({
     projectID,
     anchor: projectedPapers[0],
@@ -896,26 +954,27 @@ async function runResearchWorkspaceMultiOperationOnce(params: {
       projection.fingerprint,
     ]),
   );
-  if (
-    params.operation === "evidence-matrix" ||
-    params.operation === "quick-compare"
-  ) {
-    const presetID: EvidenceMatrixPresetID =
-      params.operation === "quick-compare" ? "quick-compare-v1" : "full";
-    const preset = getEvidenceMatrixPreset(presetID);
+  if (matrixPreset) {
     const matrix = service.createEvidenceMatrixShell(
       projectedPapers,
-      presetID,
+      matrixPreset.id,
       comparisonColumns,
     );
     const initialPayload = {
       matrix,
       coverage: service.evidenceMatrixCoverage(matrix),
-      contextPlan,
+      // Records what each row was built from. The text itself stays out, or
+      // the saved matrix would hold up to one context budget per paper.
+      contextPlan: {
+        ...contextPlan,
+        projections: contextPlan.projections.map(
+          ({ includedText: _text, ...projection }) => projection,
+        ),
+      },
       preset: {
-        id: preset.id,
-        version: preset.version,
-        label: preset.label,
+        id: matrixPreset.id,
+        version: matrixPreset.version,
+        label: matrixPreset.label,
       },
     };
     const units = projectedPapers.map((paper) => ({
@@ -941,15 +1000,39 @@ async function runResearchWorkspaceMultiOperationOnce(params: {
       providerMode: executionSettings.mode,
       executionSettings,
       contextProjectionFingerprints: projectionFingerprints,
+      projectionFingerprintFor: (input) => {
+        const projection = contextPlan.projections.find(
+          (entry) => entry.sourceID === input.sourceID,
+        );
+        return (
+          projection &&
+          contextProjectionFingerprint(
+            contextPlan.operation,
+            projection,
+            input.contentFingerprint,
+          )
+        );
+      },
       admission: projectWorkspace.admission,
       initialPayload,
       units,
       signal: params.signal,
       onStatus: params.onStatus,
       executeUnit: async (unit) => {
-        reserveFor(unit.paper);
+        const rowPlan = rowPlans.get(unit.sourceID)!;
+        const rowWorkspace = buildResearchWorkspaceProjectWorkspace({
+          ...workspaceInput,
+          papers: [unit.paper],
+          contextPlan: rowPlan,
+          run: projectWorkspace,
+        });
+        reserveFor(unit.paper, rowWorkspace.files);
         try {
-          return await service.extractEvidenceMatrixRow(matrix, unit.paper);
+          return await service.extractEvidenceMatrixRow(
+            matrix,
+            unit.paper,
+            rowPlan.omittedCharacters > 0,
+          );
         } finally {
           reserveFor(undefined);
         }
@@ -1041,9 +1124,11 @@ async function runResearchWorkspaceProjectSynthesisOnce(params: {
     operation: "project-synthesis",
     query: question,
   });
-  if (contextPlan.insufficientCoverage) {
+  const partlyRead =
+    contextPlan.insufficientCoverage || contextPlan.omittedCharacters > 0;
+  if (partlyRead) {
     params.onStatus?.(
-      "Context coverage is limited; the synthesis will narrow unsupported claims.",
+      "The papers do not fit in one run, so only part of their text is read; the synthesis will narrow unsupported claims.",
     );
   }
   const projectedPapers = applyResearchWorkspaceContextPlan(
@@ -1078,8 +1163,10 @@ async function runResearchWorkspaceProjectSynthesisOnce(params: {
         (artifact) =>
           `${artifact.title} v${artifact.version} is stale and was not treated as current evidence.`,
       ),
-    ...(contextPlan.insufficientCoverage
-      ? ["One or more sources have insufficient bounded context coverage."]
+    ...(partlyRead
+      ? [
+          "Only part of the text of one or more papers was read, because all papers share one limit.",
+        ]
       : []),
   ];
   const coverage = {
@@ -1120,8 +1207,8 @@ async function runResearchWorkspaceProjectSynthesisOnce(params: {
     operation: "project-synthesis",
     question,
     operationVersion: "project-synthesis-v1",
-    promptVersion: "project-synthesis-prompt-v1",
-    parserVersion: "project-synthesis-parser-v1",
+    promptVersion: "project-synthesis-prompt-v2",
+    parserVersion: "project-synthesis-parser-v2",
   };
   const projectWorkspace = buildResearchWorkspaceProjectWorkspace({
     details,
@@ -1145,6 +1232,8 @@ async function runResearchWorkspaceProjectSynthesisOnce(params: {
     papers: params.papers,
     operation: descriptor.operation,
     operationVersion: descriptor.operationVersion,
+    promptVersion: descriptor.promptVersion,
+    parserVersion: descriptor.parserVersion,
     artifactType: "synthesis",
     artifactTitle: "Project Synthesis",
     providerMode: executionSettings.mode,
@@ -1264,7 +1353,7 @@ async function submitResearchWorkspaceCrossPaperMasteryOnce(params: {
   const gradeDescriptor = {
     operation: "cross-paper-mastery",
     operationVersion: "cross-paper-mastery-v1",
-    promptVersion: "cross-paper-mastery-grade-prompt-v1",
+    promptVersion: "cross-paper-mastery-grade-prompt-v2",
     parserVersion: "cross-paper-mastery-grade-parser-v1",
     input: {
       answer: params.answer,
@@ -1842,19 +1931,78 @@ export async function reviewResearchWorkspaceContradictionGap(params: {
   );
 }
 
+/** Saves against the project a panel was drawn from. See saveReviewedData. */
+function saveShownProject<Result>(params: {
+  shown: ResearchWorkspaceProjectBundle;
+  reviewed: (current: ResearchWorkspaceProjectBundle) => unknown;
+  save: (current: ResearchWorkspaceProjectBundle) => Promise<Result>;
+  conflictMessage: string;
+}) {
+  return saveReviewedData({
+    ...params,
+    load: () =>
+      getResearchWorkspaceProjectRepository().getProject(
+        params.shown.project.projectID,
+      ),
+  });
+}
+
+function screeningCriteria({ project }: ResearchWorkspaceProjectBundle) {
+  return [
+    project.scope?.inclusionCriteria ?? [],
+    project.scope?.exclusionCriteria ?? [],
+  ];
+}
+
 export function updateResearchWorkspaceScreeningProtocol(params: {
-  projectID: string;
-  expectedProjectRevision: number;
+  shown: ResearchWorkspaceProjectBundle;
   inclusionCriteria: string[];
   exclusionCriteria: string[];
 }) {
-  return projectController().updateScreeningProtocol(params);
+  const { shown, ...input } = params;
+  return saveShownProject({
+    shown,
+    reviewed: screeningCriteria,
+    save: ({ project, projectRevision }) =>
+      projectController().updateScreeningProtocol({
+        ...input,
+        projectID: project.projectID,
+        expectedProjectRevision: projectRevision,
+      }),
+    conflictMessage:
+      "The screening protocol was changed elsewhere, so yours was not saved. Your text is still here. Save it again to replace the other version.",
+  });
 }
 
 export function recordResearchWorkspaceScreeningDecision(
-  params: RecordResearchWorkspaceScreeningDecisionInput,
+  params: Omit<
+    RecordResearchWorkspaceScreeningDecisionInput,
+    "projectID" | "expectedProjectRevision" | "expectedMembersRevision"
+  > & { shown: ResearchWorkspaceProjectBundle },
 ) {
-  return projectController().recordScreeningDecision(params);
+  const { shown, ...input } = params;
+  return saveShownProject({
+    shown,
+    reviewed: (current) => {
+      const member = current.members.find(
+        (entry) => entry.sourceID === params.sourceID,
+      );
+      return [
+        screeningCriteria(current),
+        member?.reviewStatus,
+        member?.screeningEvents ?? [],
+      ];
+    },
+    save: ({ project, projectRevision, membersRevision }) =>
+      projectController().recordScreeningDecision({
+        ...input,
+        projectID: project.projectID,
+        expectedProjectRevision: projectRevision,
+        expectedMembersRevision: membersRevision,
+      }),
+    conflictMessage:
+      "The screening protocol or this paper's decision was changed elsewhere, so yours was not recorded. This page now shows the current version and keeps your entries. Check them, then record the decision again.",
+  });
 }
 
 export async function exportResearchWorkspaceScreeningLog(projectID: string) {
@@ -1916,12 +2064,26 @@ export function createResearchWorkspaceProjectFromTemplate(
 }
 
 export function updateResearchWorkspaceProjectTemplateSettings(params: {
-  projectID: string;
-  expectedProjectRevision: number;
+  shown: ResearchWorkspaceProjectBundle;
   assumptions: ResearchWorkspaceProjectTemplatePreview["assumptions"];
   capabilityPresetIDs: string[];
 }) {
-  return projectController().updateTemplateSettings(params);
+  const { shown, ...input } = params;
+  return saveShownProject({
+    shown,
+    reviewed: ({ project }) => [
+      project.templateAssumptions ?? [],
+      project.capabilityPresetIDs ?? [],
+    ],
+    save: ({ project, projectRevision }) =>
+      projectController().updateTemplateSettings({
+        ...input,
+        projectID: project.projectID,
+        expectedProjectRevision: projectRevision,
+      }),
+    conflictMessage:
+      "The template settings were changed elsewhere, so yours were not saved. Your entries are still here. Save them again to replace the other version.",
+  });
 }
 
 export async function exportResearchWorkspaceProjectTemplateState(

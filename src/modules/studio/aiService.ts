@@ -280,7 +280,13 @@ export class StudioAIService {
       const context: ContextDocument[] = [];
       for (const id of documentIDs) {
         assertStudioID(id);
-        const saved = await this.repository.read(this.projectID, id);
+        // The conversation and its proposals name this version.
+        const saved = await this.repository.read(
+          this.projectID,
+          id,
+          undefined,
+          true,
+        );
         if (saved.document.archived)
           throw new Error("Archived files cannot be AI context.");
         context.push({

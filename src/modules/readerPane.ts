@@ -173,6 +173,7 @@ import {
   addResearchWorkspaceComparisonQuestion,
   addResearchWorkspaceCandidate,
 } from "./researchWorkspace/facade";
+import { isResearchWorkspaceOwnerActive } from "./researchWorkspace/projectRunAdmission";
 import { createCriticalReadLocalizer } from "./criticalRead/localization";
 import { parseCriticalReadOutput } from "./criticalRead/parser";
 import {
@@ -186,6 +187,8 @@ import {
   buildInitialCriticalReadState,
   canViewPublicReviewInsights,
   completeCriticalReadStep,
+  continueWithoutPriorWork,
+  failCriticalReadPriorWorkSearch,
   failCriticalReadStep,
   getCriticalReadRevisionInvalidations,
   getCriticalReadStep,
@@ -587,7 +590,7 @@ export function registerPaperPilotPaneSection() {
             <html:button id="chat-related-recommend" class="pp-btn pp-btn--secondary">Find verified prior work</html:button>
             <div id="chat-related-availability" class="pp-related-availability" role="note" style="display: none;"></div>
             <html:button id="chat-related-save" class="pp-btn pp-btn--ghost" disabled="true" title="Save the verified prior-work results as a child note of this paper">Save prior-work note</html:button>
-            <div class="pp-related-disclosure">Paper Pilot infers the field and leading venues, then verifies main-track acceptance from official paper-level sources. Workshops and preprints stay in separate lanes.</div>
+            <div class="pp-related-disclosure">Paper Pilot infers the field and leading venues, then verifies main-track acceptance from official paper-level sources. Workshops, preprints, and papers whose publication could not be verified stay in separate lanes.</div>
             <div id="chat-related-status" class="pp-status-text" role="status" aria-live="polite" style="display: none;"></div>
             <div id="chat-related-groups" style="display: none;"></div>
             <div id="chat-related-review" class="pp-related-review"></div>
@@ -1516,6 +1519,16 @@ export function registerPaperPilotPaneSection() {
                 renderCriticalRead();
                 await cancelActiveEngineRun(item.id);
               },
+              onContinueWithoutPriorWork: async () => {
+                const current = getCriticalReadStateForItem();
+                if (current.running || getCriticalReadStep(current)?.id !== 3)
+                  return;
+                // A search that is still being prepared must not reopen Step 3.
+                criticalReadDiscoveryAbortControllers.get(item.id)?.abort();
+                setCriticalReadStateForItem(continueWithoutPriorWork(current));
+                renderCriticalRead();
+                await persistCriticalReadState();
+              },
               onStartMastery: () => {
                 void startPaperMastery();
               },
@@ -1708,8 +1721,9 @@ export function registerPaperPilotPaneSection() {
                       abortController.signal,
                     );
                     if (
+                      abortController.signal.aborted ||
                       getCriticalReadStateForItem().sessionID !==
-                      current.sessionID
+                        current.sessionID
                     )
                       return;
                     await generateRelatedPaperGroups({
@@ -1781,8 +1795,11 @@ export function registerPaperPilotPaneSection() {
                         await persistCriticalReadState();
                       },
                       onFailure: async (error) => {
+                        const fail = abortController.signal.aborted
+                          ? failCriticalReadStep
+                          : failCriticalReadPriorWorkSearch;
                         setCriticalReadStateForItem(
-                          failCriticalReadStep(
+                          fail(
                             getCriticalReadStateForItem(),
                             error instanceof Error
                               ? error.message
@@ -1794,7 +1811,7 @@ export function registerPaperPilotPaneSection() {
                       },
                     });
                   } catch (error) {
-                    if (!reserved) {
+                    if (!reserved && !abortController.signal.aborted) {
                       setCriticalReadStateForItem(
                         failCriticalReadStep(
                           current,
@@ -3209,7 +3226,7 @@ export function registerPaperPilotPaneSection() {
                 fields: [select, question],
                 confirmLabel: "Add question",
                 onConfirm: async () => {
-                  await addResearchWorkspaceComparisonQuestion({
+                  return sendComparisonQuestionToProject({
                     projectID: select.value,
                     question: question.value,
                     provenance: {
@@ -3220,7 +3237,6 @@ export function registerPaperPilotPaneSection() {
                         message.request?.requestContext?.sourceID,
                     },
                   });
-                  return "Question added to the project.";
                 },
               });
             },
@@ -3329,6 +3345,7 @@ export function registerPaperPilotPaneSection() {
           });
           if (!isCurrentRender()) return;
           renderRelatedState();
+          renderCriticalRead();
         };
         // Zotero Settings can change these outside the pane. Discovery
         // availability and the engine popover follow them without a reload.
@@ -6645,6 +6662,22 @@ async function runPaperCompareRequest(params: {
       },
     },
   );
+}
+
+/**
+ * Returns the line for the panel. A running analysis of the project read the
+ * earlier questions, so its result is rejected when it ends.
+ */
+export async function sendComparisonQuestionToProject(
+  params: Parameters<typeof addResearchWorkspaceComparisonQuestion>[0],
+) {
+  await addResearchWorkspaceComparisonQuestion(params);
+  return isResearchWorkspaceOwnerActive({
+    kind: "project",
+    projectID: params.projectID,
+  })
+    ? "Question added to the project. The analysis that is running there uses the earlier questions and will not complete. Run it again."
+    : "Question added to the project.";
 }
 
 export async function handleUserInput(

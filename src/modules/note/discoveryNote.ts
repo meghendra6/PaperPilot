@@ -1,4 +1,5 @@
 import type { DiscoveryResult, DiscoveredPaper } from "../discovery/types";
+import { getDiscoveryDisplayLanes } from "../discovery/lanes";
 import { isPublicReviewURL } from "../discovery/normalize";
 
 function escapeHtml(value: string) {
@@ -90,9 +91,9 @@ export function buildDiscoveryNoteMarkdown(params: {
       ? `Adjacent fields: ${params.discovery.plan.adjacentFields.join(", ")}`
       : undefined,
     `Search scope: ${params.discovery.plan.scopeSummary}`,
-    lane("Verified main-conference papers", params.discovery.verifiedMain),
-    lane("Other peer-reviewed work", params.discovery.otherPeerReviewed),
-    lane("Frontier / novelty radar", params.discovery.noveltyRadar),
+    ...getDiscoveryDisplayLanes(params.discovery).map(({ label, papers }) =>
+      lane(label, papers),
+    ),
     params.discovery.limitations.length
       ? `## Search limitations\n\n${params.discovery.limitations.map((value) => `- ${value}`).join("\n")}`
       : undefined,

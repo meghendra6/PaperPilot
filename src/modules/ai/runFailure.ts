@@ -30,6 +30,7 @@ const LOGIN_PATTERNS: Record<EngineMode, RegExp[]> = {
     /run [`']?codex login/i,
     /authentication required/i,
     /authenticate.*codex/i,
+    /\b401 unauthorized\b/i,
   ],
   agy_cli: [
     /not logged in|not signed in|login required|authentication required/i,

@@ -1,18 +1,28 @@
 import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { StudioRepository } from "../src/modules/studio/repository";
 import {
   StudioRevisionConflict,
   documentByteLength,
   parseStudioManifest,
+  type StudioManifest,
 } from "../src/modules/studio/contracts";
 import type { ResearchWorkspaceFileOps } from "../src/modules/researchWorkspace/persistence/contracts";
 import type { OutputOrigin } from "../src/modules/studio/outputProvenance";
+import {
+  fitBackup,
+  omittedHistoryNotice,
+  restoredHistoryNotice,
+  parseDocumentBackup,
+} from "../src/modules/studio/backup";
+import type { StudioProjectContext } from "../src/modules/studio/projectBundle";
 
-function fixture() {
+function fixture(hash?: (base64: string) => Promise<string>) {
   const disk = new Map<string, string>();
   let count = 0;
   let failManifest = false;
+  let time = Date.parse("2026-10-22T00:00:00.000Z");
   const files: ResearchWorkspaceFileOps = {
     exists: async (path) => disk.has(path),
     readText: async (path) => disk.get(path),
@@ -32,12 +42,17 @@ function fixture() {
     "/owned",
     files,
     () => `id-${++count}`,
-    () => "2026-10-22T00:00:00.000Z",
+    () => new Date(time).toISOString(),
+    hash,
   );
   return {
     repository,
     disk,
     files,
+    blobs: () => [...disk.keys()].filter((key) => key.includes("/blobs/")),
+    wait: (seconds: number) => {
+      time += seconds * 1000;
+    },
     fail: () => {
       failManifest = true;
     },
@@ -168,6 +183,31 @@ test("rename atomically updates linked drafts and preserves prior bytes and grap
   await assert.rejects(
     repository.rename("project", image.id, 2, "new.docx"),
     /extension/,
+  );
+});
+
+test("moving a draft saves a new version only when a project link has to change", async () => {
+  const { repository } = fixture();
+  const footnotes =
+    "See[^1].\n\n[^1]: Vaswani, A. et al. (2017)\n[P1]: I agree.\n";
+  const plain = await repository.create("p", "a.md", encode(footnotes), "You");
+  const moved = await repository.rename("p", plain.id, 1, "notes/a.md");
+  assert.equal(moved.versions.length, 1);
+  assert.equal(
+    (await repository.read("p", plain.id)).base64,
+    encode(footnotes),
+  );
+  await repository.create("p", "plot.png", encode("image"), "You");
+  const linked = await repository.create(
+    "p",
+    "b.md",
+    encode(`${footnotes}![plot](plot.png)`),
+    "You",
+  );
+  await repository.rename("p", linked.id, 1, "notes/b.md");
+  assert.equal(
+    (await repository.read("p", linked.id)).base64,
+    encode(`${footnotes}![plot](../plot.png)`),
   );
 });
 
@@ -445,5 +485,379 @@ test("base64 and stored version validation distinguish empty data from invalid d
       { schemaVersion: 1, projectID: "p", revision: 1, documents: [null] },
       "p",
     ),
+  );
+});
+
+/** What the client sends 1.5 s after the last edit. */
+async function autosave(
+  repository: StudioRepository,
+  id: string,
+  revision: number,
+  text: string,
+) {
+  return repository.save(
+    "p",
+    id,
+    revision,
+    encode(text),
+    "You",
+    "edit",
+    [],
+    true,
+  );
+}
+const revisions = (doc: { versions: { revision: number }[] }) =>
+  doc.versions.map((version) => version.revision);
+
+test("consecutive autosaves share one version and leave every other version in place", async () => {
+  const { repository, blobs, wait } = fixture();
+  let doc = await repository.create("p", "draft.md", encode("one"), "You");
+  for (let count = 0; count < 100; count++) {
+    wait(5);
+    doc = await autosave(repository, doc.id, doc.revision, `text ${count}`);
+  }
+  assert.deepEqual(revisions(doc), [1, 101]);
+  assert.equal(blobs().length, 2);
+  assert.equal((await repository.read("p", doc.id)).base64, encode("text 99"));
+  assert.equal((await repository.read("p", doc.id, 1)).base64, encode("one"));
+
+  // The period starts with its first autosave, so a long session keeps steps.
+  wait(105);
+  doc = await autosave(repository, doc.id, 101, "ten minutes later");
+  assert.deepEqual(revisions(doc), [1, 101, 102]);
+
+  // The Save command.
+  doc = await repository.save("p", doc.id, 102, encode("saved"), "You");
+  doc = await autosave(repository, doc.id, 103, "after the command");
+  doc = await autosave(repository, doc.id, 104, "again");
+  assert.deepEqual(revisions(doc), [1, 101, 102, 103, 105]);
+
+  // The autosave before a restore, rename or archive change stays as well.
+  doc = await repository.restore("p", doc.id, 105, 103, "You");
+  doc = await autosave(repository, doc.id, 106, "after the restore");
+  assert.deepEqual(revisions(doc), [1, 101, 102, 103, 105, 106, 107]);
+  doc = await repository.rename("p", doc.id, 107, "paper.md");
+  doc = await autosave(repository, doc.id, 108, "after the rename");
+  assert.deepEqual(revisions(doc), [1, 101, 102, 103, 105, 106, 107, 109]);
+  doc = await repository.applyChange(
+    "p",
+    {
+      id: "change",
+      kind: "replace",
+      documentID: doc.id,
+      expectedRevision: 109,
+      name: "",
+      before: "",
+      after: "",
+      reason: "",
+      decision: "pending",
+    },
+    encode("proposal"),
+  );
+  doc = await autosave(repository, doc.id, 110, "after the proposal");
+  assert.deepEqual(revisions(doc).slice(-3), [109, 110, 111]);
+  for (const revision of revisions(doc))
+    await repository.read("p", doc.id, revision);
+  assert.equal(blobs().length, doc.versions.length);
+});
+
+test("autosaves stored by earlier releases are never replaced", async () => {
+  const { repository, disk } = fixture();
+  let doc = await repository.create("p", "draft.md", encode("one"), "You");
+  // 1.0.3 stored each autosave like this and did not mark it.
+  for (const text of ["two", "three", "four"])
+    doc = await repository.save("p", doc.id, doc.revision, encode(text), "You");
+  const path = "/owned/projects/project-p/documents/manifest-v1.json";
+  assert(!disk.get(path)!.includes('"autosave"'));
+  doc = await autosave(repository, doc.id, 4, "five");
+  doc = await autosave(repository, doc.id, 5, "six");
+  assert.deepEqual(revisions(doc), [1, 2, 3, 4, 6]);
+  const damaged = JSON.parse(disk.get(path)!);
+  const { since } = damaged.documents[0].versions.at(-1).autosave;
+  for (const autosave of ["yes", { since }, { since: "yes", bytes: 3 }]) {
+    damaged.documents[0].versions.at(-1).autosave = autosave;
+    assert.throws(() => parseStudioManifest(damaged, "p"), /version/);
+  }
+});
+
+test("a version that the user or a draft refers to outlives later autosaves", async () => {
+  const { repository } = fixture();
+  let doc = await repository.create("p", "data.csv", encode("a"), "You");
+  const draft = await repository.create("p", "paper.md", encode("x"), "You");
+  doc = await autosave(repository, doc.id, 1, "b");
+  // Save pressed after the timer had stored the text, or an open version list.
+  await repository.keep("p", [doc.id]);
+  doc = await autosave(repository, doc.id, 2, "c");
+  assert.deepEqual(revisions(doc), [1, 2, 3]);
+  await repository.save("p", draft.id, 1, encode("x b"), "You", "edit", [
+    {
+      id: "insertion",
+      assetID: doc.id,
+      assetRevision: 3,
+      insertedAt: "2026-10-22T00:00:00Z",
+    },
+  ]);
+  doc = await autosave(repository, doc.id, 3, "d");
+  assert.deepEqual(revisions(doc), [1, 2, 3, 4]);
+  assert.equal((await repository.read("p", doc.id, 3)).base64, encode("c"));
+  const { manifest } = await repository.links("p");
+  await repository.keep("p");
+  await repository.keep("p");
+  assert.equal(
+    (await repository.list("p")).revision,
+    manifest.revision + 1,
+    "only a pending autosave needs a catalog write",
+  );
+});
+
+test("an interrupted autosave keeps the version that it was about to replace", async () => {
+  const f = fixture();
+  let doc = await f.repository.create("p", "draft.md", encode("one"), "You");
+  doc = await autosave(f.repository, doc.id, 1, "two");
+  const stored = f.blobs();
+  f.fail();
+  await assert.rejects(autosave(f.repository, doc.id, 2, "three"), /disk full/);
+  f.recover();
+  assert.deepEqual(f.blobs().slice(0, 2), stored);
+  assert.equal(
+    (await f.repository.read("p", doc.id)).base64,
+    encode("two"),
+    "the published catalog still reaches its bytes",
+  );
+
+  const steps: string[] = [];
+  const { writeTextAtomic, remove } = f.files;
+  f.files.writeTextAtomic = async (path, text) => {
+    steps.push(path.includes("/blobs/") ? "bytes" : "catalog");
+    return writeTextAtomic(path, text);
+  };
+  f.files.remove = async (path) => {
+    steps.push("remove");
+    return remove(path);
+  };
+  doc = await autosave(f.repository, doc.id, 2, "three");
+  assert.deepEqual(steps, ["bytes", "catalog", "remove"]);
+
+  // The save is complete at that point, so a locked old file is no failure.
+  f.files.remove = async () => {
+    throw new Error("file is locked");
+  };
+  doc = await autosave(f.repository, doc.id, 3, "four");
+  assert.deepEqual(revisions(doc), [1, 4]);
+  assert.equal((await f.repository.read("p", doc.id)).base64, encode("four"));
+});
+
+test("reading a document while it is autosaved never meets removed bytes", async () => {
+  const { repository, files } = fixture();
+  let doc = await repository.create(
+    "p",
+    "draft.md",
+    encode("[a](a.md)"),
+    "You",
+  );
+  doc = await autosave(repository, doc.id, 1, "[b](b.md)");
+  const { readText } = files;
+  files.readText = async (path) => {
+    // Reading the bytes takes longer than a whole save would.
+    if (path.includes("/blobs/"))
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    return readText(path);
+  };
+  const [read, links] = await Promise.all([
+    repository.read("p", doc.id),
+    repository.links("p"),
+    autosave(repository, doc.id, 2, "[c](c.md)"),
+  ]);
+  assert.equal(read.base64, encode("[b](b.md)"));
+  assert.match(links.edges[0].label, /^[bc]\.md$/);
+});
+
+test("a backup keeps each current file and the newest history that fits", async () => {
+  const { repository, wait } = fixture();
+  const large = await repository.create("p", "large.docx", "", "You");
+  for (let count = 1; count < 5; count++) {
+    wait(60);
+    await repository.save(
+      "p",
+      large.id,
+      count,
+      encode(String(count).repeat(3000)),
+      "You",
+    );
+  }
+  const small = await repository.create("p", "notes.md", encode("a"), "You");
+  await repository.save("p", small.id, 1, encode("b"), "You");
+  await repository.archive("p", small.id, 2, true);
+  const manifest = await repository.list("p");
+  assert.deepEqual(fitBackup(structuredClone(manifest), 100_000), []);
+
+  const cut = structuredClone(manifest);
+  const omitted = fitBackup(cut, 12_000);
+  assert.deepEqual(omitted, [
+    { documentID: large.id, name: "large.docx", versions: 3, before: 4 },
+  ]);
+  assert.deepEqual(cut.documents.map(revisions), [
+    [4, 5],
+    [1, 2],
+  ]);
+  assert.match(
+    omittedHistoryNotice(omitted),
+    /current version of every file.*large\.docx \(3 versions before version 4\)/,
+  );
+  assert.equal(omittedHistoryNotice(undefined), "");
+
+  // The current versions alone do not fit, so the archived file is left out.
+  const active = structuredClone(manifest);
+  const left = fitBackup(active, 5_000);
+  assert.deepEqual(left, [
+    { documentID: small.id, name: "notes.md", versions: 2 },
+    { documentID: large.id, name: "large.docx", versions: 4, before: 5 },
+  ]);
+  assert.deepEqual(active.documents.map(revisions), [[5]]);
+  assert.match(
+    omittedHistoryNotice(left),
+    /every file that is not archived\. It leaves out these archived files: notes\.md\. It leaves out the oldest versions of large\.docx \(4 versions/,
+  );
+  assert.match(
+    restoredHistoryNotice(left),
+    /not complete\. It left out these archived files: notes\.md\..*Only the original project/,
+  );
+  assert.equal(restoredHistoryNotice(undefined), "");
+  assert.throws(
+    () => fitBackup(structuredClone(manifest), 3_000),
+    /need 0\.1 MiB.*can hold 0 MiB.*Largest: large\.docx \(0\.0 MiB\)\. Archive files/,
+  );
+});
+
+test("text that is deleted between autosaves stays in the history", async () => {
+  const { repository, wait } = fixture();
+  const doc = await repository.create("p", "draft.md", encode("Title"), "You");
+  const autosave = async (revision: number, text: string) => {
+    wait(5);
+    return repository.save(
+      "p",
+      doc.id,
+      revision,
+      encode(text),
+      "You",
+      "edit",
+      [],
+      true,
+    );
+  };
+  await autosave(1, "a".repeat(3000));
+  await autosave(2, "a".repeat(3100));
+  // Ordinary editing still replaces the previous autosave.
+  assert.deepEqual(revisions(await autosave(3, "a".repeat(2950))), [1, 4]);
+  assert.deepEqual(revisions(await autosave(4, "x")), [1, 4, 5]);
+  assert.equal(
+    (await repository.read("p", doc.id, 4)).base64,
+    encode("a".repeat(2950)),
+  );
+  // Many small deletions also leave a version of the longer text.
+  let steps = await autosave(5, "b".repeat(3000));
+  for (let length = 2850; length >= 0; length -= 150)
+    steps = await autosave(steps.revision, "b".repeat(length));
+  assert.ok(steps.versions.some((version) => version.bytes === 2850));
+  assert.ok(steps.versions.length < 16);
+  // A picture makes a DOCX large, and its text takes only a small part.
+  const picture = "p".repeat(600_000);
+  let word = await autosave(steps.revision, picture + "t".repeat(5000));
+  word = await autosave(word.revision, picture);
+  assert.deepEqual(
+    word.versions.slice(-2).map((version) => version.bytes),
+    [605_000, 600_000],
+  );
+});
+
+test("a project whose history exceeds 96 MiB still exports and restores", async () => {
+  // The same digest as documentHash, which is slow for this much data.
+  const { repository, wait } = fixture(async (base64) =>
+    createHash("sha256").update(Buffer.from(base64, "base64")).digest("hex"),
+  );
+  const bytes = (fill: number) =>
+    Buffer.alloc(17 * 1024 * 1024, fill).toString("base64");
+  const doc = await repository.create("p", "paper.docx", bytes(1), "You");
+  for (let count = 2; count <= 5; count++) {
+    wait(1000);
+    await repository.save("p", doc.id, count - 1, bytes(count), "You");
+  }
+  const text = JSON.stringify(await repository.backup("p"));
+  assert.deepEqual(parseDocumentBackup(text).omitted, [
+    { documentID: doc.id, name: "paper.docx", versions: 1, before: 2 },
+  ]);
+  const restored = await repository.restoreDocuments("copy", text);
+  assert.match(
+    restoredHistoryNotice(restored.omitted),
+    /paper\.docx \(1 version before version 2\)/,
+  );
+  assert.deepEqual(revisions(restored.documents[0]), [2, 3, 4, 5]);
+  assert.equal((await repository.read("copy", doc.id)).base64, bytes(5));
+
+  // Conversations and research records take their space from the history.
+  const context: StudioProjectContext = {
+    schemaVersion: 1,
+    sourceProjectID: "p",
+    projectName: "Project",
+    researchSnapshots: [{ notes: "n".repeat(7 * 1024 * 1024) }],
+    currentConversation: { schemaVersion: 1, projectID: "p", turns: [] },
+    conversations: [],
+  };
+  const bundle = await repository.exportProjectBundle("p", async () => context);
+  assert.equal(bundle.omitted?.[0].before, 3);
+  await repository.restoreProjectBundle("other", bundle.text);
+  assert.equal((await repository.read("other", doc.id)).base64, bytes(5));
+  assert.equal(
+    (await repository.importedContext("other"))?.projectName,
+    "Project",
+  );
+  await assert.rejects(
+    repository.exportProjectBundle("p", async () => {
+      await repository.archive("p", doc.id, 5, true);
+      return context;
+    }),
+    /changed while collecting/,
+  );
+  assert.deepEqual(
+    revisions((await repository.list("p")).documents[0]),
+    [1, 2, 3, 4, 5],
+  );
+});
+
+test("a backup leaves out the archived file that takes the space", () => {
+  const file = (id: string, bytes: number, archived: boolean, day: number) => ({
+    id,
+    name: `${id}.md`,
+    revision: 1,
+    archived,
+    versions: [
+      {
+        revision: 1,
+        blobID: `blob-${id}`,
+        bytes,
+        savedAt: `2026-12-0${day}T00:00:00.000Z`,
+        author: "You",
+        reason: "import" as const,
+      },
+    ],
+  });
+  const manifest = {
+    schemaVersion: 1,
+    projectID: "p",
+    revision: 1,
+    documents: [
+      file("chapter-1", 100, true, 1),
+      file("chapter-2", 100, true, 2),
+      file("scan", 40_000, true, 3),
+      file("draft", 40_000, false, 4),
+    ],
+  } as unknown as StudioManifest;
+  assert.deepEqual(
+    fitBackup(manifest, 70_000).map((entry) => entry.name),
+    ["scan.md"],
+  );
+  assert.deepEqual(
+    manifest.documents.map((doc) => doc.id),
+    ["chapter-1", "chapter-2", "draft"],
   );
 });

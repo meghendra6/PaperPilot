@@ -8,6 +8,7 @@ import {
   type ProjectOperationAdmission,
 } from "./operationInputs";
 import type { ExecutionSettings } from "../ai/executionSettings";
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 import { researchWorkspaceArtifactPayloadFingerprint } from "./artifactFingerprint";
 import { stableHash } from "./identity";
 import type { ResearchWorkspacePaper } from "./paperSource";
@@ -122,6 +123,10 @@ export interface RunResearchWorkspaceIncrementalOperation<
   reusableUnit: (payload: TPayload, unit: TUnit) => TUnitResult | undefined;
   validateReusableUnit?: (unit: TUnit, result: TUnitResult) => boolean;
   contextProjectionFingerprints?: ReadonlyMap<string, string>;
+  /** This run's projection, fingerprinted for an earlier result's lineage. */
+  projectionFingerprintFor?: (
+    input: ResearchWorkspaceArtifactLineage["inputs"][number],
+  ) => string | undefined;
   signal?: AbortSignal;
   onStatus?: (status: string) => void;
   sourcesPrepared?: boolean;
@@ -141,9 +146,26 @@ function clone<T>(value: T): T {
 
 function safeError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  return message
-    .replace(/[A-Za-z]:\\[^\s"'<>]+|(?<![:/])\/[^\s"'<>]+/g, "[local-path]")
-    .slice(0, 800);
+  return (
+    message
+      // A quoted path can contain spaces.
+      .replace(
+        /(["'`])(?:file:\/\/)?(?:\/[^"'`\r\n/]+\/|[A-Za-z]:\\)[^"'`\r\n]*\1/g,
+        "$1[local-path]$1",
+      )
+      // Commands such as /login and words such as and/or are not paths.
+      .replace(
+        /[A-Za-z]:\\[^\s"'<>]+|(?:file:\/\/|(?<!https?:|[\w/]))\/[^\s"'<>/]+\/[^\s"'<>]*(?<![,;:.)])/g,
+        "[local-path]",
+      )
+      // The rest of an unquoted path whose folder names contain spaces. It has
+      // a second slash or a file extension, unlike words such as and/or.
+      .replace(
+        /\[local-path\](?=(?: [^\s"'<>/]+){1,3}\/[^\s"'<>]*(?:\/|\.\w|(?: [^\s"'<>/]+){1,3}\/))(?:(?: [^\s"'<>/]+){1,3}\/[^\s"'<>]*(?<![,;:.)]))+/g,
+        "[local-path]",
+      )
+      .slice(0, 800)
+  );
 }
 
 export class ResearchWorkspaceOperationCoordinator {
@@ -211,8 +233,10 @@ export class ResearchWorkspaceOperationCoordinator {
         ) ||
         !current ||
         current.source.availability !== "ready" ||
-        current.source.contentFingerprint?.value !==
-          paper.contentFingerprint.value ||
+        !matchesRequestContentFingerprint(
+          current.source.contentFingerprint?.value ?? "",
+          paper.contentFingerprint.value,
+        ) ||
         current.source.identity.libraryID !== paper.libraryID ||
         current.source.identity.itemKey !== paper.itemKey ||
         current.source.identity.attachmentKey !== paper.attachmentKey
@@ -273,7 +297,10 @@ export class ResearchWorkspaceOperationCoordinator {
         current.source.contentFingerprint?.value ??
         "source-content-unavailable";
       if (
-        currentFingerprint !== expectedFingerprint ||
+        !matchesRequestContentFingerprint(
+          currentFingerprint,
+          expectedFingerprint,
+        ) ||
         current.source.availability !== source.availability ||
         current.source.identity.libraryID !== source.identity.libraryID ||
         current.source.identity.itemKey !== source.identity.itemKey ||
@@ -320,8 +347,10 @@ export class ResearchWorkspaceOperationCoordinator {
           );
           return (
             !source ||
-            lineageInput.contentFingerprint !==
-              (source.contentFingerprint?.value ?? "source-content-unavailable")
+            !matchesRequestContentFingerprint(
+              source.contentFingerprint?.value ?? "source-content-unavailable",
+              lineageInput.contentFingerprint,
+            )
           );
         })
       ) {
@@ -842,8 +871,11 @@ export class ResearchWorkspaceOperationCoordinator {
           );
           if (
             !currentPaper ||
-            previousInput?.contentFingerprint !==
-              currentPaper.contentFingerprint.value ||
+            !previousInput ||
+            !matchesRequestContentFingerprint(
+              currentPaper.contentFingerprint.value,
+              previousInput.contentFingerprint,
+            ) ||
             (params.executionSettings &&
               (previous.lineage.providerMode !==
                 params.executionSettings.mode ||
@@ -853,7 +885,8 @@ export class ResearchWorkspaceOperationCoordinator {
                 previous.lineage.responseLanguage !==
                   params.executionSettings.responseLanguage)) ||
             previousInput.contextProjectionFingerprint !==
-              (params.contextProjectionFingerprints?.get(unit.sourceID) ??
+              (params.projectionFingerprintFor?.(previousInput) ??
+                params.contextProjectionFingerprints?.get(unit.sourceID) ??
                 fingerprint(currentPaper.context))
           ) {
             continue;
