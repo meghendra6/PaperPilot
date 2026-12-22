@@ -10,10 +10,15 @@ const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006";
 
 type Bytes = Uint8Array<ArrayBufferLike>;
 
-function xmlParts(bytes: Bytes) {
-  return unzipSync(bytes, {
-    filter: (entry) => /\.(?:xml|rels)$/i.test(entry.name),
-  });
+function xmlParts(bytes: Bytes): Record<string, Bytes> {
+  try {
+    return unzipSync(bytes, {
+      filter: (entry) => /\.(?:xml|rels)$/i.test(entry.name),
+    });
+  } catch {
+    // SuperDoc reports a file that is not a readable package.
+    return {};
+  }
 }
 
 /** Replaces parts; without any, the caller gets its own bytes back. */
@@ -40,13 +45,7 @@ function append(xml: string, root: string, child: string) {
  * defaults that apply without them. Other documents keep their bytes.
  */
 export function openableDocx(bytes: Bytes): Bytes {
-  let parts: Record<string, Bytes>;
-  try {
-    parts = xmlParts(bytes);
-  } catch {
-    // SuperDoc reports a file that is not a readable package.
-    return bytes;
-  }
+  const parts = xmlParts(bytes);
   if (!parts[DOCUMENT] || !parts[CONTENT_TYPES]) return bytes;
   const fixed: Record<string, Bytes> = {};
   const body = strFromU8(parts[DOCUMENT]);
@@ -91,6 +90,34 @@ export function openableDocx(bytes: Bytes): Bytes {
   return withParts(bytes, fixed);
 }
 
+/**
+ * Removes the characters that XML forbids; Word rejects a file that has one.
+ * Pasted PDF text has them for hyphens. Vertical tabs and form feeds separate
+ * words, so a space replaces them.
+ */
+export function xmlText(text: string) {
+  return (
+    text
+      .replace(/[\v\f]/g, " ")
+      // eslint-disable-next-line no-control-regex -- XML 1.0 forbids these.
+      .replace(/[\0-\x08\x0e-\x1f\ufffe\uffff]/g, "")
+      .replace(/[\ud800-\udfff]/gu, "\ufffd")
+  );
+}
+
+/** Applies `xmlText` to every XML part. Other packages keep their bytes. */
+export function wellFormedDocx(bytes: Bytes): Bytes {
+  const fixed: Record<string, Bytes> = {};
+  for (const [name, part] of Object.entries(xmlParts(bytes))) {
+    // A part in UTF-16 starts with a byte order mark.
+    if (part[0] >= 0xfe) continue;
+    const xml = strFromU8(part);
+    const text = xmlText(xml);
+    if (text !== xml) fixed[name] = strToU8(text);
+  }
+  return withParts(bytes, fixed);
+}
+
 /** True when the body of a stored DOCX has text or a picture. */
 export function hasContent(bytes: Bytes) {
   const body = xmlParts(bytes)[DOCUMENT];
@@ -115,5 +142,5 @@ export async function writeDocx(
     throw new Error(
       "This Word document could not be saved. Your edits are still open but not stored. Copy new text to another place before you close it.",
     );
-  return new Uint8Array(await file.arrayBuffer());
+  return wellFormedDocx(new Uint8Array(await file.arrayBuffer()));
 }

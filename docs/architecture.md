@@ -105,7 +105,10 @@ accessible name across normal and headless selection updates.
 adds the styles and relationships parts that SuperDoc needs for writing when a
 generator such as macOS TextEdit left them out. When SuperDoc cannot write a
 document, it returns the opened file without an error; `writeDocx` rejects that
-result, so the edits stay marked unsaved and no revision is stored.
+result, so the edits stay marked unsaved and no revision is stored. It also
+removes the characters that XML 1.0 forbids from every part, because Word rejects
+a file that has one; pasted PDF text contains them. Export and AI context do the
+same for drafts that earlier versions stored, without changing the stored bytes.
 
 `StudioAIService` owns project conversation records, captured context revisions,
 review decisions and cancellation. Archive summaries carry first and last turn

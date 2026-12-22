@@ -15,6 +15,7 @@ import { nativeCompiler, quiesceNativeCompiler } from "./nativeCompiler";
 import { StudioProjectLifecycle } from "./projectLifecycle";
 import { quiescePersistedStudioProcesses } from "./nativeProcess";
 import { documentHash } from "./documentHash";
+import { wellFormedDocx } from "./docxPackage";
 import { projectBundle, assertProjectSnapshotRevision } from "./projectBundle";
 import { referencePassages } from "./referenceEvidence";
 import { openVerifiedResearchWorkspaceEvidence } from "../researchWorkspace/evidenceNavigation";
@@ -366,7 +367,11 @@ async function openStudioWindow(projectID: string) {
                   });
                   const name = saved.document.name.split("/").at(-1)!;
                   const path = `${directory}/${name}`;
-                  await IOUtils.write(path, bytes, {
+                  // Drafts from 1.0.3 and earlier may have text that Word rejects.
+                  const output = /\.docx$/i.test(name)
+                    ? wellFormedDocx(bytes)
+                    : bytes;
+                  await IOUtils.write(path, output, {
                     tmpPath: `${path}.tmp`,
                     flush: true,
                   });
