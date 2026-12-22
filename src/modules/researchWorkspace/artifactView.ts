@@ -1,4 +1,5 @@
 import { formatEvidenceLocator } from "./core/evidence/types";
+import { describeRelationshipGraphAdjustments } from "./core/literatureGraph/provenance";
 import type { ResearchWorkspaceArtifactType } from "./persistence/contracts";
 
 export type UnknownRecord = Record<string, unknown>;
@@ -32,6 +33,8 @@ export interface ResearchWorkspaceClaimLedgerView {
     claimKind: string;
     confidence?: number;
     reviewStatus: ResearchWorkspaceClaimReviewStatus;
+    /** The quotes were found, but the model itself doubts the claim. */
+    modelDoubt?: "unverified" | "partially_verified" | "conflicting";
     verifiedSupport: number;
     /** Verified support plus verified contradictions. */
     verifiedEvidence: number;
@@ -188,11 +191,15 @@ export interface ResearchWorkspaceGraphView {
   edgeCount: number;
   verifiedEdgeCount: number;
   inferredEdgeCount: number;
+  /** How many relationships were corrected after the model run, and why. */
+  adjustmentNote?: string;
   edges: Array<{
     id: string;
     source: string;
     target: string;
     relationship: string;
+    /** The model's own type, when it was replaced by "related". */
+    replacedType?: { type: string; reason: "direction" | "second-kind" };
     provenance: string;
     confidence?: number;
     evidence: ResearchWorkspaceEvidenceView[];
@@ -201,12 +208,16 @@ export interface ResearchWorkspaceGraphView {
 
 export interface ResearchWorkspaceSynthesisView {
   kind: "synthesis";
+  question?: string;
   answer: string;
   groups: Array<{
     title: string;
     entries: Array<{
       statement: string;
-      support: string;
+      /** The model's judgment. Absent when an earlier version replaced it. */
+      support?: string;
+      /** The local check, which is separate from the judgment above. */
+      quotesFound: number;
       sourceIDs: string[];
       uncertainty?: string;
       evidence: ResearchWorkspaceEvidenceView[];
@@ -532,10 +543,16 @@ function claimLedgerView(
       const verifiedContradictions = contradictions.filter(
         (reference) => reference.status === "verified",
       ).length;
+      const quotesFound = verifiedSupport > 0 && contradictions.length === 0;
+      const modelDoubt = quotesFound
+        ? (["unverified", "partially_verified", "conflicting"] as const).find(
+            (status) => status === claim.modelStatus,
+          )
+        : undefined;
       const reviewStatus: ResearchWorkspaceClaimReviewStatus =
         verifiedContradictions > 0
           ? "conflicting"
-          : verifiedSupport > 0 && contradictions.length === 0
+          : quotesFound && !modelDoubt
             ? "ready"
             : "needs-review";
       return {
@@ -544,6 +561,7 @@ function claimLedgerView(
         claimKind: text(claim.kind, "claim"),
         confidence: finite(claim.confidence),
         reviewStatus,
+        ...(modelDoubt ? { modelDoubt } : {}),
         verifiedSupport,
         verifiedEvidence: verifiedSupport + verifiedContradictions,
         evidenceTotal: support.length + contradictions.length,
@@ -1353,6 +1371,18 @@ function graphView(
       source: labels.get(text(entry.source, "")) ?? text(entry.source),
       target: labels.get(text(entry.target, "")) ?? text(entry.target),
       relationship: text(entry.kind ?? entry.type, "related"),
+      ...(typeof entry.modelKind === "string"
+        ? {
+            replacedType: {
+              type: entry.modelKind,
+              reason:
+                Array.isArray(entry.adjustments) &&
+                entry.adjustments.includes("direction")
+                  ? ("direction" as const)
+                  : ("second-kind" as const),
+            },
+          }
+        : {}),
       provenance: text(
         entry.provenance ??
           entry.verificationState ??
@@ -1365,12 +1395,14 @@ function graphView(
   const verifiedEdgeCount = edges.filter((edge) =>
     ["verified", "local-evidence", "bibliographic"].includes(edge.provenance),
   ).length;
+  const adjustmentNote = describeRelationshipGraphAdjustments(value.edges);
   return {
     kind: "graph",
     nodeCount: labels.size,
     edgeCount: edges.length,
     verifiedEdgeCount,
     inferredEdgeCount: edges.length - verifiedEdgeCount,
+    ...(adjustmentNote ? { adjustmentNote } : {}),
     edges,
   };
 }
@@ -1380,21 +1412,34 @@ function synthesisEntries(value: unknown) {
   return value
     .map((entry) => record(entry))
     .filter((entry): entry is UnknownRecord => Boolean(entry))
-    .map((entry) => ({
-      statement: text(entry.statement ?? entry.claim, "Unlabelled statement"),
-      support: text(
+    .map((entry) => {
+      const support = text(
         entry.support ??
           (entry.paperSupported === true ? "verified" : "inferred"),
         "inferred",
-      ),
-      sourceIDs: Array.isArray(entry.sourceIDs)
-        ? entry.sourceIDs.map((sourceID) => text(sourceID, "")).filter(Boolean)
-        : [],
-      ...(typeof entry.uncertainty === "string" && entry.uncertainty.trim()
-        ? { uncertainty: entry.uncertainty.trim() }
-        : {}),
-      evidence: evidenceViews(entry.evidence),
-    }));
+      );
+      const evidence = evidenceViews(entry.evidence);
+      return {
+        statement: text(entry.statement ?? entry.claim, "Unlabelled statement"),
+        // Up to 1.0.3 every statement with a found quote was saved as
+        // "verified", so the model's own label of those results is unknown.
+        ...(support !== "verified" || typeof entry.quoteVerified === "boolean"
+          ? { support }
+          : {}),
+        quotesFound: evidence.filter(
+          (reference) => reference.status === "verified",
+        ).length,
+        sourceIDs: Array.isArray(entry.sourceIDs)
+          ? entry.sourceIDs
+              .map((sourceID) => text(sourceID, ""))
+              .filter(Boolean)
+          : [],
+        ...(typeof entry.uncertainty === "string" && entry.uncertainty.trim()
+          ? { uncertainty: entry.uncertainty.trim() }
+          : {}),
+        evidence,
+      };
+    });
 }
 
 function synthesisView(
@@ -1408,8 +1453,10 @@ function synthesisView(
   const excludedSources = Array.isArray(coverage?.excludedSources)
     ? coverage.excludedSources.length
     : undefined;
+  const question = text(value.question, "").trim();
   return {
     kind: "synthesis",
+    ...(question ? { question } : {}),
     answer: value.answer.trim(),
     groups: [
       { title: "Claims", entries: synthesisEntries(value.claims) },

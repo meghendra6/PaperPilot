@@ -12,6 +12,7 @@ import { calculateReproducibilityReadiness } from "./core/reproducibility/readin
 import { openVerifiedResearchWorkspaceEvidence } from "./evidenceNavigation";
 import type { EvidenceReferenceV2 } from "./evidenceVerification";
 import { validateLiteratureGraph } from "./core/literatureGraph/graph";
+import { describeRelationshipGraphAdjustments } from "./core/literatureGraph/provenance";
 import {
   classifyResearchWorkspaceCitations,
   correctResearchWorkspaceCitationStance,
@@ -59,10 +60,14 @@ interface ViewRuntime {
   projectID?: string;
   abortController?: AbortController;
   resume?: () => void;
+  runSynthesis?: (question: string) => Promise<void>;
 }
 
 export interface ResearchWorkspaceViewOptions {
+  /** Prefills the synthesis question. */
   projectQuestion?: string;
+  /** Text the reader typed there before this render. It wins. */
+  typedQuestion?: string;
   scopeLabel?: string;
   preloadedPaper?: ResearchWorkspacePaper;
   capturedPapers?: readonly ResearchWorkspacePaper[];
@@ -867,7 +872,11 @@ export async function renderResearchWorkspaceView(
     3,
   );
   synthesisQuestion.value =
-    options.keep?.synthesisQuestion ?? options.projectQuestion ?? "";
+    options.keep?.synthesisQuestion ??
+    options.typedQuestion ??
+    options.projectQuestion ??
+    "";
+  synthesisQuestion.dataset.prefilled = options.projectQuestion ?? "";
   const runMulti = (
     operation: ResearchWorkspaceMultiOperation,
     label: string,
@@ -930,10 +939,52 @@ export async function renderResearchWorkspaceView(
           undefined,
           outcome?.failedUnits.map((unit) => unit.unitID),
         );
+        const adjustments =
+          operation === "literature-graph"
+            ? describeRelationshipGraphAdjustments(value.edges)
+            : undefined;
+        if (adjustments)
+          return {
+            kind: "warning",
+            message: `Relationship Graph saved. ${adjustments}`,
+            resumable: false,
+          };
         return outcome ? summarizeRunOutcome(matrixTitle, outcome) : undefined;
       },
       () => void runMulti(operation, label),
     );
+  const runSynthesis = (question: string): Promise<void> =>
+    guarded(
+      root,
+      "Synthesizing the project",
+      async ({ generation, signal, onStatus }) => {
+        if (!options.capturedPapers) {
+          throw new Error(
+            "Open the full Research Workspace to capture a multi-paper selection.",
+          );
+        }
+        if (!question.trim()) {
+          throw new Error("Enter a project question.");
+        }
+        const value = await runResearchWorkspaceProjectSynthesis({
+          papers: [...options.capturedPapers],
+          question,
+          projectID: options.projectID,
+          signal,
+          onStatus,
+        });
+        renderOutput(
+          root,
+          "Project synthesis",
+          value,
+          paper.attachmentID,
+          generation,
+        );
+      },
+    );
+  const currentView = runtime.get(root);
+  if (currentView?.generation === generation)
+    currentView.runSynthesis = runSynthesis;
   const collectionRow = row(doc);
   collectionRow.append(
     button(doc, "Quick Compare", () =>
@@ -946,34 +997,7 @@ export async function renderResearchWorkspaceView(
       runMulti("literature-graph", "Building Relationship Graph"),
     ),
     button(doc, "Project synthesis", () =>
-      guarded(
-        root,
-        "Synthesizing the project",
-        async ({ generation, signal, onStatus }) => {
-          if (!options.capturedPapers) {
-            throw new Error(
-              "Open the full Research Workspace to capture a multi-paper selection.",
-            );
-          }
-          if (!synthesisQuestion.value.trim()) {
-            throw new Error("Enter a project question.");
-          }
-          const value = await runResearchWorkspaceProjectSynthesis({
-            papers: [...options.capturedPapers],
-            question: synthesisQuestion.value,
-            projectID: options.projectID,
-            signal,
-            onStatus,
-          });
-          renderOutput(
-            root,
-            "Project synthesis",
-            value,
-            paper.attachmentID,
-            generation,
-          );
-        },
-      ),
+      runSynthesis(synthesisQuestion.value),
     ),
     button(doc, "Cross-paper question", () =>
       runMulti("cross-paper-mastery", "Creating cross-paper question"),
@@ -1451,13 +1475,26 @@ export function isResearchWorkspaceViewRunning(root: HTMLElement): boolean {
   return Boolean(runtime.get(root)?.abortController);
 }
 
+/** The synthesis question the reader typed, if it is not the prefilled one. */
+export function typedSynthesisQuestion(root: HTMLElement): string | undefined {
+  const field = root.querySelector<HTMLTextAreaElement>(
+    "textarea[data-prefilled]",
+  );
+  return field?.value.trim() && field.value !== field.dataset.prefilled
+    ? field.value
+    : undefined;
+}
+
 /**
  * Starts the view action with this exact button label, as if the reader
  * clicked it. Returns false when the action is missing or unavailable.
+ * A given question is asked instead of the text in the synthesis box, which
+ * may hold a draft of the reader.
  */
 export function triggerResearchWorkspaceViewAction(
   root: HTMLElement,
   label: string,
+  question?: string,
 ): boolean {
   const target = (
     Array.from(root.querySelectorAll("button")) as HTMLButtonElement[]
@@ -1465,7 +1502,10 @@ export function triggerResearchWorkspaceViewAction(
   if (!target || target.disabled) return false;
   target.closest("details")?.setAttribute("open", "");
   target.scrollIntoView?.({ block: "nearest" });
-  target.click();
+  const runSynthesis = runtime.get(root)?.runSynthesis;
+  if (question === undefined) target.click();
+  else if (runSynthesis) void runSynthesis(question);
+  else return false;
   return true;
 }
 

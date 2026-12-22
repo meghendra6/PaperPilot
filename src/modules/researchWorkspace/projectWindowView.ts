@@ -3,7 +3,10 @@ import { openStudio } from "../studio/window";
 import { isResearchWorkspaceMemberExcluded } from "./memberState";
 import { isResearchWorkspaceOwnerActive } from "./projectRunAdmission";
 import { button as plainButton, element } from "./dom";
-import { planResearchWorkspaceArtifactRerun } from "./artifactRerun";
+import {
+  planResearchWorkspaceArtifactRerun,
+  type ResearchWorkspaceArtifactRerunPlan,
+} from "./artifactRerun";
 import {
   addPapersToResearchWorkspaceProject,
   archiveResearchWorkspaceProject,
@@ -72,6 +75,7 @@ import type { ResearchWorkspaceSurfaceSelection } from "./surfaceSelection";
 import {
   renderResearchWorkspaceView,
   triggerResearchWorkspaceViewAction,
+  typedSynthesisQuestion,
 } from "./view";
 import type { ResearchWorkspaceZoteroSyncReceiptFile } from "./zoteroSync";
 
@@ -116,6 +120,32 @@ function selectProjectTab(root: HTMLElement, tab: ResearchWorkspaceProjectTab) {
 function revealProjectPanel(root: HTMLElement, node: Element | null) {
   const tab = projectTabOf(node);
   if (tab) selectProjectTab(root, tab);
+}
+
+/**
+ * Puts the draft of a saved checklist into its panel for a rebuild. Returns
+ * what the reader has to decide when the panel would check another text.
+ */
+function restoreSavedDraft(
+  panel: HTMLElement,
+  buttonLabel: string,
+  draft: NonNullable<
+    Extract<ResearchWorkspaceArtifactRerunPlan, { kind: "panel" }>["draft"]
+  >,
+): string | undefined {
+  const text = panel.querySelector("textarea");
+  const name = panel.querySelector<HTMLInputElement>('input[type="text"]');
+  if (!text || !name) return undefined;
+  if (!text.value.trim()) {
+    text.value = draft.text;
+    name.value = draft.name ?? "";
+  }
+  const title = draft.name ? `the draft “${draft.name}”` : "a draft";
+  if (text.value !== draft.text)
+    return `This checklist was built with ${title}, but the draft field holds other text. Clear the field and choose Rerun to check the saved draft, or choose ${buttonLabel} to check your text.`;
+  if (draft.truncated)
+    return `This checklist was built with ${title}, and only the first ${draft.text.length.toLocaleString("en-US")} of ${draft.sourceCharacters.toLocaleString("en-US")} characters were saved. They are in the draft field. Import the full draft again or keep them, then choose ${buttonLabel}.`;
+  return undefined;
 }
 
 function archiveNotice(
@@ -504,6 +534,7 @@ async function renderProject(
   const activate = async (
     papers: readonly ResearchWorkspacePaper[],
     scopeLabel: string,
+    question = details.project.researchQuestion,
   ) => {
     if (!isCurrent(root, generation)) return false;
     if (!papers.length)
@@ -514,12 +545,15 @@ async function renderProject(
       return false;
     selectProjectTab(root, "analyze");
     activeOperationRoots.set(root, operations);
+    // The render below replaces the question box with its text.
+    const typedQuestion = typedSynthesisQuestion(operations);
     await renderResearchWorkspaceView(operations, undefined, {
       preloadedPaper: papers[0],
       capturedPapers: papers,
       standalone: true,
       projectID,
-      projectQuestion: details.project.researchQuestion,
+      projectQuestion: question,
+      typedQuestion,
       scopeLabel,
       recommendedCapabilityIDs: details.project.capabilityPresetIDs,
       // New artifacts unlock prerequisite-gated panels.
@@ -555,6 +589,14 @@ async function renderProject(
         return;
       }
       target.focus();
+      const problem =
+        panel && plan.draft
+          ? restoreSavedDraft(panel, plan.buttonLabel, plan.draft)
+          : undefined;
+      if (problem) {
+        setMessage(root, problem, "warning");
+        return;
+      }
       // Start after this action releases the shared surface lock.
       doc.defaultView?.setTimeout(() => target.click(), 0);
       return;
@@ -571,11 +613,18 @@ async function renderProject(
       throw new Error(
         `Rerunning “${artifact.title}” needs ${plan.minSources} readable source${plan.minSources === 1 ? "" : "s"}; ${loaded.papers.length} loaded.${loaded.skipped.length ? ` Omitted: ${loaded.skipped.join("; ")}` : ""}`,
       );
-    if (!(await activate(loaded.papers, `rerun of “${artifact.title}”`)))
+    if (
+      !(await activate(
+        loaded.papers,
+        `rerun of “${artifact.title}”`,
+        plan.question,
+      ))
+    )
       return;
     const started = triggerResearchWorkspaceViewAction(
       operations,
       plan.buttonLabel,
+      plan.question,
     );
     setMessage(
       root,

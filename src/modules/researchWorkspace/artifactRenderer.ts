@@ -129,6 +129,12 @@ interface ClaimLedgerLabels {
   supportingEvidence: string;
   contradictingEvidence: string;
   noEvidence: string;
+  modelDoubt: Record<
+    NonNullable<
+      ResearchWorkspaceClaimLedgerView["claims"][number]["modelDoubt"]
+    >,
+    string
+  >;
   status: Record<string, string>;
   details: Record<string, string>;
   kinds: Record<string, string>;
@@ -147,6 +153,14 @@ const CLAIM_LEDGER_LABELS: Record<ClaimLedgerLanguage, ClaimLedgerLabels> = {
     supportingEvidence: "Supporting evidence",
     contradictingEvidence: "Contradicting evidence",
     noEvidence: "No supporting evidence was returned for this claim.",
+    modelDoubt: {
+      unverified:
+        "The quote is in the PDF, but the model judged that it does not establish this claim.",
+      partially_verified:
+        "The quote is in the PDF, but the model judged that it supports only part of this claim.",
+      conflicting:
+        "The quote is in the PDF, but the model judged that the paper also contradicts this claim.",
+    },
     status: {
       ready: "Local evidence checked",
       "needs-review": "Source review needed",
@@ -179,6 +193,14 @@ const CLAIM_LEDGER_LABELS: Record<ClaimLedgerLanguage, ClaimLedgerLabels> = {
     supportingEvidence: "지지 근거",
     contradictingEvidence: "상충 근거",
     noEvidence: "이 주장에 제시된 지지 근거가 없습니다.",
+    modelDoubt: {
+      unverified:
+        "인용문은 PDF에 있지만, 모델은 이 인용문만으로 주장이 뒷받침되지 않는다고 판단했습니다.",
+      partially_verified:
+        "인용문은 PDF에 있지만, 모델은 이 인용문이 주장의 일부만 뒷받침한다고 판단했습니다.",
+      conflicting:
+        "인용문은 PDF에 있지만, 모델은 논문에 이 주장과 상충하는 내용도 있다고 판단했습니다.",
+    },
     status: {
       ready: "로컬 원문 확인됨",
       "needs-review": "원문 확인 필요",
@@ -220,6 +242,13 @@ const CLAIM_LEDGER_LABELS: Record<ClaimLedgerLanguage, ClaimLedgerLabels> = {
     supportingEvidence: "支持证据",
     contradictingEvidence: "冲突证据",
     noEvidence: "该主张没有返回支持证据。",
+    modelDoubt: {
+      unverified: "引文存在于 PDF 中，但模型判断它不足以证明该主张。",
+      partially_verified:
+        "引文存在于 PDF 中，但模型判断它只能支持该主张的一部分。",
+      conflicting:
+        "引文存在于 PDF 中，但模型判断论文中也有与该主张冲突的内容。",
+    },
     status: {
       ready: "本地原文已核验",
       "needs-review": "需要原文核验",
@@ -317,6 +346,7 @@ function claimLedgerMarkdown(
       `- ${localizedClaimKind(claim.claimKind, labels)}`,
       `- ${localizedClaimStatus(claim.reviewStatus, labels)}`,
       `- ${labels.evidenceSummary(claim.verifiedEvidence, claim.evidenceTotal)}`,
+      ...(claim.modelDoubt ? [`- ${labels.modelDoubt[claim.modelDoubt]}`] : []),
     );
     appendEvidence(labels.supportingEvidence, claim.support);
     if (claim.contradictions.length) {
@@ -557,6 +587,16 @@ function renderClaimLedger(
       element(doc, "span", "pprw-claim-disclosure", "View evidence"),
     );
     const body = element(doc, "div", "pprw-claim-body");
+    if (claim.modelDoubt) {
+      body.append(
+        element(
+          doc,
+          "p",
+          "pprw-render-note",
+          labels.modelDoubt[claim.modelDoubt],
+        ),
+      );
+    }
     body.append(
       renderClaimEvidenceGroup(
         doc,
@@ -1182,6 +1222,16 @@ function renderGraph(
     metric(doc, "Inferred", String(view.inferredEdgeCount)),
   );
   root.append(metrics);
+  if (view.adjustmentNote) {
+    root.append(
+      element(
+        doc,
+        "p",
+        "pprw-render-note pprw-render-note--warning",
+        view.adjustmentNote,
+      ),
+    );
+  }
   const list = element(doc, "div", "pprw-graph-list");
   for (const edge of view.edges) {
     const card = element(doc, "article", "pprw-render-card");
@@ -1207,6 +1257,19 @@ function renderGraph(
       metadata.append(badge(doc, `Confidence ${percentage(edge.confidence)}`));
     }
     card.append(relationship, metadata);
+    if (edge.replacedType) {
+      const type = humanize(edge.replacedType.type);
+      card.append(
+        element(
+          doc,
+          "p",
+          "pprw-render-note",
+          edge.replacedType.reason === "direction"
+            ? `The model called this “${type}”, which does not fit these two nodes.`
+            : `The model also called this pair “${type}”. Paper Pilot keeps one type for each pair.`,
+        ),
+      );
+    }
     if (edge.evidence.length) {
       card.append(renderEvidence(doc, edge.evidence, options));
     }
@@ -1236,6 +1299,10 @@ function renderSynthesis(
   options: ResearchWorkspaceArtifactRendererOptions,
 ) {
   const root = element(doc, "div", "pprw-render pprw-render--synthesis");
+  if (view.question)
+    root.append(
+      element(doc, "p", "pprw-question", `Question: ${view.question}`),
+    );
   root.append(element(doc, "p", "pprw-synthesis-answer", view.answer));
   if (view.coverage) {
     const metrics = element(doc, "div", "pprw-render-metrics");
@@ -1266,8 +1333,18 @@ function renderSynthesis(
       metadata.append(
         badge(
           doc,
-          humanize(entry.support),
-          entry.support === "verified" ? "success" : "warning",
+          `Support: ${entry.support ?? "not recorded"}`,
+          entry.support === "verified"
+            ? "success"
+            : entry.support
+              ? "warning"
+              : "",
+        ),
+        badge(
+          doc,
+          entry.evidence.length
+            ? `${entry.quotesFound} of ${entry.evidence.length} quote${entry.evidence.length === 1 ? "" : "s"} found in the PDF`
+            : "No quote",
         ),
         badge(
           doc,

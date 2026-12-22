@@ -38,9 +38,10 @@ function buildClaimExtractionPrompt(params: PaperPromptInput) {
     sourceID: params.sourceID,
     libraryID: params.libraryID,
   });
-  return `Extract an evidence-grounded claim ledger in ${params.responseLanguage || "English"}. Return JSON only, following this complete example: ${JSON.stringify({ claims: [{ id: "claim-1", text: "...", kind: "author_claim", confidence: null, support: [evidenceExample], contradictions: [], verificationStatus: "unverified" }] })}.
+  return `Extract an evidence-grounded claim ledger in ${params.responseLanguage || "English"}. Return JSON only, following this complete example: ${JSON.stringify({ claims: [{ id: "claim-1", text: "...", kind: "author_claim", confidence: null, support: [evidenceExample], contradictions: [], verificationStatus: "verified" }] })}.
 Kinds: author_claim, empirical_result, assumption, reader_inference, external_evidence. Verification status: verified, partially_verified, unverified, conflicting.
 Use attachmentKey ${JSON.stringify(params.attachmentKey)}. Separate what authors state from reader inference. Do not treat abstract rhetoric as verified without evidence.
+Set verificationStatus to your own judgment of the claim: verified when the quoted support states it, partially_verified when the support covers part of it, unverified when the support does not establish it, and conflicting when the paper also contradicts it.
 ${sourceIdentity}
 ${sourceBlock("paper_context", params.paperContext)}`;
 }
@@ -84,14 +85,12 @@ function parseClaimExtractionResponse(
         allowedAttachmentKeys: allowed,
       },
     );
-    const inferredStatus = (0, claimLedger_1.inferClaimVerificationStatus)(
-      support,
-      contradictions,
-    );
-    const verificationStatus = String(
-      claim.verificationStatus || inferredStatus,
-    );
-    if (!VERIFICATION_STATUSES.has(verificationStatus))
+    // An omitted status stays omitted: addClaim infers one from the evidence,
+    // and the ledger must not report it as the model's own judgment.
+    const verificationStatus = claim.verificationStatus
+      ? String(claim.verificationStatus)
+      : undefined;
+    if (verificationStatus && !VERIFICATION_STATUSES.has(verificationStatus))
       throw new Error(
         `Unsupported claim verification status: ${verificationStatus}`,
       );

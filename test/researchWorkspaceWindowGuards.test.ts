@@ -191,7 +191,7 @@ test("changing the single-paper choice keeps multi-paper work", () => {
   assert.match(view, /\.\.\.\(options\.keep\?\.session \?\? \{\}\),/);
   assert.match(
     view,
-    /options\.keep\?\.synthesisQuestion \?\? options\.projectQuestion/,
+    /options\.keep\?\.synthesisQuestion \?\?\s*options\.typedQuestion \?\?\s*options\.projectQuestion/,
   );
 });
 

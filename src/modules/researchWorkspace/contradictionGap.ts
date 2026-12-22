@@ -374,6 +374,26 @@ function collectClaimLedger(
   for (const [index, claim] of arrayRecords(ledger.claims).entries()) {
     const statement = cleanText(claim.text ?? claim.statement);
     const dimension = claim.kind === "empirical_result" ? "outcome" : "claim";
+    // Quotes behind a claim that the model itself does not accept are no
+    // support for it.
+    if (
+      statement &&
+      !arrayRecords(claim.contradictions).length &&
+      (claim.modelStatus === "unverified" ||
+        claim.modelStatus === "conflicting") &&
+      arrayRecords(claim.support).some(
+        (reference) => record(reference.verification)?.status === "verified",
+      )
+    ) {
+      gaps.push(
+        createGap({
+          kind: "missing-verified-evidence",
+          statement: `The current claim ledger quotes the paper for “${statement}” but calls the claim ${claim.modelStatus}.`,
+          sourceIDs: [...artifact.sourceIDs],
+        }),
+      );
+      continue;
+    }
     const supported = addAtoms({
       collector,
       artifact,
@@ -550,6 +570,23 @@ function collectSynthesis(
   for (const field of ["claims", "agreements", "contradictions"] as const) {
     for (const [index, entry] of arrayRecords(payload[field]).entries()) {
       const statement = cleanText(entry.statement ?? entry.claim);
+      // Quotes behind a statement the model itself calls inferred or
+      // insufficient are no support for it. A contrast stays a candidate.
+      if (
+        statement &&
+        field !== "contradictions" &&
+        entry.quoteVerified === true &&
+        entry.support !== "verified"
+      ) {
+        gaps.push(
+          createGap({
+            kind: "missing-verified-evidence",
+            statement: `The current synthesis quotes the papers for “${statement}” but calls the support ${cleanText(entry.support, 64)}.`,
+            sourceIDs: [...artifact.sourceIDs],
+          }),
+        );
+        continue;
+      }
       const atoms = addAtoms({
         collector,
         artifact,

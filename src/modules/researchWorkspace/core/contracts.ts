@@ -50,6 +50,8 @@ export interface PaperClaim
   support: EvidenceReference[];
   contradictions: EvidenceReference[];
   verificationStatus: string;
+  /** The model's own label. Absent in ledgers saved up to 1.0.3. */
+  modelStatus?: string;
   createdAt: string;
   updatedAt: string;
 }
