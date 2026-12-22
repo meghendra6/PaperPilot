@@ -506,6 +506,18 @@ function stripHtml(value: string) {
     .trim();
 }
 
+// The field in which a proceedings site states the track or volume of a paper.
+const TRACK_FIELDS: Record<string, RegExp> = {
+  "acl-anthology": /<dt>\s*Volume:\s*<\/dt>\s*<dd>([\s\S]*?)<\/dd>/i,
+};
+
+function readTrackField(body: string, sourceFamily: string) {
+  const match = TRACK_FIELDS[sourceFamily]?.exec(
+    body.slice(0, MAX_HTML_HEURISTIC_BYTES),
+  );
+  return (match && stripHtml(match[1])) || undefined;
+}
+
 function linkedHostnames(value: string, baseURL: string) {
   const hosts = new Set<string>();
   for (const match of value
@@ -675,13 +687,16 @@ export async function inspectOfficialEvidenceURL(params: {
       .match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]
       ?.replace(/\s+/g, " ")
       .trim() || undefined;
+  const sourceFamily =
+    classifyOfficialEvidenceURL(finalURL)?.id || "generic-official-web";
+  const trackField = readTrackField(body, sourceFamily);
   return {
     url: finalURL,
     hostname: new URL(finalURL).hostname,
-    sourceFamily:
-      classifyOfficialEvidenceURL(finalURL)?.id || "generic-official-web",
+    sourceFamily,
     pageTitle: title,
     searchableText: stripHtml(body),
+    ...(trackField ? { trackField } : {}),
     linkedHostnames: linkedHostnames(body, url),
     contentType: contentType || undefined,
     bodyInspected: !isPdf,

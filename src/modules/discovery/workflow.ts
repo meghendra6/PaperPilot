@@ -27,7 +27,7 @@ const DIRECT_TYPES = new Set<PublicationEvidence["type"]>([
 const NON_MAIN_TRACKS = [
   [/findings/i, "Findings"],
   [/workshop/i, "Workshop"],
-  [/\b(demo|demonstration)\b/i, "Demo"],
+  [/\b(?:demos?|demonstrations?)\b/i, "Demo"],
   [/industry/i, "Industry track"],
   [/shared[ -]?task/i, "Shared task"],
   [/tutorial|extended abstract|doctoral consortium/i, "Tutorial or abstract"],
@@ -202,21 +202,59 @@ function inferEvidenceType(
   return undefined;
 }
 
+function nonMainTrack(text: string) {
+  const track = NON_MAIN_TRACKS.find(([pattern]) => pattern.test(text));
+  return track && { label: track[1] as string, main: false };
+}
+
 function inferTrack(page: string, url: string) {
   const combined = `${page} ${url}`;
-  for (const [pattern, label] of NON_MAIN_TRACKS) {
-    if (pattern.test(combined)) return { label, main: false };
-  }
+  const nonMain = nonMainTrack(combined);
+  if (nonMain) return nonMain;
   if (
     /\bmain(?: conference| track| program| programme)?\b|\bresearch track\b|\b(?:long|short) papers?\b/i.test(
       combined,
-    ) ||
-    ACL_ANTHOLOGY_MAIN_VOLUME.test(url)
+    )
   ) {
     return { label: "Main conference", main: true };
   }
   return undefined;
 }
+
+// Sources that state the track in the paper's ID or in a field of their own.
+// Only that statement counts for them; the page's prose is never searched.
+const SOURCES_WITH_STATED_TRACK = new Set(["acl-anthology"]);
+
+function statedTrack(inspection: EvidenceInspection) {
+  if (ACL_ANTHOLOGY_MAIN_VOLUME.test(inspection.url)) {
+    return { label: "Main conference", main: true };
+  }
+  return nonMainTrack(`${inspection.trackField || ""} ${inspection.url}`);
+}
+
+/**
+ * Blanks every copy of the title with spaces, so offsets into the page stay
+ * valid while the title's own words can no longer look like a track.
+ */
+function maskTitle(page: string, title: string) {
+  return titleVariants(title).reduce(
+    (text, variant) =>
+      text.replace(
+        new RegExp(
+          `(?<![\\p{L}\\p{N}])${variant
+            .split(" ")
+            .map(escapeRegExp)
+            .join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])`,
+          "giu",
+        ),
+        (match) => " ".repeat(match.length),
+      ),
+    page,
+  );
+}
+
+// Characters before a title that still belong to its entry on the page.
+const ENTRY_LEAD_CHARS = 120;
 
 function titleMatches(page: string, title: string) {
   const words = title
@@ -231,43 +269,41 @@ function titleMatches(page: string, title: string) {
   ];
 }
 
-function titleIndex(page: string, title: string) {
-  return titleMatches(page, title)[0]?.index ?? -1;
-}
-
 function inferEntryBoundTrack(params: {
   page: string;
   entryContext: string;
   titleIndex: number;
   title: string;
   url: string;
-  type: PublicationEvidence["type"];
-  sourceFamily: string;
 }) {
   const index = params.titleIndex;
-  const entryContext = params.entryContext;
-  const local = inferTrack(entryContext, params.url);
+  const page = maskTitle(params.page, params.title);
+  // Some sites name the page file after the title.
+  const url = titleMatches(params.url, params.title).length
+    ? new URL(".", params.url).href
+    : params.url;
+  const entryStart = Math.max(0, index - ENTRY_LEAD_CHARS);
+  const beforeTitle = page.slice(entryStart, index);
+  const afterTitle = page
+    .slice(index, entryStart + params.entryContext.length)
+    .split(/(?<!extended )\babstract\b/i)[0];
+  const local = inferTrack(`${beforeTitle} ${afterTitle}`, url);
   if (local?.main === false) return local;
 
-  const titleOffset = Math.max(0, titleIndex(entryContext, params.title));
-  const afterTitle = entryContext.slice(
-    titleOffset + params.title.length,
-    titleOffset + params.title.length + 500,
-  );
   const explicitEntryTrack =
     /\b(?:track|category|program(?:me)? entry)\s*[:—-]\s*(?:main(?: conference)?|research|technical)(?: track| program(?:me)?)?\b/i.test(
       afterTitle,
     );
   if (explicitEntryTrack) return { label: "Main conference", main: true };
 
-  const prefix = index < 0 ? params.page : params.page.slice(0, index);
+  const prefix = page.slice(0, index);
   const trackScopePattern =
     /\b(main|technical) (?:conference )?(?:program|programme)|\b(?:workshop|findings|demo(?:nstration)?|industry track|shared[ -]?task|tutorial|doctoral consortium)\b/gi;
   let nearestTrackScope = "";
   for (const match of prefix.matchAll(trackScopePattern)) {
     nearestTrackScope = match[0];
   }
-  const scoped = inferTrack(nearestTrackScope, params.url);
+  const scoped = inferTrack(nearestTrackScope, url);
   if (scoped?.main === false) return scoped;
 
   const sessionPattern = /\bsession\s+[\w.-]+/gi;
@@ -277,7 +313,7 @@ function inferEntryBoundTrack(params: {
 
   const headerMain =
     /\b(main|technical) (?:conference )?(?:program|programme)\b/i.test(
-      params.page.slice(0, 800),
+      page.slice(0, 800),
     );
   const nearestScopeIndex = prefix.lastIndexOf(nearestTrackScope);
   const nearestSessionIndex = prefix.lastIndexOf(nearestSession);
@@ -291,28 +327,8 @@ function inferEntryBoundTrack(params: {
   ) {
     return { label: "Main program", main: true };
   }
-  if (
-    params.sourceFamily !== "generic-official-web" &&
-    /\b(?:accepted )?(?:oral|poster|spotlight)\b/i.test(entryContext) &&
-    !NON_MAIN_TRACKS.some(([pattern]) =>
-      pattern.test(`${prefix} ${params.url}`),
-    )
-  ) {
-    return { label: "Main conference oral/poster", main: true };
-  }
-  if (
-    params.sourceFamily === "acl-anthology" &&
-    ACL_ANTHOLOGY_MAIN_VOLUME.test(params.url)
-  ) {
-    return local;
-  }
-  if (
-    params.sourceFamily === "openreview" &&
-    local?.main === true &&
-    /\b(?:accept(?:ed|ance)?|decision)\b/i.test(entryContext)
-  ) {
-    return local;
-  }
+  // "Oral", "poster" and "spotlight" are no evidence here: proceedings pages use
+  // the words in abstracts and menus, and some venues print posters separately.
   return undefined;
 }
 
@@ -775,7 +791,7 @@ function paperIdentityContext(
         ? nextMatchIndex
         : page.length;
     const context = page.slice(
-      Math.max(0, index - 120),
+      Math.max(0, index - ENTRY_LEAD_CHARS),
       Math.min(nextTitleIndex, index + match[0].length + 600),
     );
     const normalizedContext = normalizeDiscoveryTitle(context);
@@ -1029,15 +1045,15 @@ export function reconstructOfficialEvidence(
   const resolvedTrack =
     inspection.sourceFamily === "openreview"
       ? openReviewStatus?.track
-      : inferEntryBoundTrack({
-          page,
-          entryContext: context,
-          titleIndex: identity?.index ?? 0,
-          title: paper.title,
-          url: inspection.url,
-          type,
-          sourceFamily: inspection.sourceFamily,
-        });
+      : SOURCES_WITH_STATED_TRACK.has(inspection.sourceFamily)
+        ? statedTrack(inspection)
+        : inferEntryBoundTrack({
+            page,
+            entryContext: context,
+            titleIndex: identity?.index ?? 0,
+            title: paper.title,
+            url: inspection.url,
+          });
   const decision =
     inspection.sourceFamily === "openreview"
       ? openReviewStatus?.decision

@@ -67,6 +67,73 @@ function paper(overrides: Record<string, unknown> = {}) {
   };
 }
 
+interface OfficialPage {
+  url: string;
+  title: string;
+  authors: string[];
+  year: number;
+  venueName: string;
+  venueAcronym: string;
+  html: string;
+}
+
+// Shortened copies of real proceedings pages, fetched in December 2026.
+const OFFICIAL_PAGES = JSON.parse(
+  readFileSync(
+    join(__dirname, "fixtures", "discovery", "official-pages.json"),
+    "utf8",
+  ),
+) as Record<string, OfficialPage>;
+
+/** Verifies the agent's claim that a real page shows a main-conference paper. */
+async function verifyOfficialPage(
+  name: string,
+  overrides: Partial<OfficialPage> = {},
+) {
+  const page = { ...OFFICIAL_PAGES[name], ...overrides };
+  const venue = {
+    venueName: page.venueName,
+    venueAcronym: page.venueAcronym,
+  };
+  return verifyDiscoveryEvidenceLive({
+    discovery: parseDiscoveryResult(
+      result([
+        paper({
+          title: page.title,
+          authors: page.authors,
+          year: page.year,
+          ...venue,
+          urls: [page.url],
+          publicationEvidence: [
+            {
+              type: "official_proceedings",
+              sourceName: "Official proceedings",
+              url: page.url,
+              observedTitle: page.title,
+              observedVenue: page.venueName,
+              observedTrack: "Main Conference",
+              observedDecision: "Published",
+              supports: ["identity", "published", "accepted", "main_track"],
+            },
+          ],
+          leadingVenueAssessment: {
+            ...venue,
+            fields: ["machine learning"],
+            judgment: "leading",
+            confidence: "high",
+            basis: "Flagship archival venue of the field.",
+          },
+        }),
+      ]),
+    ),
+    fetch: (async () =>
+      new Response(page.html, {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      })) as typeof fetch,
+  });
+}
+
 function result(papers: unknown[]) {
   const venueMap = new Map<string, unknown>();
   for (const raw of papers) {
@@ -2452,7 +2519,7 @@ test("live verification discards unbound agent landing URLs", async () => {
     discovery,
     fetch: (async () =>
       new Response(
-        "<title>Verified Paper</title><main>Verified Paper — A. Author — 2026 — Example Conference — Poster</main>",
+        "<title>Verified Paper</title><main>Verified Paper — A. Author — 2026 — Example Conference — Track: Main Conference</main>",
         { status: 200, headers: { "content-type": "text/html" } },
       )) as typeof fetch,
   });
@@ -2488,7 +2555,7 @@ test("provider partial-failure limitations survive live verification", async () 
     ],
     fetch: (async () =>
       new Response(
-        "<title>Verified Paper</title><main>Verified Paper — A. Author — 2026 — Example Conference — Poster</main>",
+        "<title>Verified Paper</title><main>Verified Paper — A. Author — 2026 — Example Conference — Track: Main Conference</main>",
         { status: 200, headers: { "content-type": "text/html" } },
       )) as typeof fetch,
   });
@@ -2814,7 +2881,7 @@ test("short paper titles verify only with exact token and identity corroboration
     sourceFamily: "pmlr",
     pageTitle: "DINO",
     searchableText:
-      "DINO — Alice Author — 2026 — DOI: 10.1234/dino — Example Conference — Poster",
+      "DINO — Alice Author — 2026 — DOI: 10.1234/dino — Example Conference — Track: Main Conference",
     linkedHostnames: [],
     contentType: "text/html",
     checkedAt: "2026-08-14T00:00:00.000Z",
@@ -3048,7 +3115,7 @@ test("a nearby previous row and abstract prose cannot supply main-track evidence
   }
 });
 
-test("known official oral and poster decisions require a non-workshop scope", async () => {
+test("only an official decision turns oral or poster into a main track", async () => {
   for (const [url, label] of [
     ["https://openreview.net/forum?id=paper", "Poster"],
     ["https://proceedings.neurips.cc/paper/2026/hash/paper.html", "Oral"],
@@ -3092,7 +3159,19 @@ test("known official oral and poster decisions require a non-workshop scope", as
               { status: 200, headers: { "content-type": "text/html" } },
             )) as typeof fetch),
     });
-    assert.equal(verified.verifiedMain.length, 1, url);
+    // Only the OpenReview decision note names the track. On a proceedings page
+    // the same word can belong to a separate poster track.
+    assert.equal(
+      verified.verifiedMain.length,
+      url.includes("openreview") ? 1 : 0,
+      url,
+    );
+    if (!url.includes("openreview")) {
+      assert.equal(
+        verified.otherPeerReviewed[0].publicationClass,
+        "published_track_unknown",
+      );
+    }
 
     const workshop = await verifyDiscoveryEvidenceLive({
       discovery,
@@ -3882,5 +3961,25 @@ test("accented and ASCII author spellings are the same discovery identity", () =
       { ...paper, authors: ["Ekin Akyurek", "Jacob Andreas"] },
     ),
     true,
+  );
+});
+
+test("the ACL volume decides the track, not words in the title or abstract", async () => {
+  const main = await verifyOfficialPage("acl-main-demonstration-title");
+  assert.equal(main.verifiedMain[0]?.publicationClass, "verified_main");
+
+  const workshop = await verifyOfficialPage("acl-workshop-oral-title");
+  assert.deepEqual(workshop.verifiedMain, []);
+  assert.equal(
+    workshop.otherPeerReviewed[0].publicationClass,
+    "verified_workshop",
+  );
+});
+
+test("a title or a URL made from the title is not read as a track label", async () => {
+  const verified = await verifyOfficialPage("cvf-main-industry-title");
+  assert.equal(
+    verified.otherPeerReviewed[0].publicationClass,
+    "published_track_unknown",
   );
 });
