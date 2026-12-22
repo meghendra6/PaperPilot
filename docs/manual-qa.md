@@ -1105,6 +1105,14 @@ narrow width.
   A refresh after the run keeps the open tab and typed screening reasons.
 - Rerun a stale contradiction dashboard from **Results**; the **Checks** tab
   opens and the matching button runs.
+- Ask Project synthesis a question that differs from the project's research
+  question, replace one source PDF, and type another question into the box.
+  **Rerun** from **Results** names and answers the saved question, the new
+  result shows it, and the typed text stays in the box.
+- Build a Citation & Reference Health checklist with an imported draft, make it
+  stale, reopen the project, and choose **Rerun**. The new checklist names the
+  same draft. With a draft longer than 16,000 characters, the status line asks
+  to import it again instead.
 - In a multi-paper analysis, change **Paper for single-paper tools**; the
   single-paper section and search name the chosen paper. The chooser is
   disabled while a tool runs.

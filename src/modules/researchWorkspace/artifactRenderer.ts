@@ -1299,6 +1299,10 @@ function renderSynthesis(
   options: ResearchWorkspaceArtifactRendererOptions,
 ) {
   const root = element(doc, "div", "pprw-render pprw-render--synthesis");
+  if (view.question)
+    root.append(
+      element(doc, "p", "pprw-question", `Question: ${view.question}`),
+    );
   root.append(element(doc, "p", "pprw-synthesis-answer", view.answer));
   if (view.coverage) {
     const metrics = element(doc, "div", "pprw-render-metrics");

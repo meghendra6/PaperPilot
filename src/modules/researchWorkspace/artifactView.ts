@@ -208,6 +208,7 @@ export interface ResearchWorkspaceGraphView {
 
 export interface ResearchWorkspaceSynthesisView {
   kind: "synthesis";
+  question?: string;
   answer: string;
   groups: Array<{
     title: string;
@@ -1452,8 +1453,10 @@ function synthesisView(
   const excludedSources = Array.isArray(coverage?.excludedSources)
     ? coverage.excludedSources.length
     : undefined;
+  const question = text(value.question, "").trim();
   return {
     kind: "synthesis",
+    ...(question ? { question } : {}),
     answer: value.answer.trim(),
     groups: [
       { title: "Claims", entries: synthesisEntries(value.claims) },
