@@ -1009,6 +1009,7 @@ Run these in Zotero 7 and 10, in light and dark themes, with the pane about
 - [ ] Relaunch from the library while the window is still opening; confirm the selection banner appears once the window is ready
 - [ ] Archive a project, then restore it from Archived projects
 - [ ] Force a partial Evidence Matrix; confirm Failed cells, paper titles in progress text, and Resume
+- [ ] Log out of the selected CLI and build an Evidence Matrix; confirm every cell says Failed, not Pending, and that the status and Results name the sign-in reason once without raw command output or local paths. Sign in and confirm Resume finishes the matrix
 - [ ] Open Critical Read from the window while Tools is closed; confirm the Workbench expands and the panel scrolls into view
 - [ ] Click New session with Critical Read progress in each history mode; confirm the prompt says whether the work moves to Past sessions or is lost
 - [ ] Add a discovery result to a collection; confirm the lanes keep their open state

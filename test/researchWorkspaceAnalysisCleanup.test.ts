@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as workspace from "../src/modules/ai/workspaceRun";
 import * as ownership from "../src/modules/researchWorkspace/persistence/projectWorkspaceCleanup";
 import * as automaticCleanup from "../src/modules/workspace/cleanup";
@@ -142,3 +145,111 @@ test("deferred failed launch acknowledgement retains ownership until its stop su
   assert.equal(stopped, 1);
   assert.equal(confirmed, 0);
 });
+
+const codexError = (message: string) =>
+  [
+    {
+      type: "thread.started",
+      thread_id: "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0000",
+    },
+    { type: "turn.started" },
+    { type: "error", message },
+    { type: "turn.failed", error: { message } },
+  ]
+    .map((event) => JSON.stringify(event))
+    .join("\n");
+const claudeAnswer = (text: string, isError: boolean) =>
+  [
+    { type: "system", subtype: "init" },
+    { type: "assistant", message: { content: [{ type: "text", text }] } },
+    { type: "result", is_error: isError, result: text },
+  ]
+    .map((event) => JSON.stringify(event))
+    .join("\n");
+
+for (const [name, mode, stdout, stderr, expected] of [
+  [
+    "a logged-out Codex CLI",
+    "codex_cli",
+    codexError(
+      "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header",
+    ),
+    "Reading prompt from stdin...\n",
+    "Codex CLI needs authentication. Sign in with the local CLI, then retry.",
+  ],
+  [
+    "a Codex usage limit",
+    "codex_cli",
+    codexError("You've hit your usage limit. Try again at 4:40 PM."),
+    "Reading prompt from stdin...\n",
+    "You've hit your usage limit. Try again at 4:40 PM.",
+  ],
+  [
+    "a logged-out Claude Code",
+    "claude_code",
+    claudeAnswer("Not logged in · Please run /login", true),
+    "",
+    "Claude Code needs authentication. Sign in with the local CLI, then retry.",
+  ],
+  [
+    "a Claude Code provider error",
+    "claude_code",
+    claudeAnswer("API Error: Connection error.", true),
+    "",
+    "API Error: Connection error.",
+  ],
+  [
+    "a crash after an unfinished answer",
+    "claude_code",
+    claudeAnswer("I'll read PROJECT_INDEX.md first.", false),
+    "panicked at /Users/someone/project/main.rs:12\n",
+    "Claude Code could not finish this run. Try again, or check the engine in Paper Pilot settings.",
+  ],
+] as const)
+  test(`${name} gives a reason without raw command output`, async (t) => {
+    const runtime = globalThis as { addon?: unknown; Zotero?: unknown };
+    const { addon, Zotero } = runtime;
+    const directory = mkdtempSync(join(tmpdir(), "paperpilot-failure-"));
+    t.after(() => {
+      Object.assign(runtime, { addon, Zotero });
+      rmSync(directory, { recursive: true });
+    });
+    runtime.addon = { data: {} };
+    runtime.Zotero = {
+      File: {
+        getContentsAsync: async (path: string) => readFileSync(path, "utf8"),
+      },
+    };
+    const file = (path: string, contents: string) => {
+      writeFileSync(join(directory, path), contents);
+      return join(directory, path);
+    };
+    t.mock.method(
+      automaticCleanup,
+      "cleanupWorkspaceIfEnabled",
+      async () => true,
+    );
+    t.mock.method(workspace, "startWorkspaceTextRun", async () => ({
+      ok: true,
+      workspacePath: directory,
+      promptPreview: "",
+      outputPath: file("output", stdout),
+      stderrPath: file("stderr", stderr),
+      exitCodePath: file("exit", "1\n"),
+      pidPath: join(directory, "pid"),
+    }));
+    await assert.rejects(
+      runResearchWorkspaceAnalysis({
+        itemID: 94,
+        itemTitle: "Paper",
+        purpose: "matrix",
+        prompt: "Question",
+        executionSettings: {
+          mode,
+          model: "synthetic",
+          responseLanguage: "English",
+        },
+      }),
+      { name: "WorkspaceAnalysisRunError", message: expected },
+    );
+  });

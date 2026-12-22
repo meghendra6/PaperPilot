@@ -142,7 +142,7 @@ class ResearchWorkspaceService {
       }
     }
     throw new Error(
-      `${purpose} failed structured-output validation: ${lastError}`,
+      `The model returned an answer in the wrong form twice: ${lastError}`,
     );
   }
   async verifyEvidence<T extends object>(

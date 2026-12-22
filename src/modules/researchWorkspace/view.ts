@@ -378,7 +378,7 @@ function renderOutput(
   _fallbackAttachmentID: number,
   generation: symbol,
   artifactType?: ResearchWorkspaceArtifactType,
-  failedSourceIDs?: readonly string[],
+  failedSources?: ReadonlyMap<string, string>,
 ) {
   if (!isCurrent(root, generation)) return;
   const panel = root.querySelector<HTMLElement>(".pprw-result");
@@ -395,7 +395,7 @@ function renderOutput(
           (paper) => paper?.sourceID === sourceID,
         )?.title;
       },
-      failedSourceIDs,
+      failedSources,
       responseLanguage: String(getPref("responseLanguage") || "English"),
       onCopyText: (text) => copyTextToClipboard(text, root.ownerDocument),
       // Opening evidence keeps the run status and Resume of the last
@@ -928,7 +928,12 @@ export async function renderResearchWorkspaceView(
           paper.attachmentID,
           generation,
           undefined,
-          outcome?.failedUnits.map((unit) => unit.unitID),
+          new Map(
+            outcome?.failedUnits.map((unit) => [
+              unit.unitID,
+              unit.message ?? "",
+            ]),
+          ),
         );
         return outcome ? summarizeRunOutcome(matrixTitle, outcome) : undefined;
       },

@@ -7,8 +7,10 @@ import {
   createResearchWorkspaceClaimLedgerMarkdown,
   createResearchWorkspaceArtifactView,
   createResearchWorkspacePublicPayload,
+  renderResearchWorkspaceArtifactEnvelope,
   renderResearchWorkspaceArtifactValue,
 } from "../src/modules/researchWorkspace/artifactRenderer";
+import type { ResearchWorkspaceArtifact } from "../src/modules/researchWorkspace/persistence/contracts";
 
 class FakeClassList {
   constructor(private readonly owner: FakeElement) {}
@@ -1078,8 +1080,15 @@ test("Evidence Matrix rows of failed papers say Failed instead of Pending", () =
   const rendered = renderResearchWorkspaceArtifactValue(
     new FakeDocument() as unknown as Document,
     payload,
-    { artifactType: "evidence-matrix", failedSourceIDs: ["SOURCE-FAILED"] },
+    {
+      artifactType: "evidence-matrix",
+      failedSources: new Map([["SOURCE-FAILED", "Run `codex login`."]]),
+    },
   ) as unknown as FakeElement;
+  assert.match(
+    renderedText(rendered),
+    /Failed: “Failed paper”\. Reason: Run `codex login`\./,
+  );
   const rows = withClass(rendered, "pprw-render-badge").map(
     (badge) => badge.textContent,
   );
@@ -1100,6 +1109,56 @@ test("Evidence Matrix rows of failed papers say Failed instead of Pending", () =
     ),
     ["Pending", "Pending"],
   );
+});
+
+test("Results name the reason when every paper of a matrix failed", () => {
+  const sourceIDs = ["P1", "P2", "P3"];
+  const reason =
+    "Codex CLI needs authentication. Sign in with the local CLI, then retry.";
+  // Without a finished paper the saved matrix has papers but no rows.
+  const envelope = renderResearchWorkspaceArtifactEnvelope(
+    new FakeDocument() as unknown as Document,
+    {
+      type: "evidence-matrix",
+      sourceIDs,
+      lineage: {
+        operation: "evidence-matrix",
+        operationVersion: "evidence-matrix-v1",
+        providerMode: "codex_cli",
+      },
+      checkpoint: {
+        completedUnits: [],
+        failedUnits: sourceIDs.map((unitID) => ({
+          unitID,
+          message:
+            unitID === "P3" ? '{"type":"error","path":"secret"}' : reason,
+        })),
+        pendingUnits: [],
+      },
+      payload: {
+        matrix: {
+          columns: [{ id: "method", label: "Method" }],
+          papers: sourceIDs.map((paperKey) => ({
+            paperKey,
+            title: `Title ${paperKey}`,
+          })),
+          rows: [],
+          cells: [],
+        },
+      },
+    } as unknown as ResearchWorkspaceArtifact,
+  ) as unknown as FakeElement;
+  const visible = renderedText(envelope);
+  assert(visible.includes(`Failed: “Title P1”, “Title P2”. Reason: ${reason}`));
+  assert.match(visible, /Failed: “Title P3”\. Reason: The engine gave no/);
+  assert.doesNotMatch(visible, /secret/);
+  assert.deepEqual(
+    withClass(envelope, "pprw-render-badge--error").map(
+      (badge) => badge.textContent,
+    ),
+    ["Failed", "Failed", "Failed"],
+  );
+  assert.equal(withClass(envelope, "pprw-render-badge--warning").length, 0);
 });
 
 test("an Evidence Matrix without finished rows lists every paper and no fake coverage", () => {

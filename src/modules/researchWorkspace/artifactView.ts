@@ -446,8 +446,8 @@ export interface ResearchWorkspaceArtifactRendererOptions {
   responseLanguage?: string;
   onOpenEvidence?: (reference: UnknownRecord) => void | Promise<void>;
   onCopyText?: (value: string) => void | Promise<void>;
-  /** Source IDs whose unit failed in the run that produced this payload. */
-  failedSourceIDs?: readonly string[];
+  /** The reason for each source whose unit failed in the run. */
+  failedSources?: ReadonlyMap<string, string>;
   /** A short paper title for a source ID, to tell evidence chips apart. */
   sourceTitle?: (sourceID: string) => string | undefined;
 }

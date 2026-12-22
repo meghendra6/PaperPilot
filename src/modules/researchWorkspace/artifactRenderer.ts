@@ -26,6 +26,7 @@ import {
 import { getResearchWorkspaceCapabilityForOperation } from "./capabilityRegistry";
 import { metric as createMetric, element } from "./dom";
 import type { ResearchWorkspaceArtifact } from "./persistence/contracts";
+import { describeFailures } from "./runOutcome";
 export * from "./artifactView";
 function percentage(value: number | undefined) {
   return value === undefined ? "—" : `${Math.round(value * 100)}%`;
@@ -1127,6 +1128,19 @@ function renderMatrix(
       ),
     );
   }
+  const failed = options.failedSources ?? new Map<string, string>();
+  for (const failure of describeFailures(
+    view.rows
+      .filter((row) => failed.has(row.sourceID))
+      .map((row) => ({
+        label: row.title,
+        message: failed.get(row.sourceID),
+      })),
+  )) {
+    root.append(
+      element(doc, "p", "pprw-render-note pprw-render-note--warning", failure),
+    );
+  }
   const scroller = element(doc, "div", "pprw-matrix-scroll");
   const table = element(doc, "table", "pprw-matrix-table");
   table.append(element(doc, "caption", "", "Evidence Matrix"));
@@ -1139,7 +1153,6 @@ function renderMatrix(
   head.append(headRow);
   table.append(head);
   const body = element(doc, "tbody");
-  const failed = new Set(options.failedSourceIDs ?? []);
   for (const row of view.rows) {
     const tableRow = element(doc, "tr");
     const paperCell = element(doc, "th", "pprw-matrix-paper", row.title);
@@ -1164,7 +1177,7 @@ function renderMatrix(
     for (const column of view.columns) {
       const cell = cells.get(column.id);
       const tableCell = element(doc, "td");
-      if (!cell) {
+      if (!cell || cell.status === "pending") {
         // A failed unit is not pending work; Resume retries it.
         tableCell.append(
           rowFailed
@@ -2175,8 +2188,11 @@ export function renderResearchWorkspaceArtifactEnvelope(
       {
         ...options,
         artifactType: artifact.type,
-        failedSourceIDs: artifact.checkpoint?.failedUnits.map(
-          (unit) => unit.unitID,
+        failedSources: new Map(
+          artifact.checkpoint?.failedUnits.map((unit) => [
+            unit.unitID,
+            unit.message,
+          ]),
         ),
       },
     ),

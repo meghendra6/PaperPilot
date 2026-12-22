@@ -38,6 +38,46 @@ test("a run with failed units is reported as partial with paper titles", () => {
   assert.doesNotMatch(summary.message, /zotero:1:B/);
 });
 
+test("the summary names every distinct reason once", () => {
+  const login =
+    "Claude Code needs authentication. Sign in with the local CLI, then retry.";
+  const summarize = (messages: string[]) =>
+    summarizeRunOutcome(
+      "Evidence Matrix",
+      buildRunOutcome({
+        checkpoint: {
+          completedUnits: [],
+          failedUnits: messages.map((message, index) => ({
+            unitID: String(index),
+            message,
+          })),
+          pendingUnits: [],
+        },
+        total: messages.length,
+        labelFor: (unitID) => `Paper ${unitID}`,
+      }),
+    ).message;
+  assert.equal(
+    summarize([login, login]),
+    `Evidence Matrix partial · 2 of 2 failed. No paper finished. Failed: “Paper 0”, “Paper 1”. Reason: ${login} Resume retries only the papers that did not finish.`,
+  );
+  const mixed = summarize([
+    login,
+    "Workspace run timed out",
+    '{"type":"turn.failed","error":{"message":"raw"}}',
+    "Another reason.\nraw second line",
+    `${"long ".repeat(200)}`,
+  ]);
+  assert.match(mixed, /“Paper 1”\. Reason: Workspace run timed out\./);
+  assert.match(mixed, /“Paper 2”\. Reason: The engine gave no readable reason/);
+  assert.match(mixed, /Results lists 2 more reasons\./);
+  assert.doesNotMatch(mixed, /raw/);
+  assert.match(
+    summarize(["Another reason.\nraw second line", "long ".repeat(200)]),
+    /Reason: Another reason\. Failed: “Paper 1”\. Reason: (?:long ){47}long… Resume/,
+  );
+});
+
 test("a fully completed run is a plain success", () => {
   const summary = summarizeRunOutcome(
     "Quick Compare",
