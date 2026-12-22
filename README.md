@@ -159,8 +159,9 @@ Choose **Find verified prior work** and optionally describe a research concern. 
 - **Verified main-conference papers** — high-confidence, paper-level official evidence for an observed main track at a leading venue
 - **Other peer-reviewed work** — journals, workshops, Findings, other tracks, or published records whose main-track status is not established
 - **Frontier / novelty radar** — recent preprints and submissions useful for checking current direction or possible idea overlap
+- **Publication not verified** — papers that a scholarly index lists, but whose claimed publication could not be confirmed. This list appears only when it has papers. The venue is marked as a claim and is not saved to Zotero
 
-Paper Pilot searches standardized scholarly sources, stages reproducible discovery artifacts for the local agent, and live-checks qualifying official evidence. The venue model is open-world: ACL, EMNLP, CVPR, NeurIPS, ICLR, ISCA, MICRO, HPCA, ASPLOS, USENIX venues, and relevant venues in other fields are judged from evidence rather than selected from a fixed allowlist. You can open official evidence or public reviews, request a review insight, add a paper to a collection with its evidence metadata, and save the complete three-lane result to a Zotero note.
+Paper Pilot searches standardized scholarly sources, stages reproducible discovery artifacts for the local agent, and live-checks qualifying official evidence. The venue model is open-world: ACL, EMNLP, CVPR, NeurIPS, ICLR, ISCA, MICRO, HPCA, ASPLOS, USENIX venues, and relevant venues in other fields are judged from evidence rather than selected from a fixed allowlist. You can open official evidence or public reviews, request a review insight, add a paper to a collection with its evidence metadata, and save the complete result to a Zotero note.
 
 ### Critical Read
 

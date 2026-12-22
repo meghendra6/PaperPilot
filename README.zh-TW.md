@@ -150,13 +150,14 @@ PDF 旁的獨立視窗會顯示解釋，其中可包含排版後的公式與示�
 
 ### 4. 代理主導的驗證型先行研究探索
 
-點選 **Find verified prior work**，只在需要時填寫研究問題。探索功能需要開啟 **Allow web search when needed** 的 Codex CLI；其他設定下入口會保持停用並顯示原因。當前代理會自行推斷主要領域、相鄰領域、頂級會議和查詢組合，使用者無需選擇會議。結果分為三個分區：
+點選 **Find verified prior work**，只在需要時填寫研究問題。探索功能需要開啟 **Allow web search when needed** 的 Codex CLI；其他設定下入口會保持停用並顯示原因。當前代理會自行推斷主要領域、相鄰領域、頂級會議和查詢組合，使用者無需選擇會議。結果分為以下分區：
 
 - **Verified main-conference papers** — 以論文級官方來源高信心確認屬於領先會議 main track 的論文
 - **Other peer-reviewed work** — 期刊、workshop、Findings、其他 track，或 main-track 狀態未確定的已發表工作
 - **Frontier / novelty radar** — 用於快速檢查最新趨勢或想法重合的近期 preprint 與 submission
+- **Publication not verified** — 學術索引中有紀錄、但代理聲稱的發表情況無法確認的論文。只有存在此類論文時才顯示。會議或期刊名稱會標明僅為聲稱，且不會儲存到 Zotero
 
-搜尋採用標準化學術來源和可重現的工作區產物，但會議判斷是開放式的，並非固定 allowlist。ACL、EMNLP、CVPR、NeurIPS、ICLR、ISCA、MICRO、HPCA、ASPLOS、USENIX 系列以及其他領域的適當會議，都可由代理依證據選擇。你可以開啟官方證據和公開評審、請求 review insight、連同證據後設資料加入 collection，或將完整三分區結果儲存為 Zotero note。
+搜尋採用標準化學術來源和可重現的工作區產物，但會議判斷是開放式的，並非固定 allowlist。ACL、EMNLP、CVPR、NeurIPS、ICLR、ISCA、MICRO、HPCA、ASPLOS、USENIX 系列以及其他領域的適當會議，都可由代理依證據選擇。你可以開啟官方證據和公開評審、請求 review insight、連同證據後設資料加入 collection，或將完整結果儲存為 Zotero note。
 
 ### Critical Read
 

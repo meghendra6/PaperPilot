@@ -589,7 +589,7 @@ export function registerPaperPilotPaneSection() {
             <html:button id="chat-related-recommend" class="pp-btn pp-btn--secondary">Find verified prior work</html:button>
             <div id="chat-related-availability" class="pp-related-availability" role="note" style="display: none;"></div>
             <html:button id="chat-related-save" class="pp-btn pp-btn--ghost" disabled="true" title="Save the verified prior-work results as a child note of this paper">Save prior-work note</html:button>
-            <div class="pp-related-disclosure">Paper Pilot infers the field and leading venues, then verifies main-track acceptance from official paper-level sources. Workshops and preprints stay in separate lanes.</div>
+            <div class="pp-related-disclosure">Paper Pilot infers the field and leading venues, then verifies main-track acceptance from official paper-level sources. Workshops, preprints, and papers whose publication could not be verified stay in separate lanes.</div>
             <div id="chat-related-status" class="pp-status-text" role="status" aria-live="polite" style="display: none;"></div>
             <div id="chat-related-groups" style="display: none;"></div>
             <div id="chat-related-review" class="pp-related-review"></div>

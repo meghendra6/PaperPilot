@@ -24,6 +24,7 @@ import {
   startCriticalRead,
 } from "../src/modules/criticalRead/workflow";
 import { buildCriticalReadNoteHtml } from "../src/modules/note/criticalReadNote";
+import { verifiedDiscovery } from "./helpers/discoveryResult";
 
 const output = {
   summary: "Evidence-grounded synthesis.",
@@ -735,7 +736,7 @@ test("a reader can finish a Critical Read without a prior-work search, on the re
   assert.equal(reopened.steps[6].status, "locked");
   const searched = completeCriticalReadStep({
     state: markCriticalReadStepRunning(reopened),
-    discovery: { schemaVersion: 1 } as never,
+    discovery: verifiedDiscovery([["Found Paper", "verified_main"]]),
   });
   assert.equal(searched.currentStep, 7);
   assert.ok(searched.steps[2].discovery);
@@ -767,7 +768,7 @@ test("a failed prior-work search is recorded as tried, a cancelled one is not", 
   const found = failCriticalReadPriorWorkSearch(
     completeCriticalReadStep({
       state: searching,
-      discovery: { schemaVersion: 1 } as never,
+      discovery: verifiedDiscovery([["Found Paper", "verified_main"]]),
     }),
     "The result could not be shown.",
   );
@@ -859,5 +860,87 @@ test("the report and its saved note state missing prior work in every response l
       });
       assert.ok(note.includes(statement));
     }
+  }
+});
+
+test("a search that found only papers with unverified publication leaves the prior-work gap", () => {
+  const finish = (papers: Parameters<typeof verifiedDiscovery>[0]) =>
+    finishAfterPriorWork(
+      completeCriticalReadStep({
+        state: markCriticalReadStepRunning(atPriorWorkStep()),
+        discovery: verifiedDiscovery(papers),
+      }),
+    );
+  const claimedOnly = finish([["Claimed Paper", "unverified"]]);
+  assert.equal(claimedOnly.steps[2].status, "complete");
+  assert.equal("priorWorkGap" in claimedOnly.steps[2], false);
+  assert.equal(getCriticalReadPriorWorkGap(claimedOnly), "no_verified_result");
+
+  for (const [responseLanguage, statement, label, peerReviewed] of [
+    [
+      "English",
+      "A prior-work search was tried but gave no verified result.",
+      "Publication not verified",
+      "Other peer-reviewed work",
+    ],
+    [
+      "Korean",
+      "선행 연구 검색을 시도했지만 검증된 결과를 얻지 못했습니다.",
+      "출판 상태 미검증",
+      "기타 동료 심사 연구",
+    ],
+    [
+      "Chinese",
+      "已尝试搜索先前研究，但未得到已验证的结果。",
+      "出版状态未验证",
+      "其他同行评审研究",
+    ],
+  ]) {
+    const [preface, ...sections] = buildCriticalReadReportMarkdown({
+      paperTitle: "Paper",
+      state: claimedOnly,
+      responseLanguage,
+    }).split(/^## /m);
+    assert.ok(preface.includes(`**${statement}**`), preface);
+    assert.ok(sections[2].includes(statement), sections[2]);
+    assert.ok(sections[2].includes(`- ${label}: 1`), sections[2]);
+    assert.ok(sections[2].includes(`[${label}] Claimed Paper`), sections[2]);
+    assert.ok(sections[2].includes(`- ${peerReviewed}: 0`), sections[2]);
+    for (const index of [3, 4, 5, 6])
+      assert.ok(sections[index].includes(`- ${statement}`), sections[index]);
+  }
+
+  for (const stepID of [4, 5, 6, 7] as const) {
+    const prompt = buildCriticalReadStepPrompt({ state: claimedOnly, stepID });
+    assert.match(
+      prompt,
+      /^A prior-work search was tried in this Critical Read but gave no verified result\./m,
+    );
+    assert.match(prompt, /"otherPeerReviewed":\[\]/);
+    assert.match(
+      prompt,
+      /"publicationNotVerified":\[\{"title":"Claimed Paper","year":2026,"claimedVenueName":"Example Conference"/,
+    );
+    assert.ok(prompt.includes('"priorWork":"no_verified_result"'));
+  }
+
+  // One paper in another lane is enough: the search did give a result.
+  for (const found of [
+    "verified_main",
+    "verified_journal",
+    "preprint_only",
+  ] as const) {
+    const state = finish([
+      ["Claimed Paper", "unverified"],
+      ["Found Paper", found],
+    ]);
+    assert.equal(getCriticalReadPriorWorkGap(state), undefined, found);
+    const report = buildCriticalReadReportMarkdown({
+      paperTitle: "Paper",
+      state,
+    });
+    assert.doesNotMatch(report, /gave no verified result/);
+    assert.match(report, /\[Publication not verified\] Claimed Paper/);
+    assert.doesNotMatch(report, /\[Other peer-reviewed\] Claimed Paper/);
   }
 });

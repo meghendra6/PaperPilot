@@ -253,6 +253,7 @@ const translations: Record<string, readonly [string, string]> = {
   "Verified main": ["검증된 주요 학회 논문", "已验证的主会论文"],
   "Other peer-reviewed": ["기타 동료 심사 연구", "其他同行评审研究"],
   "Novelty radar": ["새로운 연구 동향", "新颖性动态"],
+  "Publication not verified": ["출판 상태 미검증", "出版状态未验证"],
   Limitation: ["한계", "局限"],
   "Reviewer perspective (public sources)": [
     "심사자 관점 (공개 자료)",

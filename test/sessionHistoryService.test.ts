@@ -43,6 +43,8 @@ import {
 } from "../src/modules/criticalRead/workflow";
 import { buildCriticalReadReportMarkdown } from "../src/modules/criticalRead/report";
 import type { CriticalReadState } from "../src/modules/criticalRead/types";
+import { discoveryResultToRecommendationGroups } from "../src/modules/relatedRecommendations";
+import { verifiedDiscovery } from "./helpers/discoveryResult";
 
 class MemoryFileOps implements SessionHistoryFileOps {
   files = new Map<string, string>();
@@ -2951,6 +2953,86 @@ test("snapshot migration keeps empty verified lanes so lane messaging survives r
   } finally {
     globals.restore();
     sessionStore.reset(509);
+  }
+});
+
+test("a restored session keeps unverified publications out of the peer-reviewed lane", async () => {
+  const { globals, service } = createService({
+    saveDocumentSessions: true,
+    privacyStoreLocalHistory: true,
+    privacySavePromptsOnly: false,
+    privacySaveResponses: true,
+  });
+  const itemID = 511;
+  const { criticalReadStates, relatedRecommendationStates } = globals.data;
+  const reopen = async (discovery: ReturnType<typeof verifiedDiscovery>) => {
+    const { sessionId } = sessionStore.getOrCreate(
+      itemID,
+      "codex_cli",
+      "Saved paper",
+    );
+    relatedRecommendationStates.set(itemID, {
+      sessionID: sessionId,
+      running: false,
+      status: "Found papers",
+      groups: discoveryResultToRecommendationGroups(discovery),
+      discovery,
+    });
+    const initial = startCriticalRead(buildInitialCriticalReadState());
+    criticalReadStates.set(itemID, {
+      ...completeCriticalReadStep({
+        state: markCriticalReadStepRunning({ ...initial, currentStep: 3 }),
+        discovery,
+      }),
+      itemID,
+      sessionID: sessionId,
+    });
+    await service.persistActiveSession({ itemID, paperTitle: "Saved paper" });
+    relatedRecommendationStates.clear();
+    criticalReadStates.clear();
+    await service.openSavedSession({ itemID, sessionId });
+    return {
+      lanes: relatedRecommendationStates
+        .get(itemID)
+        .groups.map((group: { category: string; papers: unknown[] }) => [
+          group.category,
+          group.papers.length,
+        ]),
+      criticalRead: criticalReadStates.get(itemID) as CriticalReadState,
+    };
+  };
+  try {
+    const claimedOnly = await reopen(
+      verifiedDiscovery([["Claimed Paper", "unverified"]]),
+    );
+    assert.deepEqual(claimedOnly.lanes, [
+      ["Verified main-conference papers", 0],
+      ["Other peer-reviewed work", 0],
+      ["Frontier / novelty radar", 0],
+      ["Publication not verified", 1],
+    ]);
+    assert.equal(claimedOnly.criticalRead.steps[2].status, "complete");
+    assert.equal(
+      getCriticalReadPriorWorkGap(claimedOnly.criticalRead),
+      "no_verified_result",
+    );
+
+    const mixed = await reopen(
+      verifiedDiscovery([
+        ["Claimed Paper", "unverified"],
+        ["Journal Paper", "verified_journal"],
+      ]),
+    );
+    assert.deepEqual(mixed.lanes, [
+      ["Verified main-conference papers", 0],
+      ["Other peer-reviewed work", 1],
+      ["Frontier / novelty radar", 0],
+      ["Publication not verified", 1],
+    ]);
+    assert.equal(getCriticalReadPriorWorkGap(mixed.criticalRead), undefined);
+  } finally {
+    globals.restore();
+    sessionStore.reset(itemID);
   }
 });
 

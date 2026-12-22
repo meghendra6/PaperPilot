@@ -7,6 +7,10 @@ import {
   localizeCriticalReadStatus,
 } from "../criticalRead/localization";
 import { buildCriticalReadReportMarkdown } from "../criticalRead/report";
+import {
+  getDiscoveryDisplayLanes,
+  type DiscoveryDisplayLane,
+} from "../discovery/lanes";
 import type {
   CriticalReadState,
   CriticalReadStepID,
@@ -372,22 +376,26 @@ function renderCompletedStep(params: {
   }
   if (step.discovery) {
     const external = appendBlock(doc, details, "external", t("Discovery map"));
+    const lanes = getDiscoveryDisplayLanes(step.discovery);
+    const count = (id: DiscoveryDisplayLane["id"]) =>
+      lanes.find((lane) => lane.id === id)?.papers.length ?? 0;
+    const unverified = count("publicationNotVerified");
     const discovery = doc.createElement("p");
-    discovery.textContent = t(
+    discovery.textContent = `${t(
       "Discovery: {main} verified main · {other} other peer-reviewed · {novelty} novelty signals",
       {
-        main: step.discovery.verifiedMain.length,
-        other: step.discovery.otherPeerReviewed.length,
-        novelty: step.discovery.noveltyRadar.length,
+        main: count("verifiedMain"),
+        other: count("otherPeerReviewed"),
+        novelty: count("noveltyRadar"),
       },
-    );
+    )}${unverified ? ` · ${unverified} publication not verified` : ""}`;
     external.appendChild(discovery);
   }
   if (gap && step.id === 3) {
     const external = appendBlock(doc, details, "external", t("Prior work"));
     for (const text of [
       `${gap.statement} ${gap.consequence}`,
-      "To search later, choose Revise from here when Codex CLI with web search is available.",
+      `To search ${step.discovery ? "again" : "later"}, choose Revise from here when Codex CLI with web search is available.`,
     ]) {
       const line = doc.createElement("p");
       line.textContent = text;

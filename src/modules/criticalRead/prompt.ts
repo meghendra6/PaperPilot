@@ -5,6 +5,11 @@ import type {
   CriticalReadState,
   CriticalReadStepID,
 } from "./types";
+import {
+  getDiscoveryDisplayLanes,
+  isPublicationUnverified,
+} from "../discovery/lanes";
+import type { DiscoveredPaper } from "../discovery/types";
 import { getCriticalReadPriorWorkGap } from "./workflow";
 
 function boundedSourceData(value: unknown, depth = 0): unknown {
@@ -40,11 +45,12 @@ function boundedSourceData(value: unknown, depth = 0): unknown {
 function discoveryContext(step: CriticalReadState["steps"][number]) {
   const discovery = step.discovery;
   if (!discovery) return undefined;
-  const papers = (entries: typeof discovery.verifiedMain) =>
+  const papers = (entries: DiscoveredPaper[]) =>
     entries.slice(0, 12).map((paper) => ({
       title: paper.title,
       year: paper.year,
-      venueName: paper.venueName,
+      [isPublicationUnverified(paper) ? "claimedVenueName" : "venueName"]:
+        paper.venueName,
       publicationClass: paper.publicationClass,
       evidenceConfidence: paper.evidenceConfidence,
       relationship: paper.relationship,
@@ -54,9 +60,12 @@ function discoveryContext(step: CriticalReadState["steps"][number]) {
     }));
   return {
     plan: discovery.plan,
-    verifiedMain: papers(discovery.verifiedMain),
-    otherPeerReviewed: papers(discovery.otherPeerReviewed),
-    noveltyRadar: papers(discovery.noveltyRadar),
+    ...Object.fromEntries(
+      getDiscoveryDisplayLanes(discovery).map((lane) => [
+        lane.id,
+        papers(lane.papers),
+      ]),
+    ),
     limitations: discovery.limitations,
     parseWarnings: discovery.parseWarnings,
   };
@@ -76,7 +85,7 @@ function stepContext(state: CriticalReadState, stepID: number) {
       readerInput: boundedSourceData(step.readerInput),
       agentOutput: boundedSourceData(step.output),
       discovery: boundedSourceData(discoveryContext(step)),
-      priorWork: step.priorWorkGap,
+      priorWork: step.id === 3 ? getCriticalReadPriorWorkGap(state) : undefined,
     }));
   return JSON.stringify(completed);
 }

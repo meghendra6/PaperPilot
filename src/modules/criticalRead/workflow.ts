@@ -6,6 +6,7 @@ import type {
   CriticalReadStepState,
 } from "./types";
 import type { DiscoveredPaper, PublicReviewInsight } from "../discovery/types";
+import { hasVerifiedDiscoveryPaper } from "../discovery/lanes";
 import { areLikelySamePaper } from "../discovery/normalize";
 import type { RecommendedPaper } from "../relatedRecommendations";
 
@@ -110,10 +111,16 @@ export function getCriticalReadStep(
   return state.steps.find((step) => step.id === stepID);
 }
 
-/** Why a completed Step 3 has no verified prior work, if the reader chose so. */
-export function getCriticalReadPriorWorkGap(state: CriticalReadState) {
+/** Why a completed Step 3 has no verified prior work, if so. */
+export function getCriticalReadPriorWorkGap(
+  state: CriticalReadState,
+): CriticalReadPriorWorkGap | undefined {
   const step = getCriticalReadStep(state, 3);
-  return step?.status === "complete" ? step.priorWorkGap : undefined;
+  if (step?.status !== "complete") return undefined;
+  if (!step.discovery) return step.priorWorkGap;
+  return hasVerifiedDiscoveryPaper(step.discovery)
+    ? undefined
+    : "no_verified_result";
 }
 
 export function canRunCriticalReadStep(

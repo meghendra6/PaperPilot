@@ -152,11 +152,12 @@ PDF 옆의 별도 해설 창에서는 수식과 그림을 함께 볼 수 있습�
 
 ### 4. 에이전트 주도 검증형 선행연구 탐색
 
-**Find verified prior work**를 누르고 필요할 때만 연구 문제의식을 적습니다. 탐색에는 **Allow web search when needed**를 켠 Codex CLI가 필요합니다. 다른 설정에서는 진입 버튼이 비활성화되고 이유를 표시합니다. 활성 에이전트가 관련 분야, 인접 분야, 1티어 학회, 검색 쿼리를 스스로 판단하므로 사용자가 학회 목록을 고를 필요가 없습니다. 결과는 다음 세 레인으로 구분됩니다.
+**Find verified prior work**를 누르고 필요할 때만 연구 문제의식을 적습니다. 탐색에는 **Allow web search when needed**를 켠 Codex CLI가 필요합니다. 다른 설정에서는 진입 버튼이 비활성화되고 이유를 표시합니다. 활성 에이전트가 관련 분야, 인접 분야, 1티어 학회, 검색 쿼리를 스스로 판단하므로 사용자가 학회 목록을 고를 필요가 없습니다. 결과는 다음 레인으로 구분됩니다.
 
 - **Verified main-conference papers** — 1티어 학회 main track임을 논문 단위 공식 출처로 높은 신뢰도로 확인한 논문
 - **Other peer-reviewed work** — 저널, workshop, Findings, 기타 track 또는 main 여부가 확정되지 않은 출판 논문
 - **Frontier / novelty radar** — 최신 동향이나 아이디어 중복 가능성을 빠르게 확인하기 위한 최근 preprint와 submission
+- **Publication not verified** — 학술 색인에는 있지만 에이전트가 주장한 출판 여부를 확인하지 못한 논문. 해당 논문이 있을 때만 표시합니다. 학회·저널 이름은 주장일 뿐이라고 표시하며 Zotero에 저장하지 않습니다
 
 검색은 정형화된 학술 소스와 재현 가능한 워크스페이스 아티팩트를 사용하지만, 학회 판단은 폐쇄형 allowlist가 아니라 open-world 방식입니다. ACL, EMNLP, CVPR, NeurIPS, ICLR, ISCA, MICRO, HPCA, ASPLOS, USENIX 계열뿐 아니라 다른 분야의 적절한 학회도 근거에 따라 선택할 수 있습니다. 공식 근거와 공개 리뷰를 열고, review insight를 요청하고, 근거 메타데이터와 함께 컬렉션에 추가하거나 전체 결과를 Zotero note로 저장할 수 있습니다.
 

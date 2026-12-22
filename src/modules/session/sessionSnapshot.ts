@@ -13,6 +13,7 @@ import { redactPersistenceFields } from "../workspace/redaction";
 import { buildSessionTitle } from "./sessionTitle";
 import { readingMessageText } from "./readingText";
 import type { PaperSession } from "./types";
+import { getDiscoveryDisplayLanes } from "../discovery/lanes";
 import { migrateDiscoveryResult } from "../discovery/parser";
 import {
   buildInitialCriticalReadState,
@@ -224,21 +225,9 @@ function migrateRecommendationState(value: unknown) {
       });
     },
   );
-  const byLane = discovery
-    ? [
-        {
-          category: "Verified main-conference papers",
-          lane: discovery.verifiedMain,
-        },
-        {
-          category: "Other peer-reviewed work",
-          lane: discovery.otherPeerReviewed,
-        },
-        { category: "Frontier / novelty radar", lane: discovery.noveltyRadar },
-      ]
-    : [];
-  const groups = byLane.flatMap(({ category, lane }) => {
-    const papers = lane.flatMap((candidate) => {
+  const byLane = discovery ? getDiscoveryDisplayLanes(discovery) : [];
+  const groups = byLane.map((lane) => {
+    const papers = lane.papers.flatMap((candidate) => {
       const matching = migratedPapers.filter(
         (paper) =>
           isPlainObject(paper) &&
@@ -261,7 +250,7 @@ function migrateRecommendationState(value: unknown) {
     });
     // Empty lanes stay present: the empty primary lane is how the UI states
     // that no paper met the verified main-conference criteria after restore.
-    return [{ category, papers }];
+    return { category: lane.label, papers };
   });
   return {
     ...cloneValue(value),
