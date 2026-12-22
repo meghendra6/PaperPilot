@@ -1,4 +1,5 @@
 import {
+  isDisqualified,
   parseDiscoveryResult,
   venueAliasesOverlap,
   venueAliasKeys,
@@ -7,6 +8,7 @@ import {
   areLikelySamePaper,
   discoveryRecordKey,
   discoveryRecordURL,
+  isPreprintRecordKey,
   normalizeDiscoveryTitle,
   stripSpelledOrdinalSequences,
 } from "./normalize";
@@ -15,7 +17,13 @@ import {
   fetchOpenReviewForumNotes,
   inspectOfficialEvidenceURL,
 } from "./providers/officialEvidence";
-import { openAlexProvider } from "./providers/scholarly";
+import {
+  crossrefProvider,
+  getCrossrefRecord,
+  getOpenAlexRecord,
+  openAlexProvider,
+} from "./providers/scholarly";
+import { marksTitleAsRetracted, parseRetractedTitle } from "./retraction";
 import {
   type DiscoveryFetch,
   withDiscoveryFetchTimeout,
@@ -44,9 +52,10 @@ const NON_MAIN_TRACKS = [
 ] as const;
 
 // Main-conference volumes: `-long`/`-short`, and `-main` (EMNLP 2020-2024,
-// ACL 2020, NAACL 2021, EACL, AACL, COLING, LREC-COLING).
+// ACL 2020, NAACL 2021, EACL, AACL, COLING, LREC-COLING). The patterns start at
+// the host, because anyone can write another paper's ID into a link's query.
 const ACL_ANTHOLOGY_MAIN_VOLUME =
-  /aclanthology\.org\/(?:\d{4}\.)?(?:acl|emnlp|naacl|eacl|aacl|coling|lrec)-(?:long|short|main)\./i;
+  /^https:\/\/(?:www\.)?aclanthology\.org\/(?:\d{4}\.)?(?:acl|emnlp|naacl|eacl|aacl|coling|lrec)-(?:long|short|main)\./i;
 const ACL_ANTHOLOGY_CONFERENCES = new Set([
   "acl",
   "naacl",
@@ -72,10 +81,12 @@ const LEGACY_ACL_ANTHOLOGY_EVENTS: Record<string, string> = {
 /** The conference series an ACL Anthology paper URL belongs to, if known. */
 function aclAnthologyEvent(url: string) {
   const modern = url.match(
-    /aclanthology\.org\/\d{4}\.(?:findings-)?([a-z]+)[-.]/i,
+    /^https:\/\/(?:www\.)?aclanthology\.org\/\d{4}\.(?:findings-)?([a-z]+)[-.]/i,
   );
   if (modern) return modern[1].toLowerCase();
-  const legacy = url.match(/aclanthology\.org\/([A-Z])\d{2}-\d/);
+  const legacy = url.match(
+    /^https:\/\/(?:www\.)?aclanthology\.org\/([A-Z])\d{2}-\d/,
+  );
   return legacy ? LEGACY_ACL_ANTHOLOGY_EVENTS[legacy[1]] : undefined;
 }
 
@@ -264,22 +275,26 @@ function statedTrack(inspection: EvidenceInspection) {
   return nonMainTrack(`${field} ${inspection.url}`);
 }
 
+/** One pattern per spelling of the title, tolerant of punctuation and spaces. */
+function titlePatterns(title: string) {
+  return titleVariants(title).map(
+    (variant) =>
+      `(?<![\\p{L}\\p{N}])${variant
+        .split(" ")
+        .map(escapeRegExp)
+        .join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])`,
+  );
+}
+
 /**
  * Blanks every copy of the title with spaces, so offsets into the page stay
  * valid while the title's own words can no longer look like a track.
  */
 function maskTitle(page: string, title: string) {
-  return titleVariants(title).reduce(
-    (text, variant) =>
-      text.replace(
-        new RegExp(
-          `(?<![\\p{L}\\p{N}])${variant
-            .split(" ")
-            .map(escapeRegExp)
-            .join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])`,
-          "giu",
-        ),
-        (match) => " ".repeat(match.length),
+  return titlePatterns(title).reduce(
+    (text, pattern) =>
+      text.replace(new RegExp(pattern, "giu"), (match) =>
+        " ".repeat(match.length),
       ),
     page,
   );
@@ -301,6 +316,29 @@ function titleMatches(page: string, title: string) {
   ];
 }
 
+/**
+ * Track labels that a program prints as part of the title. "(Demo)" states the
+ * track. A short part such as "Tutorial: ..." or "...: Workshop Overview" can
+ * also be a subtitle, so it only speaks against the main track.
+ */
+function titleTrackLabels(title: string) {
+  const isShort = (part: string) => part.trim().split(/\s+/).length <= 3;
+  const bracketed = [...title.matchAll(/[([]([^)\]]*)[)\]]/g)].map(
+    ([, part]) => part,
+  );
+  const parts = title.split(/\s*[:\u2014]\s*|\s+[\u2013-]\s+/);
+  return {
+    stated: bracketed.filter(isShort).map(nonMainTrack).find(Boolean),
+    possible:
+      parts.length > 1 &&
+      [parts[0], parts[parts.length - 1]]
+        .filter(isShort)
+        .some((part) =>
+          NON_MAIN_TRACKS.some(([pattern]) => part.search(pattern) === 0),
+        ),
+  };
+}
+
 function inferEntryBoundTrack(params: {
   page: string;
   entryContext: string;
@@ -318,9 +356,11 @@ function inferEntryBoundTrack(params: {
   const beforeTitle = page.slice(entryStart, index);
   const afterTitle = page
     .slice(index, entryStart + params.entryContext.length)
-    .split(/(?<!extended )\babstract\b/i)[0];
+    .split(ABSTRACT_HEADING)[0];
   const local = inferTrack(`${beforeTitle} ${afterTitle}`, url);
   if (local?.main === false) return local;
+  const titleLabels = titleTrackLabels(params.title);
+  if (titleLabels.stated) return titleLabels.stated;
 
   const explicitEntryTrack =
     /\b(?:track|category|program(?:me)? entry)\s*[:—-]\s*(?:main(?: conference)?|research|technical)(?: track| program(?:me)?)?\b/i.test(
@@ -352,6 +392,7 @@ function inferEntryBoundTrack(params: {
   if (
     nearestSession &&
     headerMain &&
+    !titleLabels.possible &&
     scoped?.main === true &&
     nearestScopeIndex >= 0 &&
     nearestSessionIndex > nearestScopeIndex &&
@@ -364,22 +405,57 @@ function inferEntryBoundTrack(params: {
   return undefined;
 }
 
-function inferDecision(page: string) {
+const RETRACTED = "Retracted or withdrawn";
+
+/** Whether the page that the agent cites for a paper marks it as retracted. */
+function isRetractedOnPage(
+  paper: DiscoveryResult["verifiedMain"][number],
+  inspection: EvidenceInspection,
+) {
+  const { pageTitle = "", searchableText, sourceFamily } = inspection;
+  if (
+    inspection.hasRetractionNotice &&
+    pageMatchesPaperTitle(pageTitle, paper.title)
+  ) {
+    return true;
+  }
+  // Any user can write in an OpenReview forum, but not in its title.
+  const page =
+    sourceFamily === "openreview"
+      ? pageTitle
+      : `${pageTitle} | ${searchableText}`;
+  return titlePatterns(paper.title).some((pattern) =>
+    marksTitleAsRetracted(page, pattern),
+  );
+}
+
+const ABSTRACT_HEADING = /(?<!extended )\babstract\b/i;
+
+function inferDecision(context: string, titleOffset: number) {
   // The identity window holds the paper's own title and abstract, where
   // "rejection" or "withdrawal" is often the subject (rejection sampling,
-  // learning to reject). Only an explicit status label or retraction notice
-  // counts as a negative decision.
+  // learning to reject, studies of retracted papers). Only an explicit status
+  // label or retraction notice counts as a negative decision. In the abstract
+  // only a sentence that starts with "This paper has been ..." is a notice.
+  const lead = context.slice(0, titleOffset);
+  const [entry] = context.slice(titleOffset).split(ABSTRACT_HEADING);
+  const beforeAbstract = lead + entry;
   if (
     /\b(?:decision|status)\s*[:\u2013\u2014-]\s*(?:reject(?:ed|ion)?|withdrawn?|retracted?)\b/i.test(
-      page,
+      beforeAbstract,
     ) ||
     /\b(?:this|the) (?:paper|article|work) (?:has been|was|is) (?:retracted|withdrawn)\b/i.test(
-      page,
+      beforeAbstract,
+    ) ||
+    /(?:^abstract\W*|[.!?] )this (?:paper|article|work) (?:has been|was|is) (?:retracted|withdrawn)\b/i.test(
+      context.slice(beforeAbstract.length),
     )
   ) {
     return { label: "Rejected or withdrawn", accepted: false };
   }
-  if (/\b(accept(?:ed|ance)?|published|archival proceedings)\b/i.test(page)) {
+  if (
+    /\b(accept(?:ed|ance)?|published|archival proceedings)\b/i.test(context)
+  ) {
     return { label: "Accepted or published", accepted: true };
   }
   return undefined;
@@ -388,6 +464,8 @@ function inferDecision(page: string) {
 export interface OpenReviewOfficialStatus {
   decision?: { label: string; accepted: boolean };
   track?: { label: string; main: boolean };
+  /** The venue ID says that the submission has no decision yet. */
+  pending: boolean;
   reviewsAvailable: boolean;
   officialVenueText: string;
   officialVenueFieldText: string;
@@ -714,6 +792,25 @@ function noteContentValue(note: unknown, key: string) {
   return undefined;
 }
 
+const SEPARATE_TRACK = "Separate track";
+
+/**
+ * A track beside the main one, named in the venue or in its ID, such as
+ * "NeurIPS.cc/2024/Datasets_and_Benchmarks_Track". It has posters of its own.
+ */
+function hasSeparateTrack(surface: string) {
+  const words = surface.replace(/_/g, " ");
+  return (
+    /\bdatasets? (?:and|&) benchmarks?\b/i.test(words) ||
+    /\btracks?\b/i.test(
+      words.replace(
+        /\b(?:main|research|technical)(?: conference)? track\b/gi,
+        " ",
+      ),
+    )
+  );
+}
+
 // Forum text is writable by any OpenReview user, so decision and track are
 // derived only from API notes whose invitation names OpenReview itself
 // controls, never from prose on the rendered page.
@@ -747,12 +844,15 @@ export function deriveOpenReviewOfficialStatus(
   const venueIDText = noteContentValue(submission, "venueid") || "";
   const venueText = [venueFieldText, venueIDText].filter(Boolean).join(" ");
   const rejected =
-    /reject|withdraw/i.test(decisionText) || /withdraw/i.test(venueText);
+    /reject|withdraw/i.test(decisionText) ||
+    /rejected|withdraw|retracted/i.test(venueText);
   const accepted = !rejected && /accept/i.test(decisionText);
   const trackSurface = `${decisionText} ${venueText}`;
-  const nonMain = NON_MAIN_TRACKS.find(([pattern]) =>
-    pattern.test(trackSurface),
-  );
+  const nonMain =
+    nonMainTrack(trackSurface) ||
+    (hasSeparateTrack(trackSurface)
+      ? { label: SEPARATE_TRACK, main: false }
+      : undefined);
   const trackLabel = trackSurface.match(
     /\b(oral|poster|spotlight|main(?: conference| track)?)\b/i,
   )?.[1];
@@ -765,11 +865,15 @@ export function deriveOpenReviewOfficialStatus(
     // A bare acceptance without an explicit main-program marker stays
     // track-unknown; only an official oral/poster/spotlight/main label may
     // claim the main track.
-    track: nonMain
-      ? { label: nonMain[1], main: false }
-      : accepted && trackLabel
-        ? { label: trackLabel, main: true }
-        : undefined,
+    track:
+      nonMain ||
+      (accepted && trackLabel ? { label: trackLabel, main: true } : undefined),
+    pending:
+      !rejected &&
+      !accepted &&
+      /\/(?:submission|submitted|under_review|decision_pending)$/i.test(
+        venueIDText,
+      ),
     reviewsAvailable: forumNotes.some((note) =>
       noteInvitations(note).some((invitation) =>
         /\/-\/official_review$/i.test(invitation),
@@ -997,6 +1101,24 @@ export function reconstructOfficialEvidence(
   const page = [inspection.pageTitle, inspection.searchableText]
     .filter(Boolean)
     .join(" ");
+  const source = {
+    sourceName:
+      inspection.sourceFamily === "generic-official-web"
+        ? `Official source (${inspection.hostname})`
+        : inspection.sourceFamily,
+    url: inspection.url,
+    observedTitle: paper.title,
+    checkedAt: inspection.checkedAt,
+  };
+  // A page can always speak against its paper: a wrong rejection hides one
+  // paper, but a missed one would present a retracted paper as published.
+  const rejection = (observedDecision: string): PublicationEvidence => ({
+    ...source,
+    type: inferEvidenceType(inspection) || "official_decision",
+    observedDecision,
+    supports: ["identity"],
+  });
+  if (isRetractedOnPage(paper, inspection)) return rejection(RETRACTED);
   let identity: ReturnType<typeof paperIdentityContext>;
   if (inspection.registrarIdentity) {
     if (!registrarIdentityConfirms(paper, inspection.registrarIdentity)) {
@@ -1015,13 +1137,27 @@ export function reconstructOfficialEvidence(
     ) {
       return undefined;
     }
+    // A year or DOI in the query is the link's own text, not the site's.
+    const [address] = inspection.url.split("?");
     identity = paperIdentityContext(
-      `${page} ${inspection.url}`,
+      `${page} ${address}`,
       paper,
-      `${inspection.pageTitle || ""} ${inspection.url}`,
+      `${inspection.pageTitle || ""} ${address}`,
     );
     if (!identity) return undefined;
   }
+  // identity is only absent on the registrar path, which is openreview-only,
+  // so the non-openreview branches below always see a resolved context.
+  const context = identity?.context ?? "";
+  const decision =
+    inspection.sourceFamily === "openreview"
+      ? options.openReviewStatus?.decision
+      : inferDecision(
+          context,
+          Math.min(identity?.index ?? 0, ENTRY_LEAD_CHARS),
+        );
+  if (inspection.sourceFamily !== "openreview" && decision?.accepted === false)
+    return rejection(decision.label);
   const statusClaims =
     inspection.sourceFamily === "openreview"
       ? options.openReviewStatus &&
@@ -1067,9 +1203,6 @@ export function reconstructOfficialEvidence(
     // decision surface and remains ambiguous.
     return undefined;
   }
-  // identity is only absent on the registrar path, which is openreview-only,
-  // so the non-openreview branches below always see a resolved context.
-  const context = identity?.context ?? "";
   const openReviewStatus =
     inspection.sourceFamily === "openreview"
       ? options.openReviewStatus
@@ -1086,10 +1219,6 @@ export function reconstructOfficialEvidence(
             title: paper.title,
             url: inspection.url,
           });
-  const decision =
-    inspection.sourceFamily === "openreview"
-      ? openReviewStatus?.decision
-      : inferDecision(context);
   const supports: PublicationEvidence["supports"] = ["identity"];
   if (
     decision?.accepted ||
@@ -1115,13 +1244,8 @@ export function reconstructOfficialEvidence(
     supports.push("reviews_available");
   }
   return {
+    ...source,
     type,
-    sourceName:
-      inspection.sourceFamily === "generic-official-web"
-        ? `Official source (${inspection.hostname})`
-        : inspection.sourceFamily,
-    url: inspection.url,
-    observedTitle: paper.title,
     observedVenue: venue,
     observedTrack: resolvedTrack?.label,
     observedDecision:
@@ -1129,7 +1253,6 @@ export function reconstructOfficialEvidence(
       (type === "official_program" && resolvedTrack?.main === true
         ? "Listed in official program"
         : undefined),
-    checkedAt: inspection.checkedAt,
     supports,
   };
 }
@@ -1159,45 +1282,263 @@ function sharedRecordURLs(
 const PREPRINT_SERVER =
   /\b(?:arxiv|biorxiv|medrxiv|ssrn|corr|preprints?|research square|zenodo)\b/i;
 
+/** Whether an index record and the agent's paper are the same work. */
+function isRecordOf(
+  paper: DiscoveryResult["verifiedMain"][number],
+  record: DiscoveryProviderCandidate,
+) {
+  const titles = [
+    record.title,
+    ...(record.subtitle ? [`${record.title}: ${record.subtitle}`] : []),
+  ];
+  // The DOI of a preprint names only one version of the paper.
+  const versions = [
+    paper,
+    ...(paper.doi && isPreprintRecordKey(paper.doi)
+      ? [{ ...paper, doi: undefined }]
+      : []),
+  ];
+  return versions.some((version) =>
+    titles.some((title) =>
+      areLikelySamePaper(version, { ...record, title, providerIDs: {} }),
+    ),
+  );
+}
+
+function indexRecords(
+  paper: DiscoveryResult["verifiedMain"][number],
+  candidates: DiscoveryProviderCandidate[],
+) {
+  return candidates.filter(
+    (candidate) =>
+      isRecordOf(paper, candidate) &&
+      (Boolean(paper.authors.length && candidate.authors.length) ||
+        Boolean(paper.doi && paper.doi === candidate.doi)),
+  );
+}
+
+function indexSource(
+  paper: DiscoveryResult["verifiedMain"][number],
+  record: DiscoveryProviderCandidate,
+) {
+  const recordKey =
+    record.doi && discoveryRecordKey(`https://doi.org/${record.doi}`);
+  const url =
+    (recordKey && discoveryRecordURL(recordKey)) ||
+    record.urls.at(-1) ||
+    paper.urls[0];
+  return (
+    url && {
+      type: "scholarly_index" as const,
+      sourceName: `Live scholarly provider: ${record.provider}`,
+      url,
+      observedTitle: paper.title,
+      checkedAt: new Date().toISOString(),
+    }
+  );
+}
+
+/** A record that marks the paper as retracted, or the notice of a retraction. */
+function indexRetraction(
+  paper: DiscoveryResult["verifiedMain"][number],
+  candidates: DiscoveryProviderCandidate[],
+): PublicationEvidence | undefined {
+  const record = candidates.find((candidate) => {
+    const marked = parseRetractedTitle(candidate.title);
+    if (!candidate.retracted && !marked) return false;
+    return isRecordOf(paper, {
+      ...candidate,
+      title: marked?.title ?? candidate.title,
+      // A notice has its own DOI and a later year.
+      ...(marked?.isNotice ? { year: paper.year, doi: paper.doi } : {}),
+    });
+  });
+  const source = record && indexSource(paper, record);
+  return source
+    ? { ...source, observedDecision: RETRACTED, supports: ["identity"] }
+    : undefined;
+}
+
 /**
  * What a bibliographic index says about a paper that no official page
  * confirmed. A matching record shows that the paper exists. It counts as
  * published only when the index names the claimed venue, and never as main.
+ * When no index that reports retractions answered, the paper may be retracted,
+ * so it does not count as published either.
  */
 function indexEvidence(
   paper: DiscoveryResult["verifiedMain"][number],
   candidates: DiscoveryProviderCandidate[],
+  retractionsChecked = true,
 ): PublicationEvidence | undefined {
-  const records = candidates.filter(
-    (candidate) =>
-      areLikelySamePaper(paper, { ...candidate, providerIDs: {} }) &&
-      (Boolean(paper.authors.length && candidate.authors.length) ||
-        Boolean(paper.doi && paper.doi === candidate.doi)),
-  );
+  const records = indexRecords(paper, candidates);
   const claimedVenue = new Set([
     ...venueAliasKeys(paper),
     ...venueAliasKeys(paper.leadingVenueAssessment),
   ]);
   const published = records.find(
     ({ venueName }) =>
+      retractionsChecked &&
       venueName &&
       !PREPRINT_SERVER.test(venueName) &&
       venueAliasesOverlap(claimedVenue, venueAliasKeys({ venueName })),
   );
   const record = published || records[0];
-  const recordKey =
-    record?.doi && discoveryRecordKey(`https://doi.org/${record.doi}`);
-  const url =
-    (recordKey && discoveryRecordURL(recordKey)) || record?.urls.at(-1);
-  if (!record || !url) return undefined;
+  const source = record && indexSource(paper, record);
+  if (!source) return undefined;
   return {
-    type: "scholarly_index",
-    sourceName: `Live scholarly provider: ${record.provider}`,
-    url,
-    observedTitle: paper.title,
+    ...source,
     observedVenue: published && paper.leadingVenueAssessment.venueName,
-    checkedAt: new Date().toISOString(),
     supports: published ? ["identity", "published"] : ["identity"],
+  };
+}
+
+// Crossref answers at most three requests at a time.
+const INDEX_WORKERS = 3;
+const INDEX_REQUEST_MS = 15_000;
+const INDEX_TOTAL_MS = 30_000;
+// A Crossref search takes several seconds. The rest of the time is for OpenAlex.
+const CROSSREF_SHARE = 2 / 3;
+
+/**
+ * Looks papers up in OpenAlex and Crossref during one run. All lookups share
+ * one time limit, and an index that stops answering is not asked again.
+ */
+function createIndexLookup(params: {
+  fetch?: DiscoveryFetch;
+  signal?: AbortSignal;
+  deadline: number;
+}) {
+  const started = Date.now();
+  const total = Math.min(params.deadline - started, INDEX_TOTAL_MS);
+  const deadlines = {
+    Crossref: started + total * CROSSREF_SHARE,
+    OpenAlex: started + total,
+  };
+  const stopped = new Set<string>();
+  const notices = new Set<string>();
+  const TIME_NOTICE =
+    "The check in bibliographic indexes took too long, so not all papers were checked. Search again later to check the rest.";
+
+  const ask = async (
+    index: keyof typeof deadlines,
+    request: (fetcher: DiscoveryFetch) => Promise<DiscoveryProviderCandidate[]>,
+  ) => {
+    if (stopped.has(index)) return undefined;
+    const isOver = () => Date.now() >= deadlines[index];
+    const endOfTime = () => {
+      // OpenAlex still has time after Crossref.
+      if (index === "OpenAlex") notices.add(TIME_NOTICE);
+      return undefined;
+    };
+    if (isOver()) return endOfTime();
+    try {
+      return await request(
+        withDiscoveryFetchTimeout(
+          params.fetch,
+          Math.min(INDEX_REQUEST_MS, deadlines[index] - Date.now()),
+          params.signal,
+        ),
+      );
+    } catch (error) {
+      if (params.signal?.aborted) throw error;
+      if (isOver()) return endOfTime();
+      // Asking again after a 429 or a timeout would only use up the daily limit
+      // or the time.
+      const { status } = error as { status?: number };
+      if (!status || status === 429) stopped.add(index);
+      notices.add(
+        `${index} ${status === 429 ? "accepts no more requests for now" : "did not answer every request"}, so not all papers were checked there. Search again later to check the rest.`,
+      );
+      return undefined;
+    }
+  };
+
+  return {
+    notices,
+    /**
+     * Adds records until one names the claimed venue and an index that reports
+     * retractions was asked. DOI lookups come first, because they are fast and
+     * free. OpenAlex allows few searches a day, so it is searched last.
+     */
+    async findRecords(
+      paper: DiscoveryResult["verifiedMain"][number],
+      known: DiscoveryProviderCandidate[],
+    ) {
+      // The record of a preprint does not report the retraction of the article.
+      const hasPublishedRecord = (records: DiscoveryProviderCandidate[]) =>
+        indexRecords(paper, records).some(
+          ({ retracted, venueName }) =>
+            retracted !== undefined &&
+            venueName &&
+            !PREPRINT_SERVER.test(venueName),
+        );
+      const title = paper.title.slice(0, 300);
+      let candidates = known;
+      let retractionsChecked = hasPublishedRecord(known);
+      const findDOI = () =>
+        [
+          paper.doi,
+          ...indexRecords(paper, candidates).flatMap((record) => [
+            record.doi,
+            ...record.urls.map(discoveryRecordKey),
+          ]),
+        ].find((key) => key?.startsWith("10.") && !isPreprintRecordKey(key));
+      const isSettled = () =>
+        Boolean(indexRetraction(paper, candidates)) ||
+        (retractionsChecked &&
+          indexEvidence(paper, candidates)?.supports.includes("published"));
+      const add = (
+        records: DiscoveryProviderCandidate[] | undefined,
+        isSearch: boolean,
+      ) => {
+        if (!records) return;
+        candidates = [...candidates, ...records];
+        retractionsChecked ||= isSearch || hasPublishedRecord(records);
+      };
+
+      const addByDOI = async (
+        index: keyof typeof deadlines,
+        doi: string | undefined,
+      ) => {
+        if (!doi || isSettled()) return;
+        const getRecord =
+          index === "OpenAlex" ? getOpenAlexRecord : getCrossrefRecord;
+        add(await ask(index, (get) => getRecord(doi, get)), false);
+      };
+
+      const doi = findDOI();
+      await addByDOI("OpenAlex", doi);
+      await addByDOI("Crossref", doi);
+      // A search cannot say more than the record of the paper's own DOI.
+      const hasOwnRecord =
+        Boolean(doi) && doi === paper.doi && hasPublishedRecord(candidates);
+      if (!hasOwnRecord && !isSettled()) {
+        const query = [title, ...paper.authors.slice(0, 2), paper.year];
+        add(
+          await ask("Crossref", (get) =>
+            crossrefProvider.search(query.join(" "), {
+              // Comments on a paper can rank above it and its retraction.
+              limit: 20,
+              fetch: get,
+            }),
+          ),
+          true,
+        );
+        // The two indexes often name a venue differently.
+        const found = findDOI();
+        if (found !== doi) await addByDOI("OpenAlex", found);
+      }
+      if (!hasPublishedRecord(candidates) && !isSettled()) {
+        add(
+          await ask("OpenAlex", (get) =>
+            openAlexProvider.search(title, { limit: 5, fetch: get }),
+          ),
+          true,
+        );
+      }
+      return { candidates, retractionsChecked };
+    },
   };
 }
 
@@ -1206,20 +1547,18 @@ const VERIFICATION_WORKERS = 4;
 async function mapWithWorkers<T, R>(
   items: T[],
   run: (item: T) => Promise<R>,
+  workers = VERIFICATION_WORKERS,
 ): Promise<R[]> {
   const results: R[] = [];
   let nextIndex = 0;
   await Promise.all(
-    Array.from(
-      { length: Math.min(VERIFICATION_WORKERS, items.length) },
-      async () => {
-        while (nextIndex < items.length) {
-          const index = nextIndex;
-          nextIndex += 1;
-          results[index] = await run(items[index]);
-        }
-      },
-    ),
+    Array.from({ length: Math.min(workers, items.length) }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await run(items[index]);
+      }
+    }),
   );
   return results;
 }
@@ -1454,85 +1793,83 @@ export async function verifyDiscoveryEvidenceLive(params: {
       publicationEvidence: isNovelty
         ? paper.publicationClass === "under_review_or_submission"
           ? [...reconstructed, ...providerEvidence]
-          : boundProviderURLs.length
-            ? providerEvidence.filter((entry) =>
-                boundProviderURLs.includes(entry.url),
-              )
-            : []
+          : [
+              ...reconstructed.filter(
+                (entry) => entry.observedDecision === RETRACTED,
+              ),
+              ...providerEvidence,
+            ]
         : reconstructed.length
           ? reconstructed
           : [],
     };
   });
 
-  // Many publishers block automated reading and most venues are not a known
-  // source, so a failed official check does not show that a paper is invented.
-  const lookUpTitle = async (title: string) => {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) return [];
-    try {
-      return await openAlexProvider.search(title.slice(0, 300), {
-        limit: 5,
-        fetch: withDiscoveryFetchTimeout(
-          params.fetch,
-          Math.min(15_000, remaining),
-          params.signal,
-        ),
-      });
-    } catch (error) {
-      if (params.signal?.aborted) throw error;
-      failures.push(
-        `OpenAlex could not be searched for “${title}”: ${error instanceof Error ? error.message : "unavailable"}`,
-      );
-      return [];
-    }
-  };
-  // An index can still list a submission under the venue that rejected it.
-  const rejectedIDs = new Set(
+  // OpenReview knows its own submissions best. An index can still list one under
+  // the venue that rejected it, or a workshop paper under the conference. Papers
+  // of a separate track do belong to the conference.
+  const contradictedIDs = new Set(
     allPapers
       .filter((paper) =>
-        paper.publicationEvidence.some(
-          ({ url }) =>
-            openReviewStatuses.get(url)?.decision?.accepted === false,
-        ),
+        paper.publicationEvidence.some(({ url }) => {
+          const status = openReviewStatuses.get(url);
+          return (
+            status?.decision?.accepted === false ||
+            (status?.track?.main === false &&
+              status.track.label !== SEPARATE_TRACK) ||
+            status?.pending
+          );
+        }),
       )
       .map((paper) => paper.candidateID),
   );
+  const indexes = createIndexLookup({
+    fetch: params.fetch,
+    signal: params.signal,
+    deadline,
+  });
+  // Many publishers block automated reading and most venues are not a known
+  // source, so a failed official check does not show that a paper is invented.
   const checkedPapers = await mapWithWorkers(
     papersWithLiveEvidence,
     async (paper) => {
-      if (
-        rejectedIDs.has(paper.candidateID) ||
+      const known = params.providerCandidates || [];
+      const isComplete =
+        contradictedIDs.has(paper.candidateID) ||
+        isDisqualified(paper) ||
         paper.publicationEvidence.some(
           ({ supports }) =>
             supports.includes("published") || supports.includes("accepted"),
         ) ||
         ["preprint_only", "under_review_or_submission"].includes(
           paper.publicationClass,
-        )
-      ) {
-        return paper;
-      }
-      const candidates = params.providerCandidates || [];
-      let evidence = indexEvidence(paper, candidates);
-      if (!evidence?.supports.includes("published")) {
-        evidence = indexEvidence(paper, [
-          ...candidates,
-          ...(await lookUpTitle(paper.title)),
-        ]);
-      }
+        );
+      const { candidates, retractionsChecked } = isComplete
+        ? { candidates: known, retractionsChecked: true }
+        : await indexes.findRecords(paper, known);
+      const retraction = indexRetraction(paper, candidates);
+      const evidence =
+        retraction ||
+        (isComplete
+          ? undefined
+          : indexEvidence(paper, candidates, retractionsChecked));
       if (!evidence) return paper;
+      const withEvidence = {
+        ...paper,
+        publicationEvidence: [...paper.publicationEvidence, evidence],
+        urls: [...new Set([evidence.url, ...paper.urls])],
+      };
+      if (retraction) return withEvidence;
       const published = evidence.supports.includes("published");
       return {
-        ...paper,
+        ...withEvidence,
         publicationClass: published
           ? ("published_track_unknown" as const)
           : ("unverified" as const),
         evidenceConfidence: published ? ("low" as const) : ("none" as const),
-        publicationEvidence: [...paper.publicationEvidence, evidence],
-        urls: [...new Set([evidence.url, ...paper.urls])],
       };
     },
+    INDEX_WORKERS,
   );
 
   // A paper that kept no verified URL would look malformed to the parser and
@@ -1573,6 +1910,26 @@ export async function verifyDiscoveryEvidenceLive(params: {
       ]),
     ],
   };
+  const listTitles = (values: string[]) => {
+    const titles = [...new Set(values)];
+    const names = titles.slice(0, 5).map((title) => `“${title}”`);
+    const rest =
+      titles.length > names.length
+        ? ` and ${titles.length - names.length} more`
+        : "";
+    return `${names.join(", ")}${rest}.`;
+  };
+  const disqualified = checkedPapers
+    .filter(isDisqualified)
+    .map((paper) => paper.title);
+  const notices = [
+    ...(disqualified.length
+      ? [
+          `Not shown, because they were retracted, withdrawn or rejected: ${listTitles(disqualified)}`,
+        ]
+      : []),
+    ...indexes.notices,
+  ];
   try {
     const verified = parseDiscoveryResult(JSON.stringify(verifiedPayload), {
       allowReviewLinks: true,
@@ -1584,14 +1941,16 @@ export async function verifyDiscoveryEvidenceLive(params: {
           entry.reason === "unsupported_claim" &&
           allPapers.some((paper) => paper.title === entry.title),
       )
-      .map((entry) => `“${entry.title}”`);
-    if (!omitted.length) return verified;
-    const names = omitted.slice(0, 5).join(", ");
-    const rest = omitted.length > 5 ? ` and ${omitted.length - 5} more` : "";
-    const notice = `Not shown, because they could not be confirmed on an official page or in a bibliographic index: ${names}${rest}.`;
+      .map((entry) => entry.title);
+    if (omitted.length) {
+      notices.unshift(
+        `Not shown, because they could not be confirmed on an official page or in a bibliographic index: ${listTitles(omitted)}`,
+      );
+    }
+    if (!notices.length) return verified;
     return {
       ...verified,
-      limitations: [notice, ...verified.limitations].slice(0, 12),
+      limitations: [...notices, ...verified.limitations].slice(0, 12),
     };
   } catch {
     // The payload is this verifier's own JSON, so a parse failure means no
@@ -1599,6 +1958,7 @@ export async function verifyDiscoveryEvidenceLive(params: {
     throw new Error(
       [
         "No paper could be verified against official sources, so the discovery result did not include any usable papers.",
+        ...notices,
         ...failures.slice(0, 2),
       ].join(" "),
     );

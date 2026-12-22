@@ -535,7 +535,7 @@ const TRACK_FIELDS: Record<string, RegExp[]> = {
   ],
   iclr: [/<span class="paper-track">([\s\S]*?)<\/span>/i],
   // "Proceedings of the ... Conference on Artificial Intelligence. Main Track. Pages 3-9."
-  ijcai: [/<p class="article__venue">[\s\S]*?<\/a>\s*\.\s*([^.<]+)\./i],
+  ijcai: [/<p class="article__venue">[\s\S]*?<\/a>\s*\.\s*([^\s.<][^.<]*)\./i],
 };
 
 function readTrackField(body: string, sourceFamily: string) {
@@ -546,6 +546,13 @@ function readTrackField(body: string, sourceFamily: string) {
   }
   return undefined;
 }
+
+// The box of the ACL Anthology for a retracted or removed paper. It stands above
+// the abstract, but a long metadata form separates it from the title.
+const RETRACTION_NOTICES: Record<string, RegExp> = {
+  "acl-anthology":
+    /<div class="alert alert-danger"[^>]*>\s*<b>\s*This paper has been\s*(?:<a\b[^>]*>\s*)?(?:retracted|removed|withdrawn)\b/i,
+};
 
 function linkedHostnames(value: string, baseURL: string) {
   const hosts = new Set<string>();
@@ -725,6 +732,9 @@ export async function inspectOfficialEvidenceURL(params: {
     pageTitle: title,
     searchableText: stripHtml(body),
     ...(trackField ? { trackField } : {}),
+    ...(RETRACTION_NOTICES[sourceFamily]?.test(body)
+      ? { hasRetractionNotice: true }
+      : {}),
     linkedHostnames: linkedHostnames(body, url),
     contentType: contentType || undefined,
     bodyInspected: !isPdf,

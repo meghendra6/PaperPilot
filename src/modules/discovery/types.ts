@@ -186,10 +186,14 @@ export interface DiscoveryProviderCandidate {
   provider: string;
   providerID: string;
   title: string;
+  /** ACM and others register the part of a title after the colon separately. */
+  subtitle?: string;
   authors: string[];
   year?: number;
   abstract?: string;
   doi?: string;
   venueName?: string;
   urls: string[];
+  /** Missing when the index does not report retractions. */
+  retracted?: boolean;
 }

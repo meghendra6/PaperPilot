@@ -1,0 +1,47 @@
+{
+  "message": {
+    "items": [
+      {
+        "DOI": "10.1007/s10755-026-09990-6",
+        "URL": "https://doi.org/10.1007/s10755-026-09990-6",
+        "title": [
+          "Retraction Note: Students’ Acceptance of ChatGPT in Higher Education: An Extended Unified Theory of Acceptance and Use of Technology"
+        ],
+        "published": {
+          "date-parts": [[2026, 12, 19]]
+        },
+        "container-title": ["Innovative Higher Education"],
+        "author": [
+          {
+            "given": "Artur",
+            "family": "Strzelecki"
+          }
+        ]
+      },
+      {
+        "DOI": "10.1007/s10755-023-09686-1",
+        "URL": "https://doi.org/10.1007/s10755-023-09686-1",
+        "title": [
+          "Students’ Acceptance of ChatGPT in Higher Education: An Extended Unified Theory of Acceptance and Use of Technology"
+        ],
+        "published": {
+          "date-parts": [[2023, 11, 30]]
+        },
+        "container-title": ["Innovative Higher Education"],
+        "author": [
+          {
+            "given": "Artur",
+            "family": "Strzelecki"
+          }
+        ],
+        "updated-by": [
+          {
+            "DOI": "10.1007/s10755-026-09990-6",
+            "type": "retraction",
+            "source": "publisher"
+          }
+        ]
+      }
+    ]
+  }
+}
