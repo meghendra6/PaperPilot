@@ -104,7 +104,11 @@ and exists only to exercise packaged UI/storage/runtime code outside Zotero.
   updates retire the older cell's receipt rather than asserting false lineage.
 - Rename/move updates literal Markdown links/reference definitions, TeX
   image/input/include/bibliography-resource paths and Typst image/read/data paths
-  in the same manifest commit. Code-generated paths, extensionless TeX lookup,
+  in the same manifest commit. A link changes only when it names a document of the
+  project and would stop reaching it. Moving a TeX draft also rebases links that
+  leave out the extension of a project file. Footnotes, prose, links to files
+  outside the project and links that still work keep their exact text.
+  Code-generated paths, extensionless TeX lookup of a renamed target,
   arbitrary binary links and external URLs are not inferred. Format conversion
   requires a separate operation; renaming keeps the extension. Archived bytes
   remain historical. The links graph shows these literal references, board

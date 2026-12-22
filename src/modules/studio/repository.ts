@@ -431,6 +431,7 @@ export class StudioRepository {
         "Renaming does not convert formats. Keep the file extension.",
       );
     const oldName = doc.name;
+    const names = manifest.documents.map((entry) => entry.name);
     let total = 0;
     for (const entry of manifest.documents.filter(
       (entry) => !entry.archived && LINK_DOCUMENT.test(entry.name),
@@ -448,6 +449,7 @@ export class StudioRepository {
         entry.id === doc.id ? name : entry.name,
         oldName,
         name,
+        names,
       );
       if (after !== before) {
         const insertions = entry.versions.at(-1)?.insertions;

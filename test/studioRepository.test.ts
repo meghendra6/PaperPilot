@@ -171,6 +171,31 @@ test("rename atomically updates linked drafts and preserves prior bytes and grap
   );
 });
 
+test("moving a draft saves a new version only when a project link has to change", async () => {
+  const { repository } = fixture();
+  const footnotes =
+    "See[^1].\n\n[^1]: Vaswani, A. et al. (2017)\n[P1]: I agree.\n";
+  const plain = await repository.create("p", "a.md", encode(footnotes), "You");
+  const moved = await repository.rename("p", plain.id, 1, "notes/a.md");
+  assert.equal(moved.versions.length, 1);
+  assert.equal(
+    (await repository.read("p", plain.id)).base64,
+    encode(footnotes),
+  );
+  await repository.create("p", "plot.png", encode("image"), "You");
+  const linked = await repository.create(
+    "p",
+    "b.md",
+    encode(`${footnotes}![plot](plot.png)`),
+    "You",
+  );
+  await repository.rename("p", linked.id, 1, "notes/b.md");
+  assert.equal(
+    (await repository.read("p", linked.id)).base64,
+    encode(`${footnotes}![plot](../plot.png)`),
+  );
+});
+
 test("output execution provenance survives rename, historical restore and project migration", async () => {
   const { repository } = fixture();
   const origin: OutputOrigin = {
