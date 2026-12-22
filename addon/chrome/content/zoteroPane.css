@@ -218,6 +218,13 @@
   color: var(--pp-text-primary);
 }
 
+/* Zotero parses the pane markup as XUL, and Gecko lays out every XUL element
+   as a flex row. A div then sets rendered headings, paragraphs and lists side
+   by side. :where() keeps this below every class rule that picks a display. */
+:where(#paper-pilot-container div) {
+  display: block;
+}
+
 .pp-visually-hidden {
   position: absolute;
   width: 1px;
@@ -1861,6 +1868,7 @@ dialog.pp-drawing-large::backdrop {
    already scrolls in .pp-math-block. */
 .pp-mastery-question :not(.pp-math-block) > .katex,
 .pp-mastery-feedback :not(.pp-math-block) > .katex,
+.pp-mastery-report :not(.pp-math-block) > .katex,
 .pp-artifact-card :not(.pp-math-block) > .katex,
 .pp-critical-read__block :not(.pp-math-block) > .katex,
 .pp-message--ai :not(.pp-math-block) > .katex {
@@ -2417,6 +2425,7 @@ dialog.pp-drawing-large::backdrop {
   color: var(--pp-text-primary);
   line-height: 1.55;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 /* --- Markdown/LaTeX child elements inside mastery cards --- */
@@ -2738,6 +2747,7 @@ dialog.pp-drawing-large::backdrop {
   font-size: var(--pp-font-size-sm);
   line-height: 1.55;
   border-left: 3px solid var(--pp-accent, #1976d2);
+  overflow-wrap: anywhere;
 }
 
 /* Markdown children in report */

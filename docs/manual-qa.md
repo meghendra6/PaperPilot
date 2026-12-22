@@ -1037,6 +1037,7 @@ These need real Zotero. Run them in Zotero 7 and 10 where the item says so.
 - [ ] Complete Critical Read steps; confirm each completed card lists Source locations and Limits and uncertainty, and the report nests labelled lists under their labels
 - [ ] Press Run, Revise, or a step summary, then let a status update arrive; confirm keyboard focus stays on the same control (Run hands focus to Cancel)
 - [ ] Save the report to a note, delete the note, then reopen the paper; confirm "Save report to note" is enabled again
+- [ ] At the narrowest pane width, open a Paper Mastery question and a final report that have headings, lists, a table and inline math; confirm the blocks stack at full width in light and dark themes, and no line is cut off at the right edge
 - [ ] During Paper Mastery, choose "Resume Paper Mastery"; confirm the section scrolls into view with focus on the answer box or Next question
 - [ ] Arm the figure tool, click into the PDF page, and press Escape; confirm the tool is cancelled
 - [ ] Close the figure window during a run and explain again at once; confirm the new run waits instead of failing with "already active"

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
@@ -350,4 +351,43 @@ test("deleting or switching conversations forgets the search return target", () 
     )?.length,
   );
   assert.match(readerPaneSource, /originMissing = !opened;/);
+});
+
+test("rendered headings, paragraphs and lists stack inside Zotero's XUL pane markup", (t) => {
+  const markup = /bodyXHTML: `([\s\S]*?)`,/.exec(readerPaneSource)?.[1];
+  assert.ok(markup);
+  const { JSDOM } = createRequire(__filename)("jsdom");
+  // Zotero parses bodyXHTML with XUL as the default namespace, and Gecko's
+  // xul.css gives every XUL element `display: flex`. jsdom computes styles
+  // for HTML elements only, so the first style element stands in for xul.css.
+  const dom = new JSDOM(
+    `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:html="http://www.w3.org/1999/xhtml">
+      <head>
+        <style>* { display: flex; }</style>
+        <style><![CDATA[${paneStyleSource}]]></style>
+      </head>
+      <body>${markup}</body>
+    </html>`,
+    { contentType: "application/xhtml+xml" },
+  );
+  t.after(() => dom.window.close());
+  for (const id of [
+    "paper-mastery-question",
+    "paper-mastery-feedback",
+    "paper-mastery-report",
+    "paper-pilot-critical-read",
+    "chat-related-groups",
+    "chat-related-review",
+    "paper-pilot-session-history",
+    "paper-pilot-run-state",
+  ]) {
+    const container = dom.window.document.getElementById(id);
+    // The renderers show a container by clearing its inline display.
+    container.style.display = "";
+    const style = dom.window.getComputedStyle(container);
+    assert.ok(
+      style.display === "block" || style.flexDirection === "column",
+      `${id} lays its blocks out as ${style.display} ${style.flexDirection}`,
+    );
+  }
 });
