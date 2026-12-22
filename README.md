@@ -219,7 +219,7 @@ When Java 11+ is available, `paper.md` and `paper.json` come from the bundled Op
 
 ## Engine modes
 
-In v1.0.4 the reader, Research Workspace and Research Studio support all three CLIs. Model availability depends on the installed CLI and your account. Only Codex CLI supports Paper Pilot’s web search and verified prior-work discovery.
+In v1.0.5 the reader, Research Workspace and Research Studio support all three CLIs. Model availability depends on the installed CLI and your account. Only Codex CLI supports Paper Pilot’s web search and verified prior-work discovery.
 
 | Mode              | Best for                       | Current strengths                                                                               |
 | ----------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- |
