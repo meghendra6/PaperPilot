@@ -137,3 +137,43 @@ test("JSONL editing preserves scalar types, nested values, missing keys and own 
     /precision/,
   );
 });
+
+test("reading a quoted CSV scans the text a bounded number of times", (t) => {
+  // PapaParse 5.7.0 searched the rest of the file again after every quoted
+  // cell when a separator did not occur. That froze Studio for many seconds.
+  const rows = 2_000;
+  for (const [name, source] of [
+    ["one column", `"answer"\n${'"some text"\n'.repeat(rows)}`],
+    ["one row", `${'"some text",'.repeat(rows)}"end"`],
+    ["line breaks", `"answer"\n${'"two\nlines"\n'.repeat(rows)}`],
+  ]) {
+    const indexOf = String.prototype.indexOf;
+    let scanned = 0;
+    const count = t.mock.method(
+      String.prototype,
+      "indexOf",
+      function (this: string, search: string, from = 0) {
+        const found = indexOf.call(this, search, from);
+        if (this.length === source.length)
+          scanned += (found < 0 ? this.length : found) - from;
+        return found;
+      },
+    );
+    const table = parseDataTable("data.csv", source);
+    count.mock.restore();
+    assert.equal(table.headers.length * (table.rows.length + 1), rows + 1);
+    assert.ok(
+      scanned > 0 && scanned < source.length * 20,
+      `${name}: ${scanned} characters scanned in a file of ${source.length}`,
+    );
+  }
+});
+
+test("malformed quotes before a long run of spaces are rejected in linear time", () => {
+  // 1 MB takes over 20 s with PapaParse 5.7.0 and 5.7.1 and about 30 ms with
+  // 5.7.2. The limit leaves room for a slow computer.
+  const source = `${'"a"b'.repeat(125_000)}${" ".repeat(500_000)},c\n`;
+  const start = performance.now();
+  assert.throws(() => parseDataTable("data.csv", source));
+  assert.ok(performance.now() - start < 8_000);
+});
