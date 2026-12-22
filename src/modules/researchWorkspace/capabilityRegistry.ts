@@ -199,7 +199,7 @@ const definitions: readonly ResearchWorkspaceCapabilityDefinition[] = [
     entrypoint: "research-workspace",
     operation: "literature-graph",
     operationVersion: "relationship-graph-v1",
-    promptVersion: "literature-graph-prompt-v1",
+    promptVersion: "literature-graph-prompt-v2",
     parserVersion: "literature-graph-parser-v1",
     schemaVersion: "relationship-graph-v1",
     artifactType: "relationship-graph",

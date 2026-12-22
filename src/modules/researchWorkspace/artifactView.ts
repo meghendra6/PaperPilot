@@ -1,4 +1,5 @@
 import { formatEvidenceLocator } from "./core/evidence/types";
+import { describeRelationshipGraphAdjustments } from "./core/literatureGraph/provenance";
 import type { ResearchWorkspaceArtifactType } from "./persistence/contracts";
 
 export type UnknownRecord = Record<string, unknown>;
@@ -188,11 +189,15 @@ export interface ResearchWorkspaceGraphView {
   edgeCount: number;
   verifiedEdgeCount: number;
   inferredEdgeCount: number;
+  /** How many relationships were corrected after the model run, and why. */
+  adjustmentNote?: string;
   edges: Array<{
     id: string;
     source: string;
     target: string;
     relationship: string;
+    /** The model's own type, when it was replaced by "related". */
+    replacedType?: { type: string; reason: "direction" | "second-kind" };
     provenance: string;
     confidence?: number;
     evidence: ResearchWorkspaceEvidenceView[];
@@ -1353,6 +1358,18 @@ function graphView(
       source: labels.get(text(entry.source, "")) ?? text(entry.source),
       target: labels.get(text(entry.target, "")) ?? text(entry.target),
       relationship: text(entry.kind ?? entry.type, "related"),
+      ...(typeof entry.modelKind === "string"
+        ? {
+            replacedType: {
+              type: entry.modelKind,
+              reason:
+                Array.isArray(entry.adjustments) &&
+                entry.adjustments.includes("direction")
+                  ? ("direction" as const)
+                  : ("second-kind" as const),
+            },
+          }
+        : {}),
       provenance: text(
         entry.provenance ??
           entry.verificationState ??
@@ -1365,12 +1382,14 @@ function graphView(
   const verifiedEdgeCount = edges.filter((edge) =>
     ["verified", "local-evidence", "bibliographic"].includes(edge.provenance),
   ).length;
+  const adjustmentNote = describeRelationshipGraphAdjustments(value.edges);
   return {
     kind: "graph",
     nodeCount: labels.size,
     edgeCount: edges.length,
     verifiedEdgeCount,
     inferredEdgeCount: edges.length - verifiedEdgeCount,
+    ...(adjustmentNote ? { adjustmentNote } : {}),
     edges,
   };
 }

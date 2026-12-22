@@ -304,18 +304,14 @@ test("relationship graph verification requires qualifying local provenance", () 
   assert.equal(graph.edges[0].provenance, "local-evidence");
   assert.equal(graph.edges[0].verificationState, "verified");
   assert.equal(graph.edges[0].userReviewState, "unreviewed");
-  assert.throws(
-    () =>
-      validateAndAnnotateRelationshipGraph({
-        graph: {
-          ...base,
-          edges: [{ ...base.edges[0], evidence: [] }],
-        },
-        papers,
-        operationVersion: "relationship-graph-v1",
-      }),
-    /without qualifying provenance/,
-  );
+  const unsupported = validateAndAnnotateRelationshipGraph({
+    graph: { ...base, edges: [{ ...base.edges[0], evidence: [] }] },
+    papers,
+    operationVersion: "relationship-graph-v1",
+  });
+  assert.equal(unsupported.edges[0].verified, false);
+  assert.equal(unsupported.edges[0].provenance, "inferred");
+  assert.deepEqual(unsupported.edges[0].adjustments, ["quote-not-verified"]);
   // A model-claimed Zotero relation is not checked locally, so it stays an
   // unverified candidate even when the model marks the edge verified.
   const asserted = validateAndAnnotateRelationshipGraph({

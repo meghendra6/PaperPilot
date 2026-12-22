@@ -252,6 +252,7 @@ For structured workflows (`Research brief`, `Agent-led verified research discove
   - attachment and paper identifiers are parser-constrained to the supplied sets
   - malformed required arrays, unknown or duplicate IDs, incomplete rubric grades, dangling graph edges, and invalid enum values are rejected
   - deterministic local logic owns rubric maxima, evidence coverage denominators, and graph integrity
+  - Relationship Graph edges follow two rules that the prompt states: `introduces`, `uses`, and `evaluates_on` start at a paper node, `extends`, `improves`, `challenges`, and `compares` connect two paper nodes, and each ordered node pair has one kind. After the parser accepts the reply, one edge that breaks a rule does not reject the graph. An edge with an impossible direction or a second kind is saved as `related` with the model's kind in `modelKind`. An edge that the model marked `verified` is saved as not verified when no quote matches the local PDF. Each changed edge lists the reasons in `adjustments`, and the result and the run status state how many edges were adjusted
   - Claim Ledger `verificationStatus` from the model is never user-facing authority; after exact local evidence verification, Paper Pilot reconciles the persisted claim status and the renderer derives ready-to-cite counts only from locally verified references
   - strict parser failures receive one bounded correction run; validation text is trust-labeled untrusted diagnostic data
   - missing citation classifications alone degrade to `unclear`

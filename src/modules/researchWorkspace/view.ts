@@ -12,6 +12,7 @@ import { calculateReproducibilityReadiness } from "./core/reproducibility/readin
 import { openVerifiedResearchWorkspaceEvidence } from "./evidenceNavigation";
 import type { EvidenceReferenceV2 } from "./evidenceVerification";
 import { validateLiteratureGraph } from "./core/literatureGraph/graph";
+import { describeRelationshipGraphAdjustments } from "./core/literatureGraph/provenance";
 import {
   classifyResearchWorkspaceCitations,
   correctResearchWorkspaceCitationStance,
@@ -930,6 +931,16 @@ export async function renderResearchWorkspaceView(
           undefined,
           outcome?.failedUnits.map((unit) => unit.unitID),
         );
+        const adjustments =
+          operation === "literature-graph"
+            ? describeRelationshipGraphAdjustments(value.edges)
+            : undefined;
+        if (adjustments)
+          return {
+            kind: "warning",
+            message: `Relationship Graph saved. ${adjustments}`,
+            resumable: false,
+          };
         return outcome ? summarizeRunOutcome(matrixTitle, outcome) : undefined;
       },
       () => void runMulti(operation, label),

@@ -1182,6 +1182,16 @@ function renderGraph(
     metric(doc, "Inferred", String(view.inferredEdgeCount)),
   );
   root.append(metrics);
+  if (view.adjustmentNote) {
+    root.append(
+      element(
+        doc,
+        "p",
+        "pprw-render-note pprw-render-note--warning",
+        view.adjustmentNote,
+      ),
+    );
+  }
   const list = element(doc, "div", "pprw-graph-list");
   for (const edge of view.edges) {
     const card = element(doc, "article", "pprw-render-card");
@@ -1207,6 +1217,19 @@ function renderGraph(
       metadata.append(badge(doc, `Confidence ${percentage(edge.confidence)}`));
     }
     card.append(relationship, metadata);
+    if (edge.replacedType) {
+      const type = humanize(edge.replacedType.type);
+      card.append(
+        element(
+          doc,
+          "p",
+          "pprw-render-note",
+          edge.replacedType.reason === "direction"
+            ? `The model called this “${type}”, which does not fit these two nodes.`
+            : `The model also called this pair “${type}”. Paper Pilot keeps one type for each pair.`,
+        ),
+      );
+    }
     if (edge.evidence.length) {
       card.append(renderEvidence(doc, edge.evidence, options));
     }
