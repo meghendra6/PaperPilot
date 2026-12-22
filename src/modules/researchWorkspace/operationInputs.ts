@@ -73,6 +73,8 @@ export function matchesProjectReportScope(
 export function projectArtifactMatchesInput(
   artifact: ResearchWorkspaceArtifact,
   input: ProjectOperationAdmission["artifactInputs"][number],
+  payloadFingerprint = (candidate: ResearchWorkspaceArtifact) =>
+    researchWorkspaceArtifactPayloadFingerprint(candidate.payload),
 ) {
   const sourceFingerprints = artifact.lineage.inputs.map(
     ({ sourceID, contentFingerprint }) => ({ sourceID, contentFingerprint }),
@@ -81,8 +83,7 @@ export function projectArtifactMatchesInput(
     artifact.status === "complete" &&
     artifact.type === input.artifactType &&
     artifact.version === input.version &&
-    researchWorkspaceArtifactPayloadFingerprint(artifact.payload) ===
-      input.payloadFingerprint &&
+    payloadFingerprint(artifact) === input.payloadFingerprint &&
     (!input.sourceIDs ||
       JSON.stringify([...input.sourceIDs].sort()) ===
         JSON.stringify([...artifact.sourceIDs].sort())) &&
@@ -114,13 +115,29 @@ export function admittedProjectArtifacts(
   const byID = new Map(
     details.artifacts.map((artifact) => [artifact.artifactID, artifact]),
   );
-  const current = (
-    artifact: ResearchWorkspaceArtifact,
-    visited = new Set<string>(),
-  ): boolean => {
-    if (visited.has(artifact.artifactID)) return false;
-    const path = new Set(visited).add(artifact.artifactID);
-    return (
+  // Every result links to the earlier ones, so the number of ancestor paths
+  // doubles with each run. Each artifact is therefore checked and hashed once.
+  const payloadFingerprints = new Map<ResearchWorkspaceArtifact, string>();
+  const payloadFingerprint = (artifact: ResearchWorkspaceArtifact) => {
+    let fingerprint = payloadFingerprints.get(artifact);
+    if (fingerprint === undefined) {
+      fingerprint = researchWorkspaceArtifactPayloadFingerprint(
+        artifact.payload,
+      );
+      payloadFingerprints.set(artifact, fingerprint);
+    }
+    return fingerprint;
+  };
+  const results = new Map<ResearchWorkspaceArtifact, boolean>();
+  const inProgress = new Set<string>();
+  const current = (artifact: ResearchWorkspaceArtifact): boolean => {
+    const known = results.get(artifact);
+    if (known !== undefined) return known;
+    // Reaching an artifact that is still being checked means a cycle. Every
+    // artifact between the two visits leads into it, so all of them fail.
+    if (inProgress.has(artifact.artifactID)) return false;
+    inProgress.add(artifact.artifactID);
+    const result =
       artifact.status === "complete" &&
       artifact.sourceIDs.length > 0 &&
       // Check ancestors too. Replacing a result invalidates its descendants,
@@ -150,11 +167,13 @@ export function admittedProjectArtifacts(
         const upstream = byID.get(input.artifactID);
         return (
           upstream !== undefined &&
-          current(upstream, path) &&
-          projectArtifactMatchesInput(upstream, input)
+          current(upstream) &&
+          projectArtifactMatchesInput(upstream, input, payloadFingerprint)
         );
-      })
-    );
+      });
+    inProgress.delete(artifact.artifactID);
+    results.set(artifact, result);
+    return result;
   };
   return details.artifacts.filter((artifact) => current(artifact));
 }
