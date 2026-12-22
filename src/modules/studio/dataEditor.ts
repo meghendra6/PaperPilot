@@ -7,7 +7,11 @@ import {
   addDataRow,
   removeDataRow,
   removeDataColumn,
+  sortDataRows,
 } from "./dataTable";
+
+// Every cell is a text field, so a page of rows is slow to build when it is wide.
+const COLUMNS_PER_PAGE = 200;
 
 /** Paging and sorting change the view; original row order changes only on explicit edits. */
 export function dataEditor(
@@ -19,10 +23,18 @@ export function dataEditor(
 ): TextSurface {
   const data = parseDataTable(name, source);
   let modified = false;
-  const invalid = new Map<string, string>();
+  const invalid = new Map<string, { text: string; error: string }>();
   let page = 0;
+  let columnPage = 0;
   let sortColumn = -1;
   let ascending = true;
+  // Every row number in the sorted order, and the ones that pass the filter.
+  // Paging and removing reuse them. `unsorted` marks an order that a new sort
+  // or an edit in the sorted column made out of date.
+  let order: number[];
+  let view: number[] | undefined;
+  let unsorted: boolean;
+  fileOrder();
   const shell = node("div", undefined, "data-surface");
   const controls = node("div", undefined, "surface-controls");
   const filter = node("input");
@@ -45,11 +57,25 @@ export function dataEditor(
     page++;
     render();
   });
+  const turnColumns = (step: 1 | -1) => {
+    columnPage += step;
+    render();
+    viewport.scrollLeft = 0;
+    // The pressed button is disabled on the first and the last page. The
+    // keyboard focus then moves to the other one instead of getting lost.
+    const [pressed, other] =
+      step > 0
+        ? [nextColumns, previousColumns]
+        : [previousColumns, nextColumns];
+    if (pressed.disabled && document.activeElement === pressed) other.focus();
+  };
+  const previousColumns = action("Previous columns", () => turnColumns(-1));
+  const nextColumns = action("Next columns", () => turnColumns(1));
   const add = action("Add row", () => {
     addDataRow(data);
     modified = true;
     filter.value = "";
-    sortColumn = -1;
+    fileOrder();
     page = Math.floor((data.rows.length - 1) / 100);
     changed();
     render();
@@ -65,62 +91,117 @@ export function dataEditor(
       columnName.value = "";
       columnName.setCustomValidity("");
       modified = true;
+      columnPage = Math.floor((data.headers.length - 1) / COLUMNS_PER_PAGE);
       changed();
       render();
+      if (columnPage) viewport.scrollLeft = viewport.scrollWidth;
     } catch (error) {
       columnName.setCustomValidity(String(error));
       columnName.reportValidity();
     }
   });
   addColumn.disabled = readOnly;
-  controls.append(filter, previous, next, add, columnName, addColumn, info);
+  controls.append(
+    filter,
+    previous,
+    next,
+    previousColumns,
+    nextColumns,
+    add,
+    columnName,
+    addColumn,
+    info,
+  );
   viewport.append(table);
   shell.append(controls, guidance, viewport);
   host.append(shell);
   filter.addEventListener("input", () => {
     page = 0;
+    view = undefined;
     render();
   });
+  function fileOrder() {
+    sortColumn = -1;
+    order = data.rows.map((_, index) => index);
+    view = undefined;
+    unsorted = false;
+  }
+  function visibleRows() {
+    if (view) return view;
+    const needle = filter.value.toLocaleLowerCase();
+    view = needle
+      ? order.filter((index) =>
+          data.rows[index].some((value) =>
+            value.toLocaleLowerCase().includes(needle),
+          ),
+        )
+      : order;
+    if (unsorted) {
+      sortDataRows(data, view, sortColumn, ascending);
+      // A filtered view sorts only its own rows.
+      unsorted = view !== order;
+    }
+    return view;
+  }
+  function forgetRow(removed: number) {
+    const rest = (rows: number[]) => {
+      const kept: number[] = [];
+      for (const row of rows)
+        if (row !== removed) kept.push(row > removed ? row - 1 : row);
+      return kept;
+    };
+    const filtered = view !== order;
+    order = rest(order);
+    view = filtered ? view && rest(view) : order;
+  }
   function render() {
     add.disabled = readOnly || (!data.headers.length && !data.jsonRows);
     guidance.hidden = data.headers.length > 0;
     guidance.textContent = data.jsonRows
       ? "Add a column to edit object fields. Empty objects remain visible as rows."
       : "Add a column first, then add rows to enter data.";
-    let indices = data.rows
-      .map((_, index) => index)
-      .filter(
-        (index) =>
-          !filter.value ||
-          data.rows[index].some((value) =>
-            value
-              .toLocaleLowerCase()
-              .includes(filter.value.toLocaleLowerCase()),
-          ),
-      );
-    if (sortColumn >= 0)
-      indices = indices.sort(
-        (a, b) =>
-          (data.rows[a][sortColumn] ?? "").localeCompare(
-            data.rows[b][sortColumn] ?? "",
-            undefined,
-            { numeric: true },
-          ) * (ascending ? 1 : -1),
-      );
+    const indices = visibleRows();
     page = Math.min(page, Math.max(0, Math.ceil(indices.length / 100) - 1));
     previous.disabled = page === 0;
     next.disabled = (page + 1) * 100 >= indices.length;
     info.textContent = `${indices.length} of ${data.rows.length} rows · page ${page + 1}`;
+    const columns = data.headers.length;
+    const wide = columns > COLUMNS_PER_PAGE;
+    columnPage = Math.min(
+      columnPage,
+      Math.max(0, Math.ceil(columns / COLUMNS_PER_PAGE) - 1),
+    );
+    const firstColumn = columnPage * COLUMNS_PER_PAGE;
+    const endColumn = Math.min(columns, firstColumn + COLUMNS_PER_PAGE);
+    previousColumns.hidden = nextColumns.hidden = !wide;
+    previousColumns.disabled = columnPage === 0;
+    nextColumns.disabled = endColumn === columns;
+    if (wide) {
+      const [first, last, total] = [firstColumn + 1, endColumn, columns].map(
+        (value) => value.toLocaleString("en-US"),
+      );
+      info.textContent += ` · columns ${first}-${last} of ${total}`;
+    }
+    // Assistive technology needs the real position when columns are left out.
+    const place = <T extends HTMLElement>(cell: T, column: number) => {
+      if (wide) cell.setAttribute("aria-colindex", String(column + 1));
+      return cell;
+    };
+    if (wide) table.setAttribute("aria-colcount", String(columns + 1));
+    else table.removeAttribute("aria-colcount");
     const head = node("thead");
     const headings = node("tr");
-    for (const [column, title] of data.headers.entries()) {
-      const th = node("th");
+    for (let column = firstColumn; column < endColumn; column++) {
+      const title = data.headers[column];
+      const th = place(node("th"), column);
       th.append(
         action(
           `${title || `Column ${column + 1}`}${sortColumn === column ? (ascending ? " ↑" : " ↓") : ""}`,
           () => {
             ascending = sortColumn === column ? !ascending : true;
             sortColumn = column;
+            unsorted = true;
+            view = undefined;
             render();
           },
         ),
@@ -128,7 +209,7 @@ export function dataEditor(
       const remove = action(`Remove column ${title || column + 1}`, () => {
         removeDataColumn(data, column);
         remapInvalid(undefined, column);
-        sortColumn = -1;
+        fileOrder();
         modified = true;
         changed();
         render();
@@ -141,16 +222,18 @@ export function dataEditor(
       th.append(remove);
       headings.append(th);
     }
-    headings.append(node("th", "Row actions"));
+    headings.append(place(node("th", "Row actions"), columns));
     head.append(headings);
     const body = node("tbody");
     for (const rowIndex of indices.slice(page * 100, (page + 1) * 100)) {
       const row = node("tr");
-      for (let column = 0; column < data.headers.length; column++) {
-        const cell = node("td");
+      for (let column = firstColumn; column < endColumn; column++) {
+        const cell = place(node("td"), column);
         const input = node("textarea");
         const key = `${rowIndex}:${column}`;
-        input.value = invalid.get(key) ?? data.rows[rowIndex][column] ?? "";
+        const rejected = invalid.get(key);
+        input.value = rejected?.text ?? data.rows[rowIndex][column] ?? "";
+        if (rejected) input.setCustomValidity(rejected.error);
         input.readOnly = readOnly;
         input.setAttribute(
           "aria-label",
@@ -159,10 +242,13 @@ export function dataEditor(
         input.addEventListener("input", () => {
           try {
             setDataCell(data, rowIndex, column, input.value);
+            // The row keeps its place until the next render.
+            if (column === sortColumn) unsorted = true;
+            if (column === sortColumn || filter.value) view = undefined;
             invalid.delete(key);
             input.setCustomValidity("");
           } catch (error) {
-            invalid.set(key, input.value);
+            invalid.set(key, { text: input.value, error: String(error) });
             input.setCustomValidity(String(error));
             input.reportValidity();
           }
@@ -172,10 +258,11 @@ export function dataEditor(
         cell.append(input);
         row.append(cell);
       }
-      const operations = node("td");
+      const operations = place(node("td"), columns);
       const remove = action(`Remove row ${rowIndex + 1}`, () => {
         removeDataRow(data, rowIndex);
         remapInvalid(rowIndex);
+        forgetRow(rowIndex);
         modified = true;
         changed();
         render();

@@ -106,7 +106,16 @@ before CSV extraction. CSV/TSV grids require a column before adding rows, and
 retain the last column until its rows are removed. Empty fields are quoted on
 serialization so a final empty row survives reopening. CSV/TSV row separators
 come from the parser rather than line breaks inside quoted cells. JSONL retains
-empty objects.
+empty objects. `sortDataRows` compares plain numbers by value and other text in
+language order. In ascending order, empty cells and text that starts with
+punctuation come first, then plain numbers, then all other text. Equal cells keep
+their file order. The grid keeps the row order of the current sort: changing the
+page and removing a row do not sort again. An edited row stays in its place until
+the grid is drawn again, for example on the next page. The grid shows at most 200
+columns at a time, because each cell is a text field. The filter reads all columns.
+A CSV or TSV file that the parser rejects opens in source view. The notice gives the
+first problem with its line in source view and the number of other problems. **Editor
+view** then tries the table again.
 The pinned editor build patch preserves both endnote export and the link button's
 accessible name across normal and headless selection updates.
 `docxPackage.ts` stands between stored DOCX bytes and SuperDoc. Before opening, it

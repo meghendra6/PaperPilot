@@ -14,6 +14,7 @@ import { nativeAI, studioAIDefaults, quiesceNativeAI } from "./nativeAI";
 import { nativeCompiler, quiesceNativeCompiler } from "./nativeCompiler";
 import { StudioProjectLifecycle } from "./projectLifecycle";
 import { quiescePersistedStudioProcesses } from "./nativeProcess";
+import { fromBase64 } from "./base64";
 import { documentHash } from "./documentHash";
 import { wellFormedDocx } from "./docxPackage";
 import { omittedHistoryNotice, restoredHistoryNotice } from "./backup";
@@ -372,9 +373,7 @@ async function openStudioWindow(projectID: string) {
                 case "export": {
                   const saved = await files.read(projectID, payload.id);
                   documentByteLength(saved.base64);
-                  const bytes = Uint8Array.from(win.atob(saved.base64), (c) =>
-                    c.charCodeAt(0),
-                  );
+                  const bytes = fromBase64(saved.base64);
                   const directory = `${getResearchWorkspaceStorageRoot()}/exports/documents/${projectID}/${saved.document.id}`;
                   await IOUtils.makeDirectory(directory, {
                     ignoreExisting: true,

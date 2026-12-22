@@ -8,6 +8,7 @@ import {
   addDataRow,
   removeDataRow,
   removeDataColumn,
+  sortDataRows,
 } from "../src/modules/studio/dataTable";
 
 test("single-column empty CSV and TSV rows survive saving and reopening", () => {
@@ -135,5 +136,171 @@ test("JSONL editing preserves scalar types, nested values, missing keys and own 
   assert.throws(
     () => parseDataTable("x.jsonl", '{"id":9007199254740993}'),
     /precision/,
+  );
+});
+
+test("reading a quoted CSV scans the text a bounded number of times", (t) => {
+  // PapaParse 5.7.0 searched the rest of the file again after every quoted
+  // cell when a separator did not occur. That froze Studio for many seconds.
+  const rows = 2_000;
+  for (const [name, source] of [
+    ["one column", `"answer"\n${'"some text"\n'.repeat(rows)}`],
+    ["one row", `${'"some text",'.repeat(rows)}"end"`],
+    ["line breaks", `"answer"\n${'"two\nlines"\n'.repeat(rows)}`],
+  ]) {
+    const indexOf = String.prototype.indexOf;
+    let scanned = 0;
+    const count = t.mock.method(
+      String.prototype,
+      "indexOf",
+      function (this: string, search: string, from = 0) {
+        const found = indexOf.call(this, search, from);
+        if (this.length === source.length)
+          scanned += (found < 0 ? this.length : found) - from;
+        return found;
+      },
+    );
+    const table = parseDataTable("data.csv", source);
+    count.mock.restore();
+    assert.equal(table.headers.length * (table.rows.length + 1), rows + 1);
+    assert.ok(
+      scanned > 0 && scanned < source.length * 20,
+      `${name}: ${scanned} characters scanned in a file of ${source.length}`,
+    );
+  }
+});
+
+test("malformed quotes before a long run of spaces are rejected in linear time", () => {
+  // 1 MB takes over 20 s with PapaParse 5.7.0 and 5.7.1 and about 30 ms with
+  // 5.7.2. The limit leaves room for a slow computer.
+  const source = `${'"a"b'.repeat(125_000)}${" ".repeat(500_000)},c\n`;
+  const start = performance.now();
+  assert.throws(() => parseDataTable("data.csv", source));
+  assert.ok(performance.now() - start < 8_000);
+});
+
+function sortedCells(cells: string[], ascending = true) {
+  const table = parseDataTable(
+    "data.csv",
+    `value,row\n${cells.map((cell, row) => `"${cell}",${row}\n`).join("")}`,
+  );
+  const rows = table.rows.map((_, index) => index);
+  return sortDataRows(table, rows, 0, ascending).map(
+    (row) => table.rows[row][0],
+  );
+}
+
+test("numbers sort by value, and other text stays before or after all of them", () => {
+  const cells = ["0.9", "n/a", "-2", "", "0.85", "1e-3", " 12 ", "-10", "-"];
+  assert.deepEqual(sortedCells(cells), [
+    ...["", "-", "-10", "-2", "1e-3", "0.85", "0.9", " 12 ", "n/a"],
+  ]);
+  assert.deepEqual(sortedCells(cells, false), [
+    ...["n/a", " 12 ", "0.9", "0.85", "1e-3", "-2", "-10", "-", ""],
+  ]);
+  // Integers beyond the precision of a number keep their full order.
+  assert.deepEqual(sortedCells(["9007199254740993", "9007199254740992"]), [
+    "9007199254740992",
+    "9007199254740993",
+  ]);
+  // JSONL strings keep their quotes. They stay before the numbers.
+  const jsonl = parseDataTable("d.jsonl", '{"v":10}\n{"v":"b"}\n{"v":9.5}\n');
+  assert.deepEqual(sortDataRows(jsonl, [0, 1, 2], 0, true), [1, 2, 0]);
+  // Not plain numbers: these keep the language order that they had before.
+  const text = ["v10", "v9", "1,200", "2026-10-02", "2026-9-30", "0x10", "é"];
+  assert.deepEqual(
+    sortedCells(text),
+    [...text].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+  );
+});
+
+test("equal cells keep the file order in both directions", () => {
+  const table = parseDataTable("data.csv", "v\n2\n1\n2\n1\nx\nx\n");
+  const rows = () => [5, 3, 1, 0, 2, 4];
+  assert.deepEqual(sortDataRows(table, rows(), 0, true), [1, 3, 0, 2, 4, 5]);
+  assert.deepEqual(sortDataRows(table, rows(), 0, false), [4, 5, 0, 2, 1, 3]);
+});
+
+test("the sort order of mixed cells is consistent", () => {
+  const cells = ["", " ", "-", "-1", "-1.0", "0", "-0", "00", "1", "1.0", "1.5"]
+    .concat(["1.10", "1.2.3", "10", "1e3", "1e999", "1000", "Infinity", "NaN"])
+    .concat([
+      "a",
+      "A",
+      "á",
+      "a10",
+      "a9",
+      "10 kg",
+      "9 kg",
+      "=1",
+      "\uFEFF",
+      "가",
+    ]);
+  const table = parseDataTable(
+    "data.csv",
+    `v,row\n${cells.map((cell, row) => `"${cell}",${row}\n`).join("")}`,
+  );
+  const before = (a: number, b: number) =>
+    sortDataRows(table, [a, b], 0, true)[0] === a;
+  const all = cells.map((_, index) => index);
+  for (const a of all)
+    for (const b of all) {
+      if (a === b) continue;
+      assert.equal(before(a, b), !before(b, a), `${cells[a]} | ${cells[b]}`);
+      for (const c of all)
+        if (c !== a && c !== b && before(a, b) && before(b, c))
+          assert.ok(before(a, c), `${cells[a]} | ${cells[b]} | ${cells[c]}`);
+    }
+  // The result does not depend on the order in which the rows arrive.
+  const expected = sortDataRows(table, [...all], 0, true);
+  assert.deepEqual(sortDataRows(table, [...all].reverse(), 0, true), expected);
+});
+
+test("a malformed file names the first problem and only counts the others", () => {
+  const message = (name: string, source: string) => {
+    try {
+      parseDataTable(name, source);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    throw new Error("The file was accepted.");
+  };
+  const text = (line: string, others: string) =>
+    `Line ${line}: Trailing quote on quoted field is malformed.${others} Use source view to correct the file.`;
+  const bad = '"5" pipe",1\n';
+  assert.equal(message("a.csv", `x,y\n1,2\n${bad}`), text("3", ""));
+  assert.equal(
+    message("a.csv", `x,y\n${bad}3,4\n${bad}`),
+    text("2", " 1 more problem was found."),
+  );
+  assert.equal(
+    message("a.csv", `x,y\n${bad.repeat(100_000)}`),
+    text("2", " 99,999 more problems were found."),
+  );
+  // The number is the line in source view, also after line breaks in cells.
+  for (const newline of ["\n", "\r\n", "\r"])
+    for (const [name, delimiter] of [
+      ["a.csv", ","],
+      ["a.tsv", "\t"],
+    ]) {
+      const lines = [
+        `x${delimiter}y`,
+        `"two`,
+        `lines"${delimiter}1`,
+        "",
+        `1${delimiter}"5" pipe"`,
+      ];
+      assert.equal(
+        message(name, `\uFEFF${lines.join(newline)}${newline}`),
+        text("5", ""),
+      );
+    }
+  assert.equal(
+    message("a.csv", 'x\n1\n"open\n2\n'),
+    "Line 3: Quoted field unterminated. Use source view to correct the file.",
+  );
+  assert.match(
+    message("a.csv", `x\n${"1\n".repeat(1_500)}"open`),
+    /^Line 1,502: /,
   );
 });

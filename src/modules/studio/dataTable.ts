@@ -24,6 +24,20 @@ function parseGridJSON(text: string): unknown {
   });
 }
 
+/** Names the first problem by its line in source view, and only counts the others. */
+function malformedTable(text: string, errors: Papa.ParseError[]) {
+  const line = text.slice(0, errors[0].index).split(/\r\n?|\n/).length;
+  const others = errors.length - 1;
+  return [
+    `Line ${line.toLocaleString("en-US")}: ${errors[0].message}.`,
+    others === 1 && "1 more problem was found.",
+    others > 1 && `${others.toLocaleString("en-US")} more problems were found.`,
+    "Use source view to correct the file.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** Keep cell strings (including leading zeros and formulas) as data. */
 export function parseDataTable(name: string, source: string): DataTable {
   const bom = source.startsWith("\uFEFF");
@@ -65,7 +79,7 @@ export function parseDataTable(name: string, source: string): DataTable {
     dynamicTyping: false,
   });
   if (parsed.errors.length)
-    throw new Error(parsed.errors.map((error) => error.message).join("; "));
+    throw new Error(malformedTable(text, parsed.errors));
   // The CSV parser detects separators outside quoted cells. A cell's CRLF
   // must not turn an LF-delimited table's final terminator into an extra row.
   const newline = parsed.meta.linebreak;
@@ -151,6 +165,39 @@ export function removeDataColumn(table: DataTable, index: number) {
   for (const row of table.rows) row.splice(index, 1);
   // Existing duplicate CSV headers are positional. JSONL keys are unique.
   for (const row of table.jsonRows ?? []) delete row[name];
+}
+
+// Creating a collator is slow, so all comparisons share this one.
+const compareText = new Intl.Collator(undefined, { numeric: true }).compare;
+// Dates, versions, units and digit grouping are not plain numbers.
+const PLAIN_NUMBER = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i;
+
+/**
+ * Sorts row numbers in place by one column. Plain numbers compare by value.
+ * Other text compares in language order, and all of it stays either before the
+ * numbers (empty cells, punctuation) or after them (letters, dates), so mixed
+ * columns have one consistent order. Equal cells keep their file order in both
+ * directions. The result does not depend on the order of `rows`.
+ */
+export function sortDataRows(
+  table: DataTable,
+  rows: number[],
+  column: number,
+  ascending: boolean,
+) {
+  const direction = ascending ? 1 : -1;
+  const cell = (row: number) => table.rows[row][column] ?? "";
+  const keys = new Float64Array(table.rows.length);
+  for (const row of rows) {
+    const text = cell(row);
+    if (PLAIN_NUMBER.test(text)) keys[row] = Number(text);
+    else keys[row] = compareText(text, "0") < 0 ? -Infinity : Infinity;
+  }
+  return rows.sort((a, b) => {
+    const order =
+      keys[a] === keys[b] ? compareText(cell(a), cell(b)) : keys[a] - keys[b];
+    return order * direction || a - b;
+  });
 }
 
 export function serializeDataTable(table: DataTable) {
