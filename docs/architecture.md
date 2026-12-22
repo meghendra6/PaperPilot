@@ -56,8 +56,13 @@ editor and its PDF.js peer, keeping the reader's PDF.js dependency independent.
 
 `StudioRepository` stores a revisioned `documents/manifest-v1.json` and immutable
 base64 blobs beneath the existing project directory. The manifest is the commit
-point. Save, rename, archive, restore and reviewed AI writes are serialized and
-check the caller's revision. Restore appends history. AI receipts and document
+point. An autosave replaces the previous autosave of the same document for up to
+ten minutes and removes its blob after the manifest write. Every other version is
+permanent, and `keep` makes an autosave permanent before a conversation, build,
+kernel or version list refers to it. Reads take the same per-project queue as
+writes, because a blob can disappear after a save. Save, rename, archive, restore
+and reviewed AI writes are serialized and check the caller's revision. Restore
+appends history. AI receipts and document
 versions share the same atomic manifest write, so retry after a conversation
 write failure cannot apply the change twice. `SaveCoordinator` drains edits made
 during a save and lets navigation wait for the same confirmed operation.
@@ -140,14 +145,16 @@ packages/templates. A separate, bundled PDF.js worker renders local PDFs without
 executing PDF scripts, links, forms or attachments.
 
 Document versions now carry SHA-256 digests of their original bytes. Older versions
-remain readable and gain checksums when exported. Document backups include all
-versions, archive state and stable document identities; restoration validates all
-bytes before atomically publishing into an empty document catalog. These backups
+remain readable and gain checksums when exported. Document backups include the
+current version of every document, the newest history that fits in 96 MiB, archive
+state and stable document identities; `fitBackup` chooses the history and the
+backup names what it left out. Restoration validates all bytes before atomically publishing into an empty document catalog. These backups
 exclude evidence-workspace records, conversations and runtime environments. The
 existing evidence export remains separate. Conversation archives can be selected
 and resumed; resuming archives the current conversation first.
 The separate local-project bundle adds active/archived conversations and research
-record snapshots. Restore publishes original document history and an immutable
+record snapshots, and that context takes its space before older versions do.
+Restore publishes original document history and an immutable
 context-document pointer in one manifest commit. Imported conversations can
 resume; edits to the visible context document cannot rewrite their original
 snapshot. Imported research records do not establish current Zotero bindings.

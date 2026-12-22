@@ -30,10 +30,7 @@ const {
 } = require("../src/modules/studio/compilerTemplateCache.ts");
 const { KernelBroker } = require("../src/modules/studio/kernelBroker.ts");
 const { StudioAIService } = require("../src/modules/studio/aiService.ts");
-const {
-  projectBundle,
-  assertProjectSnapshotRevision,
-} = require("../src/modules/studio/projectBundle.ts");
+const { omittedHistoryNotice } = require("../src/modules/studio/backup.ts");
 const { runStudioAI } = require("../src/modules/studio/aiRunner.ts");
 const { documentText } = require("../src/modules/studio/documentText.ts");
 const { CODEX_DEFAULT_MODEL } = require("../src/modules/codex/modelOptions.ts");
@@ -336,7 +333,7 @@ const kernels = new KernelBroker({
     await mkdir(resolve(directory, "workspace"), { recursive: true });
     let total = 0;
     const inputs = [];
-    for (const doc of (await repository.list(projectID)).documents.filter(
+    for (const doc of (await repository.keep(projectID)).documents.filter(
       (doc) => !doc.archived,
     )) {
       const data = await repository.read(
@@ -447,47 +444,41 @@ const server = createServer(async (request, response) => {
       let result;
       switch (message.method) {
         case "backup.project.export": {
-          const documents = JSON.parse(
-            await repository.exportDocuments(projectID, true),
-          );
-          const context = await assistant.exportProjectContext(
-            "Research Studio verification",
-            {
-              project: { projectID, name: "Research Studio verification" },
-              sources: [],
-              artifacts: [],
-              runs: [],
-              members: [],
-            },
-          );
-          assertProjectSnapshotRevision(
-            documents,
-            (await repository.list(projectID)).revision,
+          const { text, omitted } = await repository.exportProjectBundle(
+            projectID,
+            () =>
+              assistant.exportProjectContext("Research Studio verification", {
+                project: { projectID, name: "Research Studio verification" },
+                sources: [],
+                artifacts: [],
+                runs: [],
+                members: [],
+              }),
           );
           const path = resolve(
             root,
             "exports",
             `project-${randomUUID()}.paperpilot.json`,
           );
-          await fileOps.writeTextAtomic(
-            path,
-            projectBundle(documents, context),
-          );
-          result = { path };
+          await fileOps.writeTextAtomic(path, text);
+          result = { path, notice: omittedHistoryNotice(omitted) };
           break;
         }
         case "backup.project.restore":
           result = await assistant.restoreProjectBundle(p.text);
           break;
         case "backup.export": {
-          const text = await repository.exportDocuments(projectID);
+          const documents = await repository.backup(projectID);
           const path = resolve(
             root,
             "exports",
             `documents-${randomUUID()}.paperpilot.json`,
           );
-          await fileOps.writeTextAtomic(path, text);
-          result = { path };
+          await fileOps.writeTextAtomic(path, JSON.stringify(documents));
+          result = {
+            path,
+            notice: omittedHistoryNotice(documents.omitted),
+          };
           break;
         }
         case "backup.restore":
@@ -597,7 +588,12 @@ const server = createServer(async (request, response) => {
             "You",
             "edit",
             p.insertions,
+            p.autosave === true,
           );
+          break;
+        case "keep":
+          await repository.keep(projectID, [p.id]);
+          result = true;
           break;
         case "rename":
           result = await repository.rename(

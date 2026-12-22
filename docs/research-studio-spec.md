@@ -29,11 +29,28 @@ privileged Zotero operations cross a bounded, project-bound message bridge.
 - Store original-format bytes, immutable versions and a revisioned manifest.
   Write a new blob first and atomically advance the manifest last. An interrupted
   save may leave an unreferenced blob but cannot publish incomplete content.
+- Autosaves are the one exception to immutability. While the user keeps editing,
+  the autosave of a document replaces its previous autosave for ten minutes from
+  the first one, so one version stands for that period. It writes the new blob,
+  then the manifest, and removes the replaced blob last. Only the newest version
+  of a document can be replaced, and only while the manifest marks it with
+  `autosave`. Versions from the Save command, an import, restore, rename,
+  insertion, navigation or AI change never carry the mark. The mark is removed
+  before anything names the version: Save after an autosave, the open version
+  list, an AI question, a build, a kernel start or an insertion receipt. Versions
+  stored by 1.0.3 and earlier have no mark. No version is deleted automatically.
+- Document backups and project bundles hold the current version of every document
+  and the newest history that fits in 96 MiB of JSON text. A document's history is
+  cut at one point, so its recent versions stay complete. `omitted` in the backup
+  and a notice name the history that was left out, and the project keeps it. A
+  bundle reserves space for conversations and research records first. The export
+  fails, with the size and the largest files, only when the current versions alone
+  do not fit.
 - Serialize mutations per project. A stale document revision cannot overwrite a
   newer edit. Rename, restore and archive follow the same rule. Restoration adds
   a revision; it does not erase intervening versions.
-- Keep source files and older versions. Unsupported or future storage schemas
-  fail visibly without rewriting them. Empty and corrupt documents are distinct.
+- Keep source files and older versions, except a replaced autosave. Unsupported
+  or future storage schemas fail visibly without rewriting them. Empty and corrupt documents are distinct.
 - AI produces proposals against captured revisions. Applying a proposal is a
   separate user operation. Execution output and manuscript edits have distinct
   permissions and provenance. Code execution does not silently authorize model
@@ -47,8 +64,9 @@ third-party account or silently upload documents.
 
 ## Verification
 
-Test revision conflicts, failed manifest writes, interrupted saves, corrupt/future
-data, project isolation, history restore, non-ASCII filenames and hostile paths.
+Test revision conflicts, failed manifest writes, interrupted saves, replaced
+autosaves, backups with more history than fits, corrupt/future data, project
+isolation, history restore, non-ASCII filenames and hostile paths.
 Verify DOCX formatting, tables, images, comments, citations and tracked changes
 separately with structural and rendered round trips. Native Zotero, actual Word,
 real model/runtime runs are separate evidence layers.
@@ -62,7 +80,7 @@ current build.
 
 | Capability      | Implemented                                                                                                                                                                        | Evidence / remaining work                                                                                                                                                                                                                                               |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Document store  | Original bytes, folders, duplicate, archive, immutable versions, conflicts, SHA-256, backups                                                                                       | Storage/failure tests; native save/reopen and table XML verified                                                                                                                                                                                                        |
+| Document store  | Original bytes, folders, duplicate, archive, versions, merged autosaves, conflicts, SHA-256, backups                                                                               | Storage/failure tests; native save/reopen and table XML verified                                                                                                                                                                                                        |
 | Portability     | Local project bundles with document history, conversations and historical research snapshots; atomic empty-project restore                                                         | Automated round-trip/failure tests; browser export verified; file-chooser restore is blocked by the browser upload setting; imported Zotero sources require explicit rebinding                                                                                          |
 | DOCX            | Editing, formatting, comments/tracked-change surface, original-format export, reviewed AI replacements, figure/table insertion, notes and contents fields                          | Browser comments, footnote/endnote isolation, caption/list round trips and native table insertion verified; Word displayed exported text on 2026-10-24; Word save/refresh/reimport and the full native visual matrix remain                                             |
 | Writing         | CodeMirror, sanitized Markdown, local Tectonic/Typst/MyST builds, PDF page/text preview, starter/custom templates                                                                  | Dated compiler runs and MyST template reuse with OS network denial passed; the 2026-10-24 environment had no compiler on PATH                                                                                                                                           |

@@ -15,7 +15,7 @@ import { nativeCompiler, quiesceNativeCompiler } from "./nativeCompiler";
 import { StudioProjectLifecycle } from "./projectLifecycle";
 import { quiescePersistedStudioProcesses } from "./nativeProcess";
 import { documentHash } from "./documentHash";
-import { projectBundle, assertProjectSnapshotRevision } from "./projectBundle";
+import { omittedHistoryNotice } from "./backup";
 import { referencePassages } from "./referenceEvidence";
 import { openVerifiedResearchWorkspaceEvidence } from "../researchWorkspace/evidenceNavigation";
 import {
@@ -136,28 +136,26 @@ async function openStudioWindow(projectID: string) {
               let result: unknown;
               switch (message.method) {
                 case "backup.project.export": {
-                  const documents = JSON.parse(
-                    await files.exportDocuments(projectID, true),
-                  );
-                  const evidence =
-                    await getResearchWorkspaceProjectRepository().exportProject(
-                      projectID,
-                    );
-                  const context = await assistant.exportProjectContext(
-                    current.project.name,
-                    { ...evidence },
-                  );
-                  assertProjectSnapshotRevision(
-                    documents,
-                    (await files.list(projectID)).revision,
+                  const { text, omitted } = await files.exportProjectBundle(
+                    projectID,
+                    async () => {
+                      const evidence =
+                        await getResearchWorkspaceProjectRepository().exportProject(
+                          projectID,
+                        );
+                      return assistant.exportProjectContext(
+                        current.project.name,
+                        { ...evidence },
+                      );
+                    },
                   );
                   const path = `${getResearchWorkspaceStorageRoot()}/exports/documents/${projectID}/project-${win.crypto.randomUUID()}.paperpilot.json`;
                   await createResearchWorkspaceStorage().writeTextAtomic(
                     path,
-                    projectBundle(documents, context),
+                    text,
                   );
                   lastExport = path;
-                  result = { path };
+                  result = { path, notice: omittedHistoryNotice(omitted) };
                   break;
                 }
                 case "backup.project.restore":
@@ -185,14 +183,17 @@ async function openStudioWindow(projectID: string) {
                   ).responseText;
                   break;
                 case "backup.export": {
-                  const text = await files.exportDocuments(projectID);
+                  const documents = await files.backup(projectID);
                   const path = `${getResearchWorkspaceStorageRoot()}/exports/documents/${projectID}/documents-${win.crypto.randomUUID()}.paperpilot.json`;
                   await createResearchWorkspaceStorage().writeTextAtomic(
                     path,
-                    text,
+                    JSON.stringify(documents),
                   );
                   lastExport = path;
-                  result = { path };
+                  result = {
+                    path,
+                    notice: omittedHistoryNotice(documents.omitted),
+                  };
                   break;
                 }
                 case "backup.restore":
@@ -324,7 +325,12 @@ async function openStudioWindow(projectID: string) {
                     "You",
                     "edit",
                     payload.insertions,
+                    payload.autosave === true,
                   );
+                  break;
+                case "keep":
+                  await files.keep(projectID, [payload.id]);
+                  result = true;
                   break;
                 case "rename":
                   result = await files.rename(
