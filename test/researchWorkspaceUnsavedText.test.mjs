@@ -6,6 +6,7 @@ import {
   openWindow,
   paper,
   saveComparisons,
+  selectionSnapshot,
 } from "./helpers/researchWorkspaceWindow.mjs";
 
 const DRAFT =
@@ -294,10 +295,15 @@ test("a new note for a candidate that is already saved is not dropped", async (t
   view.type(CANDIDATE[3], "A better reason");
   await view.press("Save candidate");
   assert.match(view.message(), /“Mamba” is already in the inbox/);
-  assert.equal(view.find(CANDIDATE[3]).value, "A better reason");
+  assert.equal(view.find(CANDIDATE[3]).value, "");
+  const row = view.root().querySelector('[data-restore-key^="candidate-note"]');
+  assert.equal(row.value, "A better reason");
   view.win.answer = false;
   assert.equal(view.closeButton(), true);
-  assert.match(view.takePrompts()[0], /the new candidate/);
+  assert.match(view.takePrompts()[0], /a candidate note/);
+
+  await view.press("Save note");
+  await assertLeavesWithoutQuestion(view);
 });
 
 test("draft text typed while its checklist is built stays unsaved", async (t) => {
@@ -472,4 +478,165 @@ test("the home keeps or asks about text in its forms", async (t) => {
     )
   ).find((entry) => entry.project.templateSnapshot);
   assert.equal(project.description, "Another description");
+});
+
+test("text typed while the PDFs are read is saved or asked about", async (t) => {
+  const view = await openWindow(t);
+  view.select(["C"]);
+  await view.press("Use Zotero selection");
+  const read = Promise.withResolvers();
+  const load = selectionSnapshot.loadResearchWorkspaceSnapshotPapers;
+  t.mock.method(
+    selectionSnapshot,
+    "loadResearchWorkspaceSnapshotPapers",
+    async (snapshot) => {
+      await read.promise;
+      return load(snapshot);
+    },
+  );
+  const home = view.root();
+  const form = home.querySelector(".pprw-start-option");
+  view.type(view.find("Project name", form), "Before");
+  const create = view.press("Create project with 1 paper");
+  view.type(view.find("Project name", form), "While reading");
+  view.type(
+    [
+      ...home.querySelectorAll(
+        '[data-typed-text="the project from a template"]',
+      ),
+    ].find((field) => field.tagName === "TEXTAREA"),
+    "A new description",
+  );
+  view.win.answer = false;
+  read.resolve();
+  await create;
+  assert.equal(view.onProject(), false);
+  assert.match(view.takePrompts()[0], /the project from a template/);
+
+  view.win.answer = true;
+  await view.press("Create project with 1 paper");
+  assert.ok(view.onProject());
+  assert.match(view.root().textContent, /While reading/);
+});
+
+test("an emptied suggestion and an incomplete form ask nothing", async (t) => {
+  const view = await openWindow(t, { question: "Project question?" });
+  view.select(["C"]);
+  await view.press("Use Zotero selection");
+  const form = view.root().querySelector(".pprw-start-option");
+  view.type(view.find("Project name", form), "");
+  assert.equal(view.closeButton(), false);
+  view.type(view.find("Research question (optional)", form), "Typed?");
+  assert.equal(view.closeButton(), false);
+  assert.equal(view.takePrompts().length, 1);
+  view.type(view.find("Research question (optional)", form), "");
+
+  await view.openProject();
+  await view.openTools();
+  view.type(SYNTHESIS, "");
+  await assertLeavesWithoutQuestion(view);
+});
+
+test("an imported draft asks nothing, also when it is long or redrawn", async (t) => {
+  const view = await openWindow(t);
+  await facade.extractResearchWorkspaceCitationContexts({
+    papers: ["A", "B", "C"].map(paper),
+    projectID: view.projectID,
+  });
+  await view.openProject();
+  const choose = async (name, text) => {
+    const file = view.root().querySelector("input[type='file']");
+    Object.defineProperty(file, "files", {
+      configurable: true,
+      value: [
+        { name, size: text.length, slice: () => ({ text: async () => text }) },
+      ],
+    });
+    file.dispatchEvent(new view.win.Event("change", { bubbles: true }));
+    await view.until("draft", () => view.find(DRAFT).value === text);
+  };
+  const long = "A sentence of a chapter. ".repeat(1600);
+  await choose("chapter.md", long);
+  await view.press("Build / refresh citation health checklist");
+  assert.equal(view.find(DRAFT).value, long);
+  assert.equal(view.closeButton(), false);
+  await view.press("Save project");
+  await choose("b.md", "Another draft.");
+  assert.deepEqual(view.takePrompts(), []);
+
+  view.type(DRAFT, "Another draft, edited.");
+  view.win.answer = false;
+  assert.equal(view.closeButton(), true);
+  assert.match(view.takePrompts()[0], /the draft text/);
+  view.type(DRAFT, "Another draft.");
+  await assertLeavesWithoutQuestion(view);
+});
+
+test("text of a comparison that is gone stays on the page to copy", async (t) => {
+  const view = await openWindow(t);
+  await saveComparisons(view, ["Speed"]);
+  await view.openProject();
+  view.type(COMPARISON, "Different hardware");
+  await saveComparisons(view, ["Cost"]);
+  await view.press("Save project");
+  assert.equal(view.find(COMPARISON).value, "");
+  const notice = () => view.root().querySelector("[data-lost-text]");
+  assert.match(notice().textContent, /“Different hardware”/);
+  await view.press("Save project");
+  assert.equal(view.root().querySelectorAll("[data-lost-text]").length, 1);
+  await view.press("Dismiss", notice());
+  assert.equal(notice(), null);
+});
+
+test("a comparison reason that is too long is not cut", async (t) => {
+  const view = await openWindow(t);
+  await saveComparisons(view, ["Speed"]);
+  await view.openProject();
+  view.type(COMPARISON, "x".repeat(801));
+  await view.press("Confirm rule result");
+  assert.match(view.message(), /801 characters. The limit is 800/);
+  assert.equal(view.find(COMPARISON).value.length, 801);
+  view.type(COMPARISON, "x".repeat(800));
+  await view.press("Confirm rule result");
+  await assertLeavesWithoutQuestion(view);
+});
+
+test("a reading choice saved after leaving does not reopen the project", async (t) => {
+  const view = await openWindow(t);
+  await view.openProject();
+  const saved = Promise.withResolvers();
+  const update = facade.updateResearchWorkspaceReadingState;
+  let done = false;
+  t.mock.method(
+    facade,
+    "updateResearchWorkspaceReadingState",
+    async (input) => {
+      await saved.promise;
+      await update(input);
+      done = true;
+    },
+  );
+  view.change(view.find("Reading progress for Paper A"), "up-next");
+  await view.press("All projects");
+  view.type("Project name", "Typed on the home");
+  saved.resolve();
+  await view.until("save", () => done);
+  await delay(20);
+  assert.equal(view.onProject(), false);
+  assert.equal(view.find("Project name").value, "Typed on the home");
+});
+
+test("text is shown when the analysis tools cannot be drawn again", async (t) => {
+  const view = await openWindow(t);
+  await view.openProject();
+  await view.openTools();
+  view.type(SYNTHESIS, "Which one is faster?");
+  t.mock.method(facade, "loadResearchWorkspaceState", async () => {
+    throw new Error("State file is broken.");
+  });
+  await view.press("Open analysis tools");
+  assert.match(
+    view.root().querySelector(".pprw-result").textContent,
+    /Your text was not saved: “Which one is faster\?”/,
+  );
 });

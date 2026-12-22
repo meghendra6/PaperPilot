@@ -7,9 +7,10 @@ import {
 import { getPref } from "../../utils/prefs";
 import { copyTextToClipboard } from "../components/ChatMessage";
 import { renderResearchWorkspaceArtifactEnvelope } from "./artifactRenderer";
-import type {
-  ContradictionClassification,
-  ContradictionGapDashboard,
+import {
+  MAX_CONTRADICTION_REVIEW_REASON_CHARACTERS,
+  type ContradictionClassification,
+  type ContradictionGapDashboard,
 } from "./contradictionGap";
 import { element } from "./dom";
 import { openVerifiedResearchWorkspaceEvidence } from "./evidenceNavigation";
@@ -51,8 +52,9 @@ import {
   currentScreeningEvent,
 } from "./screeningLog";
 import {
+  currentField,
   isUnsavedText,
-  markHeldByResult,
+  markHeld,
   nameText,
   setSavedText,
   trackSentText,
@@ -112,7 +114,6 @@ export function renderCitationHealthPanel(
   );
   nameText("the draft name", draftName);
   nameText("the draft text", draftText);
-  let importedText: string | undefined;
   const draftFile = element(doc, "input", "pprw-input");
   draftFile.type = "file";
   draftFile.accept = ".txt,.md,.markdown,text/plain,text/markdown";
@@ -123,7 +124,6 @@ export function renderCitationHealthPanel(
       if (!file) return;
       if (
         isUnsavedText(draftText) &&
-        draftText.value !== importedText &&
         !doc.defaultView?.confirm(
           `Importing “${file.name}” replaces the text in the draft field, which is not saved. Continue?`,
         )
@@ -136,10 +136,14 @@ export function renderCitationHealthPanel(
         // Bound the UI read as defense in depth. The report builder applies a
         // second, smaller source and persisted-excerpt bound.
         draftText.value = await file.slice(0, 500_000).text();
-        draftName.value = file.name;
-        importedText = draftText.value;
-        // No input event marks a text that was not typed.
+        if (!isUnsavedText(draftName)) {
+          draftName.value = file.name;
+          markHeld(draftName);
+        }
+        // No input event marks a text that was not typed. The file holds it,
+        // so leaving asks nothing.
         draftText.dataset.dirty = draftName.dataset.dirty = "true";
+        markHeld(draftText);
         setMessage(
           root,
           file.size > 500_000
@@ -186,13 +190,11 @@ export function renderCitationHealthPanel(
         });
         // The checklist holds this draft now, so no question is asked for it.
         // Text typed while the checklist was built stays unsaved.
-        if (
-          sent.text.trim() &&
-          sent.text.length <= SAVED_DRAFT_CHARACTERS &&
-          draftText.value === sent.text &&
-          draftName.value === sent.name
-        )
-          markHeldByResult(draftText, draftName);
+        if (sent.text.trim()) {
+          markHeld(currentField(draftName), sent.name);
+          if (sent.text.length <= SAVED_DRAFT_CHARACTERS)
+            markHeld(currentField(draftText), sent.text);
+        }
         await navigation.renderProject(
           root,
           details.project.projectID,
@@ -675,6 +677,16 @@ export function renderContradictionGapPanel(
     classification.addEventListener("change", resetSubmission);
     reason.addEventListener("input", resetSubmission);
     const submit = async (action: "confirm" | "reclassify" | "dismiss") => {
+      // The saved review would keep only the first part.
+      const length = reason.value.trim().length;
+      if (length > MAX_CONTRADICTION_REVIEW_REASON_CHARACTERS) {
+        setMessage(
+          root,
+          `The reason has ${length.toLocaleString("en-US")} characters. The limit is ${MAX_CONTRADICTION_REVIEW_REASON_CHARACTERS}. Nothing was saved.`,
+          "error",
+        );
+        return;
+      }
       submissionID ??= `gap-review-${Date.now().toString(36)}-${Math.random()
         .toString(36)
         .slice(2, 10)}`;
@@ -1237,6 +1249,8 @@ export function renderProjectPapers(
             | "needs-review"
             | "understood",
         });
+        // The reader can leave the project while this is saved.
+        if (!navigation.showsProject(root, details.project.projectID)) return;
         await navigation.renderProject(
           root,
           details.project.projectID,

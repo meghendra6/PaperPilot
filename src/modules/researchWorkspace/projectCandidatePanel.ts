@@ -15,7 +15,15 @@ import {
   textInput,
   warnRunningAnalysis,
 } from "./projectSurfaceShared";
-import { nameText, trackSentText } from "./unsavedText";
+import {
+  currentField,
+  isUnsavedText,
+  nameText,
+  trackSentText,
+  type TextField,
+} from "./unsavedText";
+
+const noteKey = (candidateID: string) => `candidate-note:${candidateID}`;
 
 export function renderProjectCandidateInbox(
   doc: Document,
@@ -79,11 +87,35 @@ export function renderProjectCandidateInbox(
         },
         userNote: typedNote,
       });
-      // Saving a candidate that is already in the inbox changes nothing.
       if (typedNote && typedNote !== candidate.userNote) {
+        // Saving a candidate that is already in the inbox changes nothing,
+        // so its new note goes to the row that can save it.
+        await refresh();
+        const row = (
+          Array.from(root.querySelectorAll("[data-restore-key]")) as TextField[]
+        ).find(
+          (field) =>
+            field.dataset.restoreKey === noteKey(candidate.candidateID),
+        );
+        const { title: name } = candidate.metadata;
+        if (!row || isUnsavedText(row)) {
+          setMessage(
+            root,
+            `“${name}” is already in the inbox, so this note was not saved. Save the note in its row below first.`,
+            "warning",
+          );
+          return;
+        }
+        row.value = typedNote;
+        row.dataset.dirty = "true";
+        for (const field of [title, doi, url, note].map(currentField)) {
+          field.value = field.defaultValue = "";
+          delete field.dataset.dirty;
+        }
+        row.focus();
         setMessage(
           root,
-          `“${candidate.metadata.title}” is already in the inbox, so this note was not saved. Put the note in its row below and choose Save note.`,
+          `“${name}” is already in the inbox. Your note is in its row below. Choose Save note to replace the earlier note.`,
           "warning",
         );
         return;
@@ -139,6 +171,7 @@ export function renderProjectCandidateInbox(
       candidate.userNote ?? "",
     );
     nameText("a candidate note", userNote);
+    userNote.dataset.restoreKey = noteKey(candidate.candidateID);
     let shown = {
       revision: candidatesRevision,
       note: candidate.userNote ?? "",

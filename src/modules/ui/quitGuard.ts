@@ -14,6 +14,9 @@ export interface GuardedWindow {
 const TOPIC = "quit-application-requested";
 const windows = new Set<GuardedWindow>();
 let asking = false;
+/** Windows announces a logout to each window, so one answer serves them. */
+const ANSWER_LASTS_MS = 3000;
+let accepted: { text: string; at: number } | undefined;
 
 /** The flag that stops the quit when an observer sets it. */
 function cancelFlag(subject: unknown): { data: boolean } | undefined {
@@ -28,20 +31,26 @@ function cancelFlag(subject: unknown): { data: boolean } | undefined {
 function mayQuit(): boolean {
   const open = [...windows]
     .filter((entry) => !entry.win.closed)
-    .map((entry) => ({ win: entry.win, ...entry.loss() }))
-    .filter((entry) => entry.unsavedText.length);
-  if (!open.length) return true;
+    .map((entry) => ({ win: entry.win, ...entry.loss() }));
+  const unsavedText = open.flatMap((entry) => entry.unsavedText);
+  const first = open.find((entry) => entry.unsavedText.length);
+  if (!first) return true;
+  const text = JSON.stringify(unsavedText);
+  if (accepted?.text === text && Date.now() - accepted.at < ANSWER_LASTS_MS)
+    return true;
   // The question belongs to a window that may be minimized or covered.
-  open[0].win.focus();
-  return confirmLoss(
+  first.win.focus();
+  const agreed = confirmLoss(
     {
       action: "Quitting Zotero",
       closing: "zotero",
       running: open.some((entry) => entry.running),
-      unsavedText: open.flatMap((entry) => entry.unsavedText),
+      unsavedText,
     },
-    { win: open[0].win },
+    { win: first.win },
   );
+  accepted = agreed ? { text, at: Date.now() } : undefined;
+  return agreed;
 }
 
 const observer = {
@@ -79,6 +88,7 @@ export function guardQuit(entry: GuardedWindow): () => void {
 
 /** Plugin shutdown closes the windows itself, so nothing is asked then. */
 export function stopQuitGuard() {
+  accepted = undefined;
   if (!windows.size) return;
   windows.clear();
   Services.obs.removeObserver(observer, TOPIC);

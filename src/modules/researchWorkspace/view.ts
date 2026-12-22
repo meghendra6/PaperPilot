@@ -41,7 +41,9 @@ import {
 } from "./paperSource";
 import { confirmLoss } from "./runGuard";
 import {
-  markHeldByResult,
+  heldText,
+  markHeld,
+  markSuggestion,
   nameText,
   neverAskAbout,
   setSavedText,
@@ -94,8 +96,8 @@ export interface ResearchWorkspaceViewOptions {
 /** A question for Project synthesis that is not the project's own question. */
 export interface TypedQuestion {
   text: string;
-  /** True once a saved synthesis holds this question. */
-  saved: boolean;
+  /** The question that a saved synthesis already holds. */
+  held?: string;
 }
 
 interface ResearchWorkspaceViewKeep {
@@ -677,6 +679,16 @@ export async function renderResearchWorkspaceView(
       "error",
       generation,
     );
+    // The fields for this text are not drawn now.
+    const kept = [
+      (options.keep?.synthesisQuestion ?? options.typedQuestion)?.text,
+      options.keep?.crossAnswer,
+    ].filter((text) => text?.trim());
+    if (isCurrent(root, generation))
+      for (const text of kept)
+        result.append(
+          element(doc, "p", "", `Your text was not saved: “${text}”`),
+        );
     return;
   }
 
@@ -890,15 +902,17 @@ export async function renderResearchWorkspaceView(
   setSavedText(synthesisQuestion, options.projectQuestion ?? "");
   synthesisQuestion.dataset.synthesisQuestion = "true";
   nameText("your question for Project synthesis", synthesisQuestion);
+  markSuggestion(synthesisQuestion);
   // Text kept from the earlier render is still unsaved, unless a saved
   // synthesis holds it.
   const typedQuestion =
     options.keep?.synthesisQuestion ?? options.typedQuestion;
   if (typedQuestion && typedQuestion.text !== synthesisQuestion.value) {
     synthesisQuestion.value = typedQuestion.text;
-    if (typedQuestion.saved) markHeldByResult(synthesisQuestion);
-    else synthesisQuestion.dataset.dirty = "true";
+    synthesisQuestion.dataset.dirty = "true";
   }
+  if (typedQuestion?.held !== undefined)
+    markHeld(synthesisQuestion, typedQuestion.held);
   const runMulti = (
     operation: ResearchWorkspaceMultiOperation,
     label: string,
@@ -1000,8 +1014,7 @@ export async function renderResearchWorkspaceView(
           signal,
           onStatus,
         });
-        if (synthesisQuestion.value.trim() === question.trim())
-          markHeldByResult(synthesisQuestion);
+        markHeld(synthesisQuestion, question);
         renderOutput(
           root,
           "Project synthesis",
@@ -1406,7 +1419,7 @@ export async function renderResearchWorkspaceView(
       keep: {
         synthesisQuestion: {
           text: synthesisQuestion.value,
-          saved: synthesisQuestion.dataset.dirty === "saved",
+          held: heldText(synthesisQuestion),
         },
         crossQuestion: crossQuestion.textContent ?? "",
         crossAnswer: crossAnswer.value,
@@ -1530,7 +1543,7 @@ export function typedSynthesisQuestion(
     "textarea[data-synthesis-question]",
   );
   return field?.value.trim() && field.value !== field.defaultValue
-    ? { text: field.value, saved: field.dataset.dirty === "saved", field }
+    ? { text: field.value, held: heldText(field), field }
     : undefined;
 }
 

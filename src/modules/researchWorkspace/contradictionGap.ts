@@ -21,6 +21,7 @@ export { researchWorkspaceArtifactPayloadFingerprint };
 
 export const CONTRADICTION_GAP_DASHBOARD_VERSION =
   "contradiction-gap-dashboard-v1" as const;
+export const MAX_CONTRADICTION_REVIEW_REASON_CHARACTERS = 800;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -1265,7 +1266,10 @@ export function applyContradictionGapReview(params: {
     (entry) => entry.relationshipID === params.input.relationshipID,
   );
   if (!relationship) throw new Error("Unknown dashboard relationship.");
-  const reason = cleanText(params.input.reason, 800);
+  const reason = cleanText(
+    params.input.reason,
+    MAX_CONTRADICTION_REVIEW_REASON_CHARACTERS,
+  );
   if (
     params.input.action === "reclassify" &&
     (!params.input.toClassification || !reason)

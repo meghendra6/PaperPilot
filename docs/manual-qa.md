@@ -1137,8 +1137,9 @@ narrow width.
   them. Choose **← All projects**, **Archive**, **Delete project…**, the close
   button of the window, and **Quit Zotero** (also from the Dock on macOS). Each
   asks once and names the three texts. Keep them each time: the text is still in
-  its fields, and the status line names the tabs. Repeat while an analysis runs:
-  one question covers the run and the text.
+  its fields. After **← All projects** and the close button, the status line
+  names the tabs. Repeat while an analysis runs: one question covers the run and
+  the text.
 - Save every form of a project once, with a space at the end of the text. Then
   choose **← All projects** and close the window. Nothing is asked.
 - Type into **New project** and the template preview on the home. Restore and

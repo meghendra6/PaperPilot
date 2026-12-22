@@ -1,4 +1,5 @@
 import { renderProjectCandidateInbox } from "./projectCandidatePanel";
+import { copyTextToClipboard } from "../components/ChatMessage";
 import { openStudio } from "../studio/window";
 import { isResearchWorkspaceMemberExcluded } from "./memberState";
 import { isResearchWorkspaceOwnerActive } from "./projectRunAdmission";
@@ -64,6 +65,7 @@ import {
   captureSurfaceState,
   restoreSurfaceState,
   trackDirtyInputs,
+  type LostText,
 } from "./projectSurfaceState";
 import { renderSafeZoteroSyncPanel } from "./projectSyncPanel";
 import {
@@ -79,7 +81,7 @@ import { papersLabel } from "./surfaceSelection";
 import type { ResearchWorkspaceSurfaceSelection } from "./surfaceSelection";
 import {
   isUnsavedText,
-  markHeldByResult,
+  markHeld,
   nameText,
   trackSentText,
 } from "./unsavedText";
@@ -114,6 +116,8 @@ function tabSuffix(root: HTMLElement) {
 }
 
 const navigation: ProjectNavigation = {
+  showsProject: (root, projectID) =>
+    projectContexts.get(root)?.projectID === projectID,
   renderProject,
   renderHome: renderResearchWorkspaceProjectSurface,
 };
@@ -131,6 +135,29 @@ function selectProjectTab(root: HTMLElement, tab: ResearchWorkspaceProjectTab) {
 function revealProjectPanel(root: HTMLElement, node: Element | null) {
   const tab = projectTabOf(node);
   if (tab) selectProjectTab(root, tab);
+}
+
+/** Shows typed text whose field is gone, such as a removed comparison. */
+function renderLostText(doc: Document, { name, text }: LostText) {
+  const notice = element(doc, "div", "pprw-project-warning pprw-row");
+  notice.dataset.lostText = "true";
+  notice.setAttribute("role", "status");
+  notice.append(
+    element(
+      doc,
+      "span",
+      "",
+      `This page no longer has the field for ${name}. Your text was not saved: “${text}”`,
+    ),
+    plainButton(doc, "Copy text", () => copyTextToClipboard(text, doc)),
+    plainButton(
+      doc,
+      "Dismiss",
+      () => notice.remove(),
+      "pprw-button pp-btn pp-btn--ghost",
+    ),
+  );
+  return notice;
 }
 
 /**
@@ -153,9 +180,11 @@ function restoreSavedDraft(
       return `This checklist was built with ${title}, but the draft name field holds other text. Clear the field and choose Rerun to check the saved draft.`;
     text.value = draft.text;
     name.value = draft.name ?? "";
-    // The mark keeps the text over the next redraw. The checklist holds it,
-    // so leaving asks nothing.
-    markHeldByResult(text, name);
+    // The next redraw keeps only marked fields. The checklist holds this
+    // text, so leaving asks nothing.
+    text.dataset.dirty = name.dataset.dirty = "true";
+    markHeld(text);
+    markHeld(name);
   }
   if (text.value !== draft.text)
     return `This checklist was built with ${title}, but the draft field holds other text. Clear the field and choose Rerun to check the saved draft, or choose ${buttonLabel} to check your text.`;
@@ -339,7 +368,7 @@ function renderProjectSettings(
           setMessage(root, "Saving project…");
           // Only edited fields are sent. A chat question can set the research
           // question after this form was drawn. A field is compared with its
-          // own first text, because it shows a line break as a space.
+          // own first text, because a one-line field drops line breaks.
           const questionEdited = question.value !== question.defaultValue;
           const sent = trackSentText(name, question);
           await updateResearchWorkspaceProject(projectID, {
@@ -896,6 +925,12 @@ async function renderProject(
   if (operations.parentElement !== analyze) analyze.append(operations);
   const lasting = options.keepMessage ? lastingMessage(root) : undefined;
   if (lasting) message.replaceWith(lasting.cloneNode(true));
+  // The reader closes these. A redraw keeps them until then.
+  const notices = sameProject
+    ? (Array.from(
+        root.querySelectorAll(":scope > [data-lost-text]"),
+      ) as Element[])
+    : [];
   for (const child of Array.from(root.children)) {
     if (child !== analyze) child.remove();
   }
@@ -903,7 +938,12 @@ async function renderProject(
   if (analyze.parentElement !== root) root.append(analyze);
   root.append(panels.papers, panels.results, panels.checks, panels.settings);
   showProjectTab(root, tab);
-  if (surfaceState) restoreSurfaceState(root, operations, surfaceState);
+  const lost = surfaceState
+    ? restoreSurfaceState(root, operations, surfaceState)
+    : [];
+  root
+    .querySelector("[data-project-message]")
+    ?.after(...notices, ...lost.map((entry) => renderLostText(doc, entry)));
   scope.sync();
   if (options.message)
     setMessage(root, options.message.text, options.message.kind);

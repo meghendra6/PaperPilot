@@ -25,6 +25,7 @@ import type { ResearchWorkspaceProjectTemplatePreview } from "./projectTemplates
 import { confirmLoss } from "./runGuard";
 import { papersLabel } from "./surfaceSelection";
 import {
+  markSuggestion,
   nameText,
   trackSentText,
   unsavedTextFields,
@@ -38,8 +39,8 @@ export interface ProjectTemplateCreatorOptions {
   papers(
     report: (message: string) => void,
   ): Promise<{ papers: readonly ResearchWorkspacePaper[]; unread: number }>;
-  /** Asks before a new project page drops text outside this form. */
-  leave(form: HTMLElement): boolean;
+  /** Asks before the new project page drops text outside this form. */
+  leave(form: HTMLElement, projectName: string): boolean;
   open(
     projectID: string,
     papers: readonly ResearchWorkspacePaper[],
@@ -145,13 +146,14 @@ export function renderProjectTemplateCreator(
       previewHost.append(labeledField(doc, assumption.label, input));
       return { assumption, input };
     });
-    nameText(
-      "the project from a template",
+    const fields = [
       projectName,
       description,
       researchQuestion,
       ...assumptions.map((entry) => entry.input),
-    );
+    ];
+    nameText("the project from a template", ...fields);
+    markSuggestion(...fields);
     const presets = renderPresetChoices(doc, preview.capabilityPresetIDs);
     previewHost.append(
       presets.element,
@@ -167,23 +169,27 @@ export function renderProjectTemplateCreator(
           ? `Create project from template with ${papersLabel(options.includedPapers)}`
           : "Create project from template",
         async () => {
-          if (!options.leave(section)) return;
-          // The fields are read here. A redraw restores typed text without
-          // input events, so a copy kept by listeners would be stale.
-          const edited: ResearchWorkspaceProjectTemplatePreview = {
-            ...preview,
-            projectName: projectName.value,
-            description: description.value,
-            researchQuestion: researchQuestion.value,
-            assumptions: assumptions.map(({ assumption, input }) => ({
-              ...assumption,
-              value: input.value,
-            })),
-            capabilityPresetIDs: presets.selected(),
-          };
           status.clear();
           try {
             const loaded = await options.papers(status.info);
+            // Asked after the PDFs were read, so text typed meanwhile counts.
+            if (!options.leave(section, projectName.value)) {
+              status.clear();
+              return;
+            }
+            // The fields are read here. A redraw restores typed text without
+            // input events, so a copy kept by listeners would be stale.
+            const edited: ResearchWorkspaceProjectTemplatePreview = {
+              ...preview,
+              projectName: projectName.value,
+              description: description.value,
+              researchQuestion: researchQuestion.value,
+              assumptions: assumptions.map(({ assumption, input }) => ({
+                ...assumption,
+                value: input.value,
+              })),
+              capabilityPresetIDs: presets.selected(),
+            };
             status.info("Creating the project without running capabilities…");
             const created = await createResearchWorkspaceProjectFromTemplate(
               edited,

@@ -12,6 +12,7 @@ import type { ResearchWorkspaceFileOps } from "../src/modules/researchWorkspace/
 import { ResearchWorkspaceProjectRepository } from "../src/modules/researchWorkspace/persistence/projectRepository";
 import type * as ProjectWindow from "../src/modules/researchWorkspace/projectWindowView";
 import * as storage from "../src/modules/researchWorkspace/storage";
+import { isUnsavedText } from "../src/modules/researchWorkspace/unsavedText";
 import { createGlobalStateRestorer } from "./helpers/globalState";
 
 /** The toolkit is published for the Zotero bundle only, not for Node. */
@@ -700,7 +701,7 @@ test("a draft imported from a file stays in its field when the page is drawn aga
   await window.build();
   // The checklist holds the draft now, so it does not count as unsaved.
   assert.equal(window.draftField().value, DRAFT);
-  assert.equal(window.draftField().dataset.dirty, "saved");
+  assert.equal(isUnsavedText(window.draftField()), false);
   assert.deepEqual((await window.checklists()).at(-1), [
     "complete",
     "chapter.md",

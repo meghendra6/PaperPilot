@@ -28,7 +28,7 @@ import {
   summarizeResearchWorkspaceSelection,
   type ResearchWorkspaceSurfaceSelection,
 } from "./surfaceSelection";
-import { nameText } from "./unsavedText";
+import { markSuggestion, nameText } from "./unsavedText";
 
 export interface ProjectHomeContext {
   root: HTMLElement;
@@ -46,8 +46,22 @@ export interface ProjectHomeContext {
 }
 
 const SELECTION_SCOPE_LABEL = "Zotero selection";
-/** Creating a project saves its own form and replaces the other forms. */
-const CREATING = "Creating this project";
+
+/**
+ * Asks before creating a project drops the text of the other forms. Its own
+ * form is saved. Without a name the project cannot be created, so nothing is
+ * asked then.
+ */
+function mayCreate(
+  context: ProjectHomeContext,
+  form: HTMLElement,
+  projectName: string,
+) {
+  return (
+    !projectName.trim() ||
+    confirmLeaving(context.root, "Creating this project", { except: [form] })
+  );
+}
 
 /** Opens a project unless the reader keeps the text in the home forms. */
 async function openFromHome(
@@ -202,15 +216,20 @@ function renderCreateFromSelection(
   const question = textInput(doc, "Research question (optional)", "");
   question.placeholder = "For example: How reliable are LLM judges?";
   nameText("the new project", name, question);
+  markSuggestion(name, question);
   const status = formStatus(doc);
   const create = button(
     doc,
     `Create project with ${papersLabel(count)}`,
     async () => {
-      if (!confirmLeaving(context.root, CREATING, { except: [option] })) return;
       status.clear();
       try {
         const loaded = await selectedPapers(context, status.info);
+        // Asked after the PDFs were read, so text typed meanwhile counts.
+        if (!mayCreate(context, option, name.value)) {
+          status.clear();
+          return;
+        }
         status.info("Creating the project…");
         const created = await createResearchWorkspaceProject({
           name: name.value,
@@ -280,9 +299,9 @@ function renderAddSelectionToProject(
         (entry) => entry.projectID === choice.value,
       );
       if (!project) return;
-      if (!confirmLeaving(context.root, `Opening “${project.name}”`)) return;
       try {
-        await addSelectionAndOpen(context, project, status.info);
+        if (!(await addSelectionAndOpen(context, project, status.info)))
+          status.clear();
       } catch (error) {
         status.error(error);
       }
@@ -298,6 +317,8 @@ async function addSelectionAndOpen(
   report: (message: string) => void,
 ) {
   const loaded = await selectedPapers(context, report);
+  // Asked after the PDFs were read, so text typed meanwhile counts.
+  if (!confirmLeaving(context.root, `Opening “${project.name}”`)) return false;
   report(`Adding the papers to “${project.name}”…`);
   await addPapersToResearchWorkspaceProject(project.projectID, loaded.papers);
   await openWithPapers(context, project.projectID, loaded.papers, {
@@ -308,6 +329,7 @@ async function addSelectionAndOpen(
     )} The analysis tools below use these papers.`,
     kind: loaded.unread ? "warning" : "success",
   });
+  return true;
 }
 
 /** Projects that do not hold the whole selection yet. */
@@ -348,10 +370,13 @@ function renderExistingProjects(
       doc,
       "Open",
       async () => {
-        if (!confirmLeaving(context.root, `Opening “${project.name}”`)) return;
         status.clear();
         try {
           const loaded = await selectedPapers(context, status.info);
+          if (!confirmLeaving(context.root, `Opening “${project.name}”`)) {
+            status.clear();
+            return;
+          }
           await openWithPapers(context, project.projectID, loaded.papers, {
             text: `Opened “${project.name}”. The analysis tools below use the ${papersLabel(loaded.papers.length)} you selected.`,
             kind: "success",
@@ -519,6 +544,7 @@ function renderNewProject(context: ProjectHomeContext) {
   const question = textInput(doc, "Research question (optional)");
   question.placeholder = "For example: How reliable are LLM judges?";
   nameText("the new project", name, question);
+  markSuggestion(name, question);
   const status = formStatus(doc);
   section.append(
     element(doc, "h2", "", "New project"),
@@ -539,8 +565,7 @@ function renderNewProject(context: ProjectHomeContext) {
       doc,
       "Create empty project",
       async () => {
-        if (!confirmLeaving(context.root, CREATING, { except: [section] }))
-          return;
+        if (!mayCreate(context, section, name.value)) return;
         status.clear();
         try {
           const created = await createResearchWorkspaceProject({
@@ -566,7 +591,7 @@ function renderTemplates(context: ProjectHomeContext) {
   return renderProjectTemplateCreator(context.root.ownerDocument, {
     includedPapers: context.selection?.titles.length ?? 0,
     papers: (report) => selectedPapers(context, report),
-    leave: (form) => confirmLeaving(context.root, CREATING, { except: [form] }),
+    leave: (form, projectName) => mayCreate(context, form, projectName),
     open: (projectID, papers, message) =>
       openWithPapers(context, projectID, papers, message),
   });
@@ -576,14 +601,15 @@ function renderArchivedProjects(context: ProjectHomeContext) {
   const doc = context.root.ownerDocument;
   const { home, root, capturedPapers } = context;
   const archived = element(doc, "details", "pprw-project-panel");
-  archived.append(
-    element(
-      doc,
-      "summary",
-      "pprw-section-title",
-      `Archived projects (${home.archivedProjects.length})`,
-    ),
+  const summary = element(
+    doc,
+    "summary",
+    "pprw-section-title",
+    `Archived projects (${home.archivedProjects.length})`,
   );
+  // The count changes when a project is restored or deleted here.
+  summary.dataset.restoreKey = "archived-projects";
+  archived.append(summary);
   const list = element(doc, "ul", "pprw-capture-list pprw-archived-list");
   for (const project of home.archivedProjects) {
     const item = element(doc, "li", "pprw-archived-project");

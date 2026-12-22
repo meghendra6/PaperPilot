@@ -28,7 +28,7 @@ function setup(t: TestContext) {
     stopQuitGuard();
     for (const [name, value] of previous) scope[name as string] = value;
   });
-  const window = (names: string[], answer: () => boolean) => {
+  const window = (names: string[], answer: () => boolean, running = false) => {
     const win = {
       closed: false,
       focused: 0,
@@ -43,7 +43,7 @@ function setup(t: TestContext) {
     };
     const release = guardQuit({
       win: win as unknown as Window,
-      loss: () => ({ unsavedText: names }),
+      loss: () => ({ unsavedText: names, running }),
     });
     return { win, release };
   };
@@ -111,4 +111,14 @@ test("plugin shutdown removes the observer before its windows close", (t) => {
   assert.equal(observers.length, 0);
   release();
   assert.equal(observers.length, 0);
+});
+
+test("the question names a run in another window, and one answer serves a logout", (t) => {
+  const { window, quit } = setup(t);
+  const { win } = window(["the draft text"], () => true);
+  window([], () => true, true);
+  assert.equal(quit(), false);
+  assert.match(win.questions[0], /analysis/);
+  assert.equal(quit(), false);
+  assert.equal(win.questions.length, 1);
 });

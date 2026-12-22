@@ -6,6 +6,7 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { buildKillProcessTreeScript } from "../src/modules/ai/runCompletion";
 import { buildBackgroundCodexShellScript } from "../src/modules/codex/shell";
 
@@ -111,7 +112,8 @@ test(
     });
     await once(spawn("/bin/zsh", ["-lc", script], { stdio: "ignore" }), "exit");
     pid = (await fs.readFile(`${workspace}/codex-pid.txt`, "utf8")).trim();
-    // The background shell may still be creating its output files.
+    // A shell that finds no folder for its output files ends at once.
+    while (!fss.existsSync(`${workspace}/codex-stderr.txt`)) await delay(5);
     await fs.rm(temporary, { recursive: true, maxRetries: 10 });
 
     const restarted = await startZotero();

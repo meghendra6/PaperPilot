@@ -1,3 +1,11 @@
+import {
+  heldText,
+  isUnsavedText,
+  markHeld,
+  noteReplacedField,
+  type TextField,
+} from "./unsavedText";
+
 /**
  * Keeps unsaved panel choices, open sections, and keyboard focus across a
  * project rebuild. Controls are matched by a stable key, never by position
@@ -29,23 +37,30 @@ function isToggle(node: HTMLElement) {
   return node.tagName === "INPUT" && (type === "checkbox" || type === "radio");
 }
 
-/** The heading without its "Recommended" badge, which a save can add. */
+/**
+ * The heading without what a save can change: its "Recommended" badge and a
+ * count such as "(2 pending)".
+ */
 function headingText(heading: Element | null | undefined) {
   return (Array.from(heading?.childNodes ?? []) as Node[])
     .filter((node) => node.nodeType === 3)
     .map((node) => node.textContent ?? "")
     .join("")
+    .replace(/\(\d+[^)]*\)\s*$/, "")
     .trim();
+}
+
+function asTextField(node: HTMLElement): TextField | undefined {
+  return node.tagName === "TEXTAREA" ||
+    (node as HTMLInputElement).type === "text"
+    ? (node as TextField)
+    : undefined;
 }
 
 /** True for a text field that was edited back to its saved text. */
 function holdsSavedText(node: HTMLElement) {
-  const field = node as HTMLInputElement;
-  return (
-    (node.tagName === "TEXTAREA" || field.type === "text") &&
-    node.dataset.dirty === "true" &&
-    field.value === field.defaultValue
-  );
+  const field = asTextField(node);
+  return Boolean(field && field.value === field.defaultValue);
 }
 
 interface KeyedControl {
@@ -128,12 +143,18 @@ export function captureSurfaceState(
       .map((entry) => ({
         key: entry.key,
         index: entry.index,
-        mark: entry.node.dataset.dirty,
+        field: asTextField(entry.node),
         toggle: isToggle(entry.node),
         value: (entry.node as HTMLInputElement).value,
         checked: Boolean((entry.node as HTMLInputElement).checked),
       })),
   };
+}
+
+/** Unsaved text whose field is not on the redrawn page. */
+export interface LostText {
+  name: string;
+  text: string;
 }
 
 /** A rebuilt <details> is closed and would hide what is restored in it. */
@@ -146,7 +167,8 @@ export function restoreSurfaceState(
   root: HTMLElement,
   operations: HTMLElement | undefined,
   state: ReturnType<typeof captureSurfaceState>,
-) {
+): LostText[] {
+  const lost: LostText[] = [];
   let controls = keyedControls(root, operations);
   const find = (key: string, index: number) =>
     controls.find((entry) => entry.key === key && entry.index === index)?.node;
@@ -164,7 +186,15 @@ export function restoreSurfaceState(
       | HTMLInputElement
       | HTMLSelectElement
       | undefined;
-    if (!node) continue;
+    if (!node) {
+      if (entry.field && isUnsavedText(entry.field))
+        lost.push({
+          name: entry.field.dataset.typedText ?? "your text",
+          text: entry.value,
+        });
+      continue;
+    }
+    if (entry.field) noteReplacedField(entry.field, node as TextField);
     if (entry.toggle) {
       const toggle = node as HTMLInputElement;
       if (!isToggle(node) || toggle.disabled) continue;
@@ -191,11 +221,13 @@ export function restoreSurfaceState(
     } else {
       if (node.value === entry.value) continue;
       node.value = entry.value;
+      const held = entry.field && heldText(entry.field);
+      if (held !== undefined) markHeld(node as TextField, held);
     }
-    node.dataset.dirty = entry.mark;
+    node.dataset.dirty = "true";
     openEnclosingDetails(node);
   }
-  if (!state.focusWasInPanels) return;
+  if (!state.focusWasInPanels) return lost;
   const target = state.focused
     ? (find(state.focused.key, state.focused.index) as
         | HTMLInputElement
@@ -210,8 +242,9 @@ export function restoreSurfaceState(
         state.focused.selectionStart,
         state.focused.selectionEnd,
       );
-    return;
+    return lost;
   }
   // The control is gone (a row was resolved), so focus the status line.
   root.querySelector<HTMLElement>("[data-project-message]")?.focus();
+  return lost;
 }

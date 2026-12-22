@@ -392,6 +392,8 @@ export interface ProjectOpenOptions {
 }
 
 export interface ProjectNavigation {
+  /** True while this project is open on the surface. */
+  showsProject(root: HTMLElement, projectID: string): boolean;
   renderProject(
     root: HTMLElement,
     projectID: string,

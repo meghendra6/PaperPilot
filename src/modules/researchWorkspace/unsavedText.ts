@@ -25,18 +25,27 @@ export function neverAskAbout(field: TextField) {
   field.dataset.discardable = "true";
 }
 
-/** For typed text that a saved result holds, while its field keeps it. */
-export function markHeldByResult(...fields: TextField[]) {
-  for (const field of fields) field.dataset.dirty = "saved";
+/** For fields that start with a suggestion. Emptying one loses nothing. */
+export function markSuggestion(...fields: TextField[]) {
+  for (const field of fields) field.dataset.suggestion = "true";
+}
+
+const heldTexts = new WeakMap<TextField, string>();
+
+/** Says that a saved result or an imported file holds this text. */
+export function markHeld(field: TextField, text = field.value) {
+  heldTexts.set(field, text);
+}
+
+export function heldText(field: TextField): string | undefined {
+  return heldTexts.get(field);
 }
 
 export function isUnsavedText(field: TextField): boolean {
-  return (
-    !field.readOnly &&
-    field.dataset.discardable === undefined &&
-    field.dataset.dirty !== "saved" &&
-    field.value.trim() !== field.defaultValue.trim()
-  );
+  if (field.readOnly || field.dataset.discardable) return false;
+  const text = field.value.trim();
+  if (!text && field.dataset.suggestion) return false;
+  return text !== field.defaultValue.trim() && text !== heldText(field)?.trim();
 }
 
 /** The fields with unsaved text in `root`, without those inside `except`. */
@@ -67,6 +76,23 @@ export function unsavedTextNames(fields: readonly TextField[]): string[] {
   ];
 }
 
+const replacements = new WeakMap<TextField, TextField>();
+
+/** A redraw moved the text of `field` into `next`. */
+export function noteReplacedField(field: TextField, next: TextField) {
+  replacements.set(field, next);
+}
+
+/** The field that shows this text now. A redraw can run during a save. */
+export function currentField(field: TextField): TextField {
+  let current = field;
+  for (;;) {
+    const next = replacements.get(current);
+    if (!next) return current;
+    current = next;
+  }
+}
+
 /**
  * Remembers the text that a save sends. Call the result once the save has
  * succeeded and before the page is drawn again, so the page then shows the
@@ -76,8 +102,9 @@ export function trackSentText(...fields: TextField[]): () => void {
   const sent = fields.map((field) => ({ field, text: field.value }));
   return () => {
     for (const { field, text } of sent) {
-      if (field.value === text) delete field.dataset.dirty;
-      field.defaultValue = text;
+      const current = currentField(field);
+      if (current.value === text) delete current.dataset.dirty;
+      current.defaultValue = text;
     }
   };
 }
