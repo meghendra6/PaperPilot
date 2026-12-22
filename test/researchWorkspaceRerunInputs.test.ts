@@ -83,7 +83,11 @@ function paper(suffix: string, fingerprint: string): ResearchWorkspacePaper {
 }
 
 /** The real window, facade, and repository. Only the model run is replaced. */
-async function openProject(t: TestContext, researchQuestion?: string) {
+async function openProject(
+  t: TestContext,
+  researchQuestion?: string,
+  names = ["A", "B"],
+) {
   t.after(
     createGlobalStateRestorer(["Zotero", "ztoolkit", "addon", "IOUtils"]),
   );
@@ -105,7 +109,9 @@ async function openProject(t: TestContext, researchQuestion?: string) {
     now: () => new Date(time++),
     idFactory: (prefix) => `${prefix}-${++count}`,
   });
-  const papers = [paper("A", "fp-A"), paper("B", "fp-B")];
+  const papers = names.map((name) => paper(name, `fp-${name}`));
+  /** Titles of papers whose PDF is not on this computer. */
+  const unreadable = new Set<string>();
   const asked: string[] = [];
   let paused: Promise<void> | undefined;
   t.mock.method(
@@ -154,10 +160,23 @@ async function openProject(t: TestContext, researchQuestion?: string) {
   t.mock.method(facade, "loadResearchWorkspaceState", async () => ({
     preferences: { maxPaperCharacters: 100_000 },
   }));
-  t.mock.method(facade, "loadResearchWorkspaceProjectPapers", async () => ({
-    papers: [...papers],
-    skipped: [],
-  }));
+  t.mock.method(
+    facade,
+    "loadResearchWorkspaceProjectPapers",
+    async (_projectID: string, sourceIDs: readonly string[]) => {
+      const chosen = papers.filter((entry) =>
+        sourceIDs.includes(entry.sourceID),
+      );
+      return {
+        papers: chosen.filter((entry) => !unreadable.has(entry.title)),
+        skipped: chosen
+          .filter((entry) => unreadable.has(entry.title))
+          .map(
+            (entry) => `${entry.title}: The exact linked PDF is unavailable.`,
+          ),
+      };
+    },
+  );
   // Living Review and Zotero sync read the profile folder.
   t.mock.method(facade, "loadResearchWorkspaceChangeInbox", async () => ({
     schemaVersion: 1,
@@ -179,9 +198,16 @@ async function openProject(t: TestContext, researchQuestion?: string) {
   const projectID = project.projectID;
 
   const { JSDOM } = Module.createRequire(__filename)("jsdom");
-  const { document, Event } = new JSDOM("<!doctype html><div></div>", {
+  const view = new JSDOM("<!doctype html><div></div>", {
     pretendToBeVisual: true,
   }).window;
+  const { document, Event } = view;
+  const prompts: string[] = [];
+  let agree = true;
+  view.confirm = (text: string) => {
+    prompts.push(text);
+    return agree;
+  };
   const root = document.querySelector("div") as HTMLElement;
   const until = async (label: string, check: () => unknown) => {
     for (let attempt = 0; attempt < 500; attempt += 1) {
@@ -214,6 +240,22 @@ async function openProject(t: TestContext, researchQuestion?: string) {
     papers,
     asked,
     root,
+    unreadable,
+    prompts,
+    /** The reader agrees to every question, or declines it. */
+    answerPrompts: (value: boolean) => (agree = value),
+    decide: async (name: string, decision: "include" | "exclude") =>
+      facade.recordResearchWorkspaceScreeningDecision({
+        shown: await facade.loadResearchWorkspaceProject(projectID),
+        sourceID: papers.find((entry) => entry.title === `Paper ${name}`)!
+          .sourceID,
+        stage: "abstract",
+        decision,
+        ...(decision === "exclude"
+          ? { reasonCode: "other" as const, reason: "Out of scope" }
+          : {}),
+        submissionID: `decision-${name}-${decision}`,
+      }),
     until,
     click,
     type,
@@ -245,8 +287,8 @@ async function openProject(t: TestContext, researchQuestion?: string) {
           root.textContent?.includes(`Answer ${total}.`),
       ),
     /** A source PDF was replaced, so the saved results become stale. */
-    replacePDF: async () => {
-      papers[0] = paper("A", "fp-A-2");
+    replacePDF: async (index = 0) => {
+      papers[index] = paper(names[index], `fp-${names[index]}-2`);
       await facade.addPapersToResearchWorkspaceProject(projectID, papers);
     },
   };
@@ -317,6 +359,132 @@ test("Rerun keeps the question the reader is typing", async (t) => {
   window.click("Project synthesis");
   await window.runs(3);
   assert.equal(window.asked[2], "Does either method help on short inputs?");
+});
+
+/** A stale result of papers A to C beside a current result of A and B. */
+async function openStaleSynthesis(t: TestContext) {
+  const window = await openProject(t, undefined, ["A", "B", "C"]);
+  const { papers, projectID } = window;
+  for (const [count, question] of [
+    [3, "Three papers?"],
+    [2, "Two papers?"],
+  ] as const)
+    await facade.runResearchWorkspaceProjectSynthesis({
+      papers: papers.slice(0, count),
+      projectID,
+      question,
+    });
+  await window.replacePDF(2);
+  const results = async () =>
+    (await window.artifacts("synthesis"))
+      .map(
+        (entry) =>
+          `${entry.sourceIDs.length} papers ${entry.status}: ${entry.payload.question}`,
+      )
+      .sort();
+  const before = [
+    "2 papers complete: Two papers?",
+    "3 papers stale: Three papers?",
+  ];
+  assert.deepEqual(await results(), before);
+  return {
+    ...window,
+    before,
+    results,
+    rerun: async () => {
+      const actions = Array.from(
+        window.root.querySelectorAll('[aria-label="Rerun Project Synthesis"]'),
+      ) as HTMLButtonElement[];
+      assert.ok(actions.length);
+      actions[0].click();
+      await window.until(
+        "rerun started or refused",
+        () =>
+          !window.root.hasAttribute("aria-busy") &&
+          !/^Preparing/.test(window.message()),
+      );
+    },
+  };
+}
+
+test("Rerun stops before it runs when a paper cannot be read", async (t) => {
+  const window = await openStaleSynthesis(t);
+  window.unreadable.add("Paper C");
+  await window.show();
+  await window.rerun();
+  assert.equal(
+    window.message(),
+    "“Project Synthesis” was not run again, and nothing was replaced. A paper could not be read: Paper C: The exact linked PDF is unavailable. Check the PDF in Zotero and try again, or exclude the paper on the Papers tab to run without it.",
+  );
+  assert.equal(window.asked.length, 2);
+  assert.deepEqual(await window.results(), window.before);
+
+  // With too few papers left, leaving one out is not offered.
+  window.unreadable.add("Paper B");
+  await window.rerun();
+  assert.match(
+    window.message(),
+    /2 papers could not be read: Paper B: .*; Paper C: .* try again\.$/,
+  );
+
+  // The PDF is back, so the same button replaces the stale result.
+  window.unreadable.clear();
+  await window.rerun();
+  await window.runs(3);
+  assert.deepEqual(await window.results(), [
+    "2 papers complete: Two papers?",
+    "3 papers complete: Three papers?",
+    "3 papers superseded: Three papers?",
+  ]);
+});
+
+test("Rerun leaves out a paper that the reader excluded, and says so", async (t) => {
+  const window = await openStaleSynthesis(t);
+  await window.show();
+  // Decided in another window after this page was drawn.
+  await window.decide("C", "exclude");
+
+  // The current result of the other papers is not replaced without a question.
+  window.answerPrompts(false);
+  await window.rerun();
+  assert.deepEqual(window.prompts, [
+    "You excluded Paper C, so “Project Synthesis” runs with 2 papers. The project has a current result for those papers, and this run replaces it. Continue?",
+  ]);
+  assert.equal(
+    window.message(),
+    "“Project Synthesis” was not run again, and nothing was replaced.",
+  );
+  assert.equal(window.asked.length, 2);
+  assert.deepEqual(await window.results(), window.before);
+
+  window.answerPrompts(true);
+  const resume = window.pauseModel();
+  await window.rerun();
+  assert.equal(
+    window.message(),
+    "Rerunning “Project Synthesis” with 2 sources. Left out, because you excluded it: Paper C. The earlier result is kept. Question: “Three papers?”",
+  );
+  resume();
+  await window.runs(3);
+  assert.deepEqual(await window.results(), [
+    "2 papers complete: Three papers?",
+    "2 papers superseded: Two papers?",
+    "3 papers stale: Three papers?",
+  ]);
+});
+
+test("Rerun names the excluded papers when too few are left", async (t) => {
+  const window = await openStaleSynthesis(t);
+  await window.decide("A", "exclude");
+  await window.decide("B", "exclude");
+  await window.show();
+  await window.rerun();
+  assert.equal(
+    window.message(),
+    "“Project Synthesis” was not run again, and nothing was replaced. It needs 2 papers. You excluded Paper A, Paper B. Change that on the Papers tab first.",
+  );
+  assert.equal(window.asked.length, 2);
+  assert.deepEqual(window.prompts, []);
 });
 
 const DRAFT =

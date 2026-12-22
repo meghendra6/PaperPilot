@@ -150,6 +150,68 @@ function restoreSavedDraft(
   return undefined;
 }
 
+/**
+ * Reads the papers of a saved result for a rerun. A paper that cannot be read
+ * stops the rerun, because a run without it replaces the result of another
+ * set of papers. A paper that the reader excluded since then is left out.
+ * Returns undefined when the reader keeps the current result of the rest.
+ */
+async function rerunSources(
+  root: HTMLElement,
+  projectID: string,
+  artifact: ResearchWorkspaceArtifact,
+  plan: Extract<ResearchWorkspaceArtifactRerunPlan, { kind: "operation" }>,
+) {
+  const refusal = `“${artifact.title}” was not run again, and nothing was replaced.`;
+  // The page can be older than a decision made in another window.
+  const { members, sources, artifacts } =
+    await loadResearchWorkspaceProject(projectID);
+  const excludedIDs = new Set(
+    members
+      .filter(isResearchWorkspaceMemberExcluded)
+      .map((member) => member.sourceID),
+  );
+  const included = plan.sourceIDs.filter(
+    (sourceID) => !excludedIDs.has(sourceID),
+  );
+  const excluded = plan.sourceIDs
+    .filter((sourceID) => excludedIDs.has(sourceID))
+    .map(
+      (sourceID) =>
+        sources.find((source) => source.sourceID === sourceID)?.title ??
+        sourceID,
+    );
+  if (included.length < plan.minSources)
+    throw new Error(
+      `${refusal} It needs ${papersLabel(plan.minSources)}.${excluded.length ? ` You excluded ${excluded.join(", ")}. Change that on the Papers tab first.` : ""}`,
+    );
+  if (excluded.length) {
+    const current = artifacts.some(
+      (entry) =>
+        entry.status === "complete" &&
+        entry.lineage.operation === artifact.lineage.operation &&
+        entry.sourceIDs.length === included.length &&
+        included.every((sourceID) => entry.sourceIDs.includes(sourceID)),
+    );
+    if (
+      current &&
+      !root.ownerDocument.defaultView?.confirm(
+        `You excluded ${excluded.join(", ")}, so “${artifact.title}” runs with ${papersLabel(included.length)}. The project has a current result for ${included.length === 1 ? "that paper" : "those papers"}, and this run replaces it. Continue?`,
+      )
+    ) {
+      setMessage(root, refusal);
+      return undefined;
+    }
+  }
+  const loaded = await loadResearchWorkspaceProjectPapers(projectID, included);
+  const missing = included.length - loaded.papers.length;
+  if (missing)
+    throw new Error(
+      `${refusal} ${missing === 1 ? "A paper" : papersLabel(missing)} could not be read${loaded.skipped.length ? `: ${loaded.skipped.join("; ").replace(/\.$/, "")}` : ""}. Check the PDF in Zotero and try again${loaded.papers.length < plan.minSources ? "" : ", or exclude the paper on the Papers tab to run without it"}.`,
+    );
+  return { loaded, excluded };
+}
+
 function archiveNotice(
   doc: Document,
   root: HTMLElement,
@@ -627,13 +689,9 @@ async function renderProject(
         "Finish or cancel the active project analysis before rerunning an artifact.",
       );
     setMessage(root, `Preparing the sources of “${artifact.title}”…`);
-    const loaded = await loadResearchWorkspaceProjectPapers(projectID, [
-      ...plan.sourceIDs,
-    ]);
-    if (loaded.papers.length < plan.minSources)
-      throw new Error(
-        `Rerunning “${artifact.title}” needs ${plan.minSources} readable source${plan.minSources === 1 ? "" : "s"}; ${loaded.papers.length} loaded.${loaded.skipped.length ? ` Omitted: ${loaded.skipped.join("; ")}` : ""}`,
-      );
+    const sources = await rerunSources(root, projectID, artifact, plan);
+    if (!sources) return;
+    const { loaded, excluded } = sources;
     if (
       !(await activate(
         loaded.papers,
@@ -650,7 +708,7 @@ async function renderProject(
     setMessage(
       root,
       started
-        ? `Rerunning “${artifact.title}” with ${loaded.papers.length} source${loaded.papers.length === 1 ? "" : "s"}.${plan.note ? ` ${plan.note}` : ""}`
+        ? `Rerunning “${artifact.title}” with ${loaded.papers.length} source${loaded.papers.length === 1 ? "" : "s"}.${excluded.length ? ` Left out, because you excluded ${excluded.length === 1 ? "it" : "them"}: ${excluded.join(", ")}. The earlier result is kept.` : ""}${plan.note ? ` ${plan.note}` : ""}`
         : `Sources are ready. Choose ${plan.buttonLabel} in the analysis panel.`,
       started ? "info" : "warning",
     );

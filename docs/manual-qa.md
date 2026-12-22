@@ -1123,6 +1123,11 @@ narrow width.
   question, replace one source PDF, and type another question into the box.
   **Rerun** from **Results** names and answers the saved question, the new
   result shows it, and the typed text stays in the box.
+- Make a synthesis of three papers stale and move one of its PDFs away. **Rerun**
+  names that paper, starts nothing, and replaces nothing. Exclude the paper on
+  **Papers** and choose **Rerun** again: it runs with the other two and names the
+  paper it left out. When a current result of those two papers exists, it asks
+  before it replaces that result.
 - Build a Citation & Reference Health checklist with an imported draft, make it
   stale, reopen the project, and choose **Rerun**. The new checklist names the
   same draft. With a draft longer than 16,000 characters, the status line asks
