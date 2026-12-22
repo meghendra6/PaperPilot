@@ -26,6 +26,7 @@ import {
 import { getResearchWorkspaceCapabilityForOperation } from "./capabilityRegistry";
 import { metric as createMetric, element } from "./dom";
 import type { ResearchWorkspaceArtifact } from "./persistence/contracts";
+import { describeFailures } from "./runOutcome";
 export * from "./artifactView";
 function percentage(value: number | undefined) {
   return value === undefined ? "—" : `${Math.round(value * 100)}%`;
@@ -1150,6 +1151,36 @@ function renderMatrix(
     );
     root.append(metrics);
   }
+  const partlyRead = view.rows.filter(
+    (row) => typeof row.textRead === "number" && row.textRead < 1,
+  ).length;
+  if (partlyRead) {
+    root.append(
+      element(
+        doc,
+        "p",
+        "pprw-render-note pprw-render-note--warning",
+        `${partlyRead} of ${view.rows.length} papers exceeded the text limit and were read only in part. A blank cell in those rows means that the text read did not contain the value.${
+          view.sharedTextLimit
+            ? " Run this analysis again to give each paper its own limit."
+            : ""
+        }`,
+      ),
+    );
+  }
+  const failed = options.failedSources ?? new Map<string, string>();
+  for (const failure of describeFailures(
+    view.rows
+      .filter((row) => failed.has(row.sourceID))
+      .map((row) => ({
+        label: row.title,
+        message: failed.get(row.sourceID),
+      })),
+  )) {
+    root.append(
+      element(doc, "p", "pprw-render-note pprw-render-note--warning", failure),
+    );
+  }
   const scroller = element(doc, "div", "pprw-matrix-scroll");
   const table = element(doc, "table", "pprw-matrix-table");
   table.append(element(doc, "caption", "", "Evidence Matrix"));
@@ -1162,18 +1193,31 @@ function renderMatrix(
   head.append(headRow);
   table.append(head);
   const body = element(doc, "tbody");
-  const failed = new Set(options.failedSourceIDs ?? []);
   for (const row of view.rows) {
     const tableRow = element(doc, "tr");
     const paperCell = element(doc, "th", "pprw-matrix-paper", row.title);
     paperCell.scope = "row";
+    if (row.textRead !== undefined) {
+      paperCell.append(
+        element(
+          doc,
+          "div",
+          "pprw-render-note",
+          `Text read: ${
+            typeof row.textRead === "number"
+              ? `${Math.floor(row.textRead * 100)}%`
+              : row.textRead
+          }`,
+        ),
+      );
+    }
     tableRow.append(paperCell);
     const cells = new Map(row.cells.map((cell) => [cell.columnID, cell]));
     const rowFailed = failed.has(row.sourceID);
     for (const column of view.columns) {
       const cell = cells.get(column.id);
       const tableCell = element(doc, "td");
-      if (!cell) {
+      if (!cell || cell.status === "pending") {
         // A failed unit is not pending work; Resume retries it.
         tableCell.append(
           rowFailed
@@ -2221,8 +2265,11 @@ export function renderResearchWorkspaceArtifactEnvelope(
       {
         ...options,
         artifactType: artifact.type,
-        failedSourceIDs: artifact.checkpoint?.failedUnits.map(
-          (unit) => unit.unitID,
+        failedSources: new Map(
+          artifact.checkpoint?.failedUnits.map((unit) => [
+            unit.unitID,
+            unit.message,
+          ]),
         ),
       },
     ),

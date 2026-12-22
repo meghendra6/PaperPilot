@@ -34,6 +34,7 @@ import {
 } from "./citationHealth";
 import {
   applyResearchWorkspaceContextPlan,
+  combineResearchWorkspaceContextPlans,
   contextProjectionFingerprint,
   planResearchWorkspaceContext,
 } from "./contextPlanner";
@@ -50,8 +51,8 @@ import {
 } from "./core/citationStance/corrections";
 import { createResearchWorkspaceState } from "./core/researchWorkspace/state";
 import {
+  evidenceMatrixPassageQuestions,
   getEvidenceMatrixPreset,
-  type EvidenceMatrixPresetID,
 } from "./evidenceMatrixPresets";
 import { verifyResearchWorkspaceEvidence } from "./evidenceVerification";
 import {
@@ -217,11 +218,17 @@ async function createBoundService(params: {
   // Matrix rows) reserve their own paper, so a busy anchor paper does not
   // fail every row, and a row does not block the anchor's reader chat.
   let reservationPaper = params.anchor;
-  // Set only while a per-paper unit runs, so its status names the paper.
+  // Set only while a per-paper unit runs, so its status names the paper and
+  // its workspace holds only that paper.
   let unitPaper: ResearchWorkspacePaper | undefined;
-  const reserveFor = (paper: ResearchWorkspacePaper | undefined) => {
+  let unitFiles: WorkspaceSupplementalFiles | undefined;
+  const reserveFor = (
+    paper: ResearchWorkspacePaper | undefined,
+    workspaceFiles?: WorkspaceSupplementalFiles,
+  ) => {
     reservationPaper = paper ?? params.anchor;
     unitPaper = paper;
+    unitFiles = workspaceFiles;
   };
   const service = new ResearchWorkspaceService({
     repository,
@@ -247,8 +254,8 @@ async function createBoundService(params: {
           purpose,
           outputSchema,
           prebuiltInput: {
-            files,
-            sourceIDs,
+            files: unitFiles ?? files,
+            sourceIDs: unitPaper ? [unitPaper.sourceID] : sourceIDs,
             scopeFingerprint:
               params.admission?.scopeFingerprint ??
               researchWorkspaceArtifactPayloadFingerprint(sourceIDs),
@@ -826,16 +833,52 @@ async function runResearchWorkspaceMultiOperationOnce(params: {
       }
     }
   }
-  const contextPlan = planResearchWorkspaceContext({
-    papers: params.papers,
-    operation: params.operation,
-    query: [
-      details.project.researchQuestion,
-      ...comparisonColumns.map((column) => column.question),
-    ]
-      .filter(Boolean)
-      .join("\n"),
-  });
+  const matrixPreset =
+    params.operation === "evidence-matrix" ||
+    params.operation === "quick-compare"
+      ? getEvidenceMatrixPreset(
+          params.operation === "quick-compare" ? "quick-compare-v1" : "full",
+        )
+      : undefined;
+  const operationColumns = [
+    ...(matrixPreset?.columns ?? []),
+    ...comparisonColumns,
+  ];
+  const researchQuestion = details.project.researchQuestion;
+  const planContext = (
+    papers: readonly ResearchWorkspacePaper[],
+    questions?: readonly string[],
+  ) =>
+    planResearchWorkspaceContext({
+      papers,
+      operation: params.operation,
+      query: [
+        researchQuestion,
+        ...comparisonColumns.map((column) => column.question),
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      questions,
+    });
+  // A matrix row is one model run about one paper, so each paper gets the
+  // whole context budget. Other operations read all papers in one run.
+  const rowPlans = new Map(
+    matrixPreset
+      ? params.papers.map((paper) => [
+          paper.sourceID,
+          planContext(
+            [paper],
+            [
+              ...evidenceMatrixPassageQuestions(operationColumns),
+              ...(researchQuestion ? [researchQuestion] : []),
+            ],
+          ),
+        ])
+      : [],
+  );
+  const contextPlan = matrixPreset
+    ? combineResearchWorkspaceContextPlans([...rowPlans.values()])
+    : planContext(params.papers);
   const projectedPapers = applyResearchWorkspaceContextPlan(
     params.papers,
     contextPlan,
@@ -847,7 +890,7 @@ async function runResearchWorkspaceMultiOperationOnce(params: {
     throw new Error(`${descriptor.label} does not produce a project artifact.`);
   }
   const purpose = multiOperationPurpose(params.operation);
-  const projectWorkspace = buildResearchWorkspaceProjectWorkspace({
+  const workspaceInput = {
     details,
     papers: projectedPapers,
     contextPlan,
@@ -857,22 +900,13 @@ async function runResearchWorkspaceMultiOperationOnce(params: {
       promptVersion: descriptor.promptVersion,
       parserVersion: descriptor.parserVersion,
       question: details.project.researchQuestion,
-      columns:
-        params.operation === "evidence-matrix" ||
-        params.operation === "quick-compare"
-          ? [
-              ...getEvidenceMatrixPreset(
-                params.operation === "quick-compare"
-                  ? "quick-compare-v1"
-                  : "full",
-              ).columns,
-              ...comparisonColumns,
-            ]
-          : comparisonColumns,
+      columns: operationColumns,
     },
     outputSchema: researchWorkspaceOutputSchemaForPurpose(purpose),
     consumedArtifacts: priorCrossArtifact ? [priorCrossArtifact] : [],
-  });
+  };
+  const projectWorkspace =
+    buildResearchWorkspaceProjectWorkspace(workspaceInput);
   const { service, executionSettings, reserveFor } = await createBoundService({
     projectID,
     anchor: projectedPapers[0],
@@ -897,26 +931,27 @@ async function runResearchWorkspaceMultiOperationOnce(params: {
       projection.fingerprint,
     ]),
   );
-  if (
-    params.operation === "evidence-matrix" ||
-    params.operation === "quick-compare"
-  ) {
-    const presetID: EvidenceMatrixPresetID =
-      params.operation === "quick-compare" ? "quick-compare-v1" : "full";
-    const preset = getEvidenceMatrixPreset(presetID);
+  if (matrixPreset) {
     const matrix = service.createEvidenceMatrixShell(
       projectedPapers,
-      presetID,
+      matrixPreset.id,
       comparisonColumns,
     );
     const initialPayload = {
       matrix,
       coverage: service.evidenceMatrixCoverage(matrix),
-      contextPlan,
+      // Records what each row was built from. The text itself stays out, or
+      // the saved matrix would hold up to one context budget per paper.
+      contextPlan: {
+        ...contextPlan,
+        projections: contextPlan.projections.map(
+          ({ includedText: _text, ...projection }) => projection,
+        ),
+      },
       preset: {
-        id: preset.id,
-        version: preset.version,
-        label: preset.label,
+        id: matrixPreset.id,
+        version: matrixPreset.version,
+        label: matrixPreset.label,
       },
     };
     const units = projectedPapers.map((paper) => ({
@@ -961,9 +996,20 @@ async function runResearchWorkspaceMultiOperationOnce(params: {
       signal: params.signal,
       onStatus: params.onStatus,
       executeUnit: async (unit) => {
-        reserveFor(unit.paper);
+        const rowPlan = rowPlans.get(unit.sourceID)!;
+        const rowWorkspace = buildResearchWorkspaceProjectWorkspace({
+          ...workspaceInput,
+          papers: [unit.paper],
+          contextPlan: rowPlan,
+          run: projectWorkspace,
+        });
+        reserveFor(unit.paper, rowWorkspace.files);
         try {
-          return await service.extractEvidenceMatrixRow(matrix, unit.paper);
+          return await service.extractEvidenceMatrixRow(
+            matrix,
+            unit.paper,
+            rowPlan.omittedCharacters > 0,
+          );
         } finally {
           reserveFor(undefined);
         }
@@ -1280,7 +1326,7 @@ async function submitResearchWorkspaceCrossPaperMasteryOnce(params: {
   const gradeDescriptor = {
     operation: "cross-paper-mastery",
     operationVersion: "cross-paper-mastery-v1",
-    promptVersion: "cross-paper-mastery-grade-prompt-v1",
+    promptVersion: "cross-paper-mastery-grade-prompt-v2",
     parserVersion: "cross-paper-mastery-grade-parser-v1",
     input: {
       answer: params.answer,

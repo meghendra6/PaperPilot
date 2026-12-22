@@ -1,5 +1,9 @@
 import { formatEvidenceLocator } from "./core/evidence/types";
 import { describeRelationshipGraphAdjustments } from "./core/literatureGraph/provenance";
+import {
+  evidenceMatrixCellStatus,
+  evidenceMatrixTextRead,
+} from "./evidenceMatrixTextRead";
 import type { ResearchWorkspaceArtifactType } from "./persistence/contracts";
 
 export type UnknownRecord = Record<string, unknown>;
@@ -176,8 +180,12 @@ export interface ResearchWorkspaceMatrixView {
   rows: Array<{
     sourceID: string;
     title: string;
+    /** Share of the paper's text that a finished row was built from. */
+    textRead?: number | "not recorded";
     cells: ResearchWorkspaceMatrixCellView[];
   }>;
+  /** All rows shared one text limit, so a new run can read more. */
+  sharedTextLimit: boolean;
   coverage?: {
     extraction?: number;
     evidence?: number;
@@ -449,8 +457,8 @@ export interface ResearchWorkspaceArtifactRendererOptions {
   responseLanguage?: string;
   onOpenEvidence?: (reference: UnknownRecord) => void | Promise<void>;
   onCopyText?: (value: string) => void | Promise<void>;
-  /** Source IDs whose unit failed in the run that produced this payload. */
-  failedSourceIDs?: readonly string[];
+  /** The reason for each source whose unit failed in the run. */
+  failedSources?: ReadonlyMap<string, string>;
   /** A short paper title for a source ID, to tell evidence chips apart. */
   sourceTitle?: (sourceID: string) => string | undefined;
 }
@@ -1291,23 +1299,30 @@ function matrixView(
     }))
     .filter((entry) => entry.id);
   if (!columns.length) return undefined;
-  const rows = matrix.rows
+  const { shares, sharedLimit } = evidenceMatrixTextRead(value);
+  const rows: ResearchWorkspaceMatrixView["rows"] = matrix.rows
     .map((entry) => record(entry))
     .filter((entry): entry is UnknownRecord => Boolean(entry))
-    .map((entry) => ({
-      sourceID: text(entry.paperKey ?? entry.sourceID, ""),
-      title: text(entry.title, text(entry.paperKey, "Paper")),
-      cells: (Array.isArray(entry.cells) ? entry.cells : [])
+    .map((entry) => {
+      const sourceID = text(entry.paperKey ?? entry.sourceID, "");
+      const share = shares.get(sourceID);
+      const cells = (Array.isArray(entry.cells) ? entry.cells : [])
         .map((cell) => record(cell))
         .filter((cell): cell is UnknownRecord => Boolean(cell))
         .map((cell) => ({
           columnID: text(cell.columnId ?? cell.columnID, ""),
           value: text(cell.displayValue ?? cell.value),
-          status: text(cell.status, "unknown"),
+          status: evidenceMatrixCellStatus(text(cell.status, "unknown"), share),
           confidence: finite(cell.confidence),
           evidence: evidenceViews(cell.evidence),
-        })),
-    }));
+        }));
+      return {
+        sourceID,
+        title: text(entry.title, text(entry.paperKey, "Paper")),
+        ...(cells.length ? { textRead: share ?? "not recorded" } : {}),
+        cells,
+      };
+    });
   // Every admitted paper gets a row. A paper whose row did not finish shows
   // pending cells instead of disappearing from the table.
   const listed = new Set(rows.map((row) => row.sourceID));
@@ -1335,6 +1350,7 @@ function matrixView(
     kind: "matrix",
     columns,
     rows,
+    sharedTextLimit: sharedLimit,
     ...(coverage
       ? {
           coverage: {

@@ -3,6 +3,7 @@ import {
   type ExecutionSettings,
 } from "../ai/executionSettings";
 import { getModeForItem } from "../ai/modeStore";
+import { classifyRunFailure } from "../ai/runFailure";
 import { stopDetachedRunProcess } from "../ai/runCompletion";
 import type { StructuredOutputSchema } from "../ai/structuredOutput";
 import {
@@ -38,6 +39,39 @@ export class WorkspaceAnalysisRunError extends Error {
     super(message);
     this.name = "WorkspaceAnalysisRunError";
   }
+}
+
+const PROVIDER_LIMIT =
+  /\bhit your\b[^.]{0,40}\blimit|\b(?:usage|rate|session|weekly)[- ]limit|\bquota\b|credit balance|overloaded/i;
+
+/** Says why a run failed without showing raw command output. */
+function describeRunFailure(
+  mode: EngineMode,
+  text: string,
+  diagnosticOutput: string,
+) {
+  const failure = classifyRunFailure({
+    engine: mode,
+    rawError: diagnosticOutput,
+    source: "process_exit",
+  });
+  if (failure.kind !== "unknown") return failure.userMessage;
+  // Claude repeats the provider's error as its last message. Other text is an
+  // unfinished answer, which explains nothing.
+  const reported = diagnosticOutput
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(
+      (line) =>
+        line.length > 0 &&
+        line.length <= 240 &&
+        !/^[[{]/.test(line) &&
+        (line === text.trim() || PROVIDER_LIMIT.test(line)),
+    );
+  return (
+    reported ??
+    `${getWorkspaceEngineLabel(mode)} could not finish this run. Try again, or check the engine in Paper Pilot settings.`
+  );
 }
 
 interface ResearchWorkspaceAnalysisParams {
@@ -182,7 +216,11 @@ async function runAnalysis(
     );
     if (completion.progress.exitCode !== "0") {
       throw new WorkspaceAnalysisRunError(
-        completion.text || `${engineLabel} run failed.`,
+        describeRunFailure(
+          mode,
+          completion.text,
+          completion.progress.diagnosticOutput,
+        ),
         mode,
         completion.progress.diagnosticOutput,
       );

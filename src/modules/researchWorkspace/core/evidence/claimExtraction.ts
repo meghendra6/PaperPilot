@@ -1,4 +1,7 @@
-import { buildEvidenceReferencePromptExample } from "../../outputSchemas";
+import {
+  buildEvidencePromptRules,
+  buildEvidenceReferencePromptExample,
+} from "../../outputSchemas";
 import * as json_1 from "../comprehensionCheck/v2/json";
 import type { PaperPromptInput, PaperResponseInput } from "../contracts";
 import { enumValue, optionalUnitInterval } from "../parserValidation";
@@ -43,6 +46,7 @@ Kinds: author_claim, empirical_result, assumption, reader_inference, external_ev
 Use attachmentKey ${JSON.stringify(params.attachmentKey)}. Separate what authors state from reader inference. Do not treat abstract rhetoric as verified without evidence.
 Set verificationStatus to your own judgment of the claim: verified when the quoted support states it, partially_verified when the support covers part of it, unverified when the support does not establish it, and conflicting when the paper also contradicts it.
 ${sourceIdentity}
+${buildEvidencePromptRules()}
 ${sourceBlock("paper_context", params.paperContext)}`;
 }
 function parseClaimExtractionResponse(

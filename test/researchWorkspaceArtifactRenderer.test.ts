@@ -7,8 +7,10 @@ import {
   createResearchWorkspaceClaimLedgerMarkdown,
   createResearchWorkspaceArtifactView,
   createResearchWorkspacePublicPayload,
+  renderResearchWorkspaceArtifactEnvelope,
   renderResearchWorkspaceArtifactValue,
 } from "../src/modules/researchWorkspace/artifactRenderer";
+import type { ResearchWorkspaceArtifact } from "../src/modules/researchWorkspace/persistence/contracts";
 
 class FakeClassList {
   constructor(private readonly owner: FakeElement) {}
@@ -551,6 +553,96 @@ test("Evidence Matrix view preserves columns, rows, coverage, and cell evidence"
   assert(!tags(rendered).includes("pre"));
 });
 
+test("a saved matrix shows how much of each paper was read", () => {
+  const cell = (status: string, value: string | null) => ({
+    columnId: "hardware",
+    value,
+    displayValue: value ?? "",
+    status,
+    evidence: [],
+  });
+  const row = (paperKey: string, cells: unknown[]) => ({
+    paperKey,
+    title: `Title ${paperKey}`,
+    cells,
+  });
+  const projection = (
+    sourceID: string,
+    available: number,
+    omitted: number,
+  ) => ({
+    sourceID,
+    availableCharacters: available,
+    omittedCharacters: omitted,
+    omittedChunkIDs: omitted ? ["omitted"] : [],
+    coverage: (available - omitted) / available,
+  });
+  // Version 1.0.3 divided one 180,000-character budget among all papers and
+  // stored "not_reported" for every blank cell.
+  const saved = {
+    matrix: {
+      columns: [{ id: "hardware", label: "Hardware" }],
+      papers: ["FULL", "PART", "PART-2", "OPEN"].map((paperKey) => ({
+        paperKey,
+        title: `Title ${paperKey}`,
+      })),
+      rows: [
+        row("FULL", [cell("not_reported", null)]),
+        row("PART", [cell("not_reported", null)]),
+        row("PART-2", [cell("extracted", "One GPU")]),
+        row("OPEN", []),
+      ],
+    },
+    contextPlan: {
+      requestedBudget: 180_000,
+      projections: [
+        projection("FULL", 20_000, 0),
+        projection("PART", 200_000, 125_100),
+        projection("PART-2", 200_000, 100_000),
+        projection("OPEN", 200_000, 100_000),
+      ],
+    },
+  };
+  const rowsOf = (payload: unknown) => {
+    const root = renderResearchWorkspaceArtifactValue(
+      new FakeDocument() as unknown as Document,
+      payload,
+      { artifactType: "evidence-matrix" },
+    ) as unknown as FakeElement;
+    const find = (node: FakeElement): FakeElement[] => [
+      ...(node.tagName === "tr" ? [node] : []),
+      ...node.children.flatMap(find),
+    ];
+    return {
+      all: renderedText(root),
+      rows: find(root).slice(1).map(renderedText),
+    };
+  };
+  const before = JSON.stringify(saved);
+  const { all, rows } = rowsOf(saved);
+  assert.match(rows[0], /Text read: 100%.*Not reported/s);
+  assert.match(rows[1], /Text read: 37%.*Not found in read text/s);
+  assert.doesNotMatch(rows[1], /Not reported/);
+  assert.match(rows[2], /Text read: 50%.*One GPU/s);
+  assert.doesNotMatch(rows[3], /Text read/);
+  assert.match(all, /2 of 4 papers exceeded the text limit/);
+  assert.match(all, /Run this analysis again to give each paper its own limit/);
+  assert.equal(JSON.stringify(saved), before);
+
+  // A current result gives every paper its own budget.
+  const current = rowsOf({
+    ...saved,
+    contextPlan: { ...saved.contextPlan, requestedBudget: 720_000 },
+  });
+  assert.match(current.all, /2 of 4 papers exceeded the text limit/);
+  assert.doesNotMatch(current.all, /Run this analysis again/);
+
+  // The oldest results do not record what was read.
+  const unrecorded = rowsOf({ matrix: saved.matrix });
+  assert.match(unrecorded.rows[0], /Text read: not recorded.*Not found/s);
+  assert.doesNotMatch(unrecorded.all, /Not reported|exceeded the text limit/);
+});
+
 test("Relationship Graph view distinguishes verified and inferred edges", () => {
   const view = createResearchWorkspaceArtifactView(
     {
@@ -988,8 +1080,15 @@ test("Evidence Matrix rows of failed papers say Failed instead of Pending", () =
   const rendered = renderResearchWorkspaceArtifactValue(
     new FakeDocument() as unknown as Document,
     payload,
-    { artifactType: "evidence-matrix", failedSourceIDs: ["SOURCE-FAILED"] },
+    {
+      artifactType: "evidence-matrix",
+      failedSources: new Map([["SOURCE-FAILED", "Run `codex login`."]]),
+    },
   ) as unknown as FakeElement;
+  assert.match(
+    renderedText(rendered),
+    /Failed: “Failed paper”\. Reason: Run `codex login`\./,
+  );
   const rows = withClass(rendered, "pprw-render-badge").map(
     (badge) => badge.textContent,
   );
@@ -1010,6 +1109,56 @@ test("Evidence Matrix rows of failed papers say Failed instead of Pending", () =
     ),
     ["Pending", "Pending"],
   );
+});
+
+test("Results name the reason when every paper of a matrix failed", () => {
+  const sourceIDs = ["P1", "P2", "P3"];
+  const reason =
+    "Codex CLI needs authentication. Sign in with the local CLI, then retry.";
+  // Without a finished paper the saved matrix has papers but no rows.
+  const envelope = renderResearchWorkspaceArtifactEnvelope(
+    new FakeDocument() as unknown as Document,
+    {
+      type: "evidence-matrix",
+      sourceIDs,
+      lineage: {
+        operation: "evidence-matrix",
+        operationVersion: "evidence-matrix-v1",
+        providerMode: "codex_cli",
+      },
+      checkpoint: {
+        completedUnits: [],
+        failedUnits: sourceIDs.map((unitID) => ({
+          unitID,
+          message:
+            unitID === "P3" ? '{"type":"error","path":"secret"}' : reason,
+        })),
+        pendingUnits: [],
+      },
+      payload: {
+        matrix: {
+          columns: [{ id: "method", label: "Method" }],
+          papers: sourceIDs.map((paperKey) => ({
+            paperKey,
+            title: `Title ${paperKey}`,
+          })),
+          rows: [],
+          cells: [],
+        },
+      },
+    } as unknown as ResearchWorkspaceArtifact,
+  ) as unknown as FakeElement;
+  const visible = renderedText(envelope);
+  assert(visible.includes(`Failed: “Title P1”, “Title P2”. Reason: ${reason}`));
+  assert.match(visible, /Failed: “Title P3”\. Reason: The engine gave no/);
+  assert.doesNotMatch(visible, /secret/);
+  assert.deepEqual(
+    withClass(envelope, "pprw-render-badge--error").map(
+      (badge) => badge.textContent,
+    ),
+    ["Failed", "Failed", "Failed"],
+  );
+  assert.equal(withClass(envelope, "pprw-render-badge--warning").length, 0);
 });
 
 test("an Evidence Matrix without finished rows lists every paper and no fake coverage", () => {

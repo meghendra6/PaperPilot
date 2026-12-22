@@ -146,9 +146,20 @@ function clone<T>(value: T): T {
 
 function safeError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  return message
-    .replace(/[A-Za-z]:\\[^\s"'<>]+|(?<![:/])\/[^\s"'<>]+/g, "[local-path]")
-    .slice(0, 800);
+  return (
+    message
+      // A quoted path can contain spaces.
+      .replace(
+        /(["'`])(?:file:\/\/)?(?:\/[^"'`\r\n/]+\/|[A-Za-z]:\\)[^"'`\r\n]*\1/g,
+        "$1[local-path]$1",
+      )
+      // Commands such as /login and words such as and/or are not paths.
+      .replace(
+        /[A-Za-z]:\\[^\s"'<>]+|(?:file:\/\/|(?<!https?:|[\w/]))\/[^\s"'<>/]+\/[^\s"'<>]*/g,
+        "[local-path]",
+      )
+      .slice(0, 800)
+  );
 }
 
 export class ResearchWorkspaceOperationCoordinator {
