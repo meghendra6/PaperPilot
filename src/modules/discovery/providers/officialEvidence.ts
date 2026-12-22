@@ -535,7 +535,7 @@ const TRACK_FIELDS: Record<string, RegExp[]> = {
   ],
   iclr: [/<span class="paper-track">([\s\S]*?)<\/span>/i],
   // "Proceedings of the ... Conference on Artificial Intelligence. Main Track. Pages 3-9."
-  ijcai: [/<p class="article__venue">[\s\S]*?<\/a>\s*\.\s*([^.<]+)\./i],
+  ijcai: [/<p class="article__venue">[\s\S]*?<\/a>\s*\.\s*([^\s.<][^.<]*)\./i],
 };
 
 function readTrackField(body: string, sourceFamily: string) {

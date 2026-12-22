@@ -543,6 +543,21 @@ test("OpenAlex, DBLP, and Crossref fixtures normalize through their provider con
   assert.equal(crossref[0].year, 2023);
 });
 
+test("a broken IJCAI page does not block the track check", async () => {
+  const started = Date.now();
+  const inspected = await inspectOfficialEvidenceURL({
+    url: "https://www.ijcai.org/proceedings/2023/1",
+    fetch: (async () =>
+      new Response(
+        `${'<p class="article__venue">'.repeat(50)}</a>.${" ".repeat(20_000)}<b>`,
+        { headers: { "content-type": "text/html" } },
+      )) as typeof fetch,
+  });
+  assert.equal(inspected.trackField, undefined);
+  // It took more than 5 seconds when each space was a new start of the match.
+  assert.ok(Date.now() - started < 1_000);
+});
+
 test("structured discovery stops before provider work when cancelled", async () => {
   const controller = new AbortController();
   controller.abort();
