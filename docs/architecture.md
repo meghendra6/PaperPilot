@@ -477,7 +477,14 @@ cancellation, timeout, and workspace-cleanup contracts. Paper loading reuses
 Zotero attachment-text fallback. When a child attachment row is selected,
 extraction is bound to that exact attachment rather than the parent item's first
 PDF. A canonical `zotero:<libraryID>:<itemKey>:<attachmentKey>` source ID
-prevents personal- and group-library collisions. The extraction cache is keyed
+prevents personal- and group-library collisions.
+`paperSource.ts` turns the extractor JSON into chunks for paper search, citation
+contexts and multi-paper runs. It reads list entries from `list items` and
+renders the `rows` and `cells` of a table as table text. Merged cells are
+repeated, and each part of a long table starts with the heading rows, so a value
+keeps its row and column labels. A changed chunk text changes the context
+projection fingerprint, so an incremental run analyzes that paper again. The
+extraction cache is keyed
 by that source ID plus an attachment version/mtime/size fingerprint; a changed
 fingerprint marks persisted paper outputs stale without deleting them. There is
 no second manifest, bootstrap, provider configuration, subprocess adapter, or

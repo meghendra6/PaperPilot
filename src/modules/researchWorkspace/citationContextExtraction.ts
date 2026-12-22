@@ -206,7 +206,9 @@ function citationMarkers(sentence: string): CitationMarker[] {
 
 function referenceSection(value: string) {
   const match =
-    /(?:^|\n)\s*(references|bibliography|works cited)\s*(?:\n|$)/i.exec(value);
+    /(?:^|\n)\s*(?:#{1,6}\s+)?(references|bibliography|works cited)\s*(?:\n|$)/i.exec(
+      value,
+    );
   if (!match) return { body: value, references: "" };
   return {
     body: value.slice(0, match.index),
@@ -215,7 +217,11 @@ function referenceSection(value: string) {
 }
 
 function referenceLines(value: string) {
-  const rawLines = value.split(/\n+/).map(normalizeWhitespace).filter(Boolean);
+  // The extractor's Markdown puts "- " before every list entry.
+  const rawLines = value
+    .split(/\n+/)
+    .map((line) => normalizeWhitespace(line).replace(/^[-*•]\s+/, ""))
+    .filter(Boolean);
   const entries: Array<{ key?: string; raw: string }> = [];
   for (const line of rawLines) {
     const numbered = line.match(/^\s*(?:\[(\d+)\]|(\d+)[.)])\s*(.+)$/);
@@ -277,6 +283,7 @@ function buildReferenceIndex(paper: ResearchWorkspacePaper) {
   const entries: Array<{ key?: string; raw: string }> = [];
   if (paper.structuredChunks?.length) {
     for (const chunk of paper.structuredChunks) {
+      if (chunk.metadata.elementType === "heading") continue;
       const path = chunk.sectionPath?.join(" / ") ?? chunk.title ?? "";
       if (/\b(references|bibliography|works cited)\b/i.test(path)) {
         entries.push(...referenceLines(chunk.text));
@@ -438,6 +445,8 @@ function resolveReference(
 function analyzableChunks(paper: ResearchWorkspacePaper) {
   if (paper.structuredChunks?.length) {
     return paper.structuredChunks.filter((chunk) => {
+      // Table rows are not sentences, so they give no citation context.
+      if (chunk.metadata.elementType === "table") return false;
       const path = chunk.sectionPath?.join(" / ") ?? chunk.title ?? "";
       return !/\b(references|bibliography|works cited)\b/i.test(path);
     });
