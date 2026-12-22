@@ -1942,24 +1942,30 @@ export class ResearchWorkspaceProjectRepository {
     const warnings: string[] = [];
     const projects = await this.listProjects({ includeArchived: true });
     for (const project of projects) {
-      const listed = await this.listRuns(project.projectID);
-      warnings.push(...listed.warnings);
-      for (const run of listed.runs) {
-        if (!ACTIVE_RUN_STATUSES.has(run.status)) continue;
-        const file = await this.getRun(project.projectID, run.runID);
-        if (!file) continue;
-        await this.updateRun(
-          project.projectID,
-          run.runID,
-          file.revision,
-          (current) => ({
-            ...current,
-            status: "interrupted",
-            safeError: "Paper Pilot restarted before this run completed.",
-            completedAt: this.timestamp(),
-          }),
+      try {
+        const listed = await this.listRuns(project.projectID);
+        warnings.push(...listed.warnings);
+        for (const run of listed.runs) {
+          if (!ACTIVE_RUN_STATUSES.has(run.status)) continue;
+          const file = await this.getRun(project.projectID, run.runID);
+          if (!file) continue;
+          await this.updateRun(
+            project.projectID,
+            run.runID,
+            file.revision,
+            (current) => ({
+              ...current,
+              status: "interrupted",
+              safeError: "Paper Pilot restarted before this run completed.",
+              completedAt: this.timestamp(),
+            }),
+          );
+          recovered.push(run.runID);
+        }
+      } catch (error) {
+        warnings.push(
+          `Run recovery failed for ${project.projectID}: ${error instanceof Error ? error.message : String(error)}`,
         );
-        recovered.push(run.runID);
       }
     }
     return { recovered, warnings };

@@ -78,9 +78,12 @@ Managed roots are `projects/project-<id>`, `runtime/<id>`,
 `runtime/builds/<id>`, `runtime/context/<id>`, `exports/documents/<id>`, and
 `exports/projects/<id>`. New evidence CLI allocations also have a host-owned
 project ledger that records their exact paths before staging or launch and tracks
-confirmed cleanup; unresolved process ownership blocks deletion. IDs conflicting
-with shared runtime namespaces fail closed. Shared sources, Zotero originals and
-sync additions, separately saved files, and unattributable legacy flat exports or
+confirmed cleanup; a run that may still be alive blocks deletion. Zotero deletes the
+default workspace root when it quits, and a recorded PID can be reused, so without a
+usable PID record the run counts as stopped only when no command line in the process
+table names its workspace folder. Only a recorded PID that still names that folder is
+ever signalled. IDs conflicting with shared runtime namespaces fail closed. Shared
+sources, Zotero originals and sync additions, separately saved files, and unattributable legacy flat exports or
 CLI/extractor temporary directories are preserved. Project names never authorize
 filesystem removal.
 

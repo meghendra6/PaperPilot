@@ -307,19 +307,15 @@ test("saved PID recovery verifies exact current ownership and accepts escaped wo
     read: async (file: string) =>
       file.endsWith("-exit.txt") ? exitStatus : "222",
     command: async () => command,
+    commands: async () => `/sbin/launchd\n${command}\n`,
     stop: async (pid: string) => {
       stopped.push(pid);
     },
   };
-  await assert.rejects(
-    confirmProjectWorkspaceProcessStopped(path, "codex_cli", ports),
-    /no longer identifies/,
-  );
+  // The number was reused, so the run is over and its new owner is left alone.
+  await confirmProjectWorkspaceProcessStopped(path, "codex_cli", ports);
   command = `zsh -lc cat ${shellEscape(`${path}-other/prompt.txt`)}`;
-  await assert.rejects(
-    confirmProjectWorkspaceProcessStopped(path, "codex_cli", ports),
-    /no longer identifies/,
-  );
+  await confirmProjectWorkspaceProcessStopped(path, "codex_cli", ports);
   assert.deepEqual(stopped, []);
   command = `zsh -lc cat ${shellEscape(`${path}/prompt.txt`)}`;
   await confirmProjectWorkspaceProcessStopped(path, "codex_cli", ports);
@@ -328,4 +324,26 @@ test("saved PID recovery verifies exact current ownership and accepts escaped wo
   command = "unrelated recycled pid";
   await confirmProjectWorkspaceProcessStopped(path, "codex_cli", ports);
   assert.deepEqual(stopped, ["222"]);
+});
+
+test("a run without a usable PID record is stopped unless a process still names its workspace", async () => {
+  const path = "/Users/kim/논문/7-analysis-mxy7-1-a1b2c3";
+  let pid: string | undefined;
+  let processes = "/sbin/launchd\n/bin/zsh -lc cat '/tmp/7-analysis-old/p.txt'";
+  const ports = {
+    read: async (file: string) => (file.endsWith("-pid.txt") ? pid : undefined),
+    command: async () => "/usr/libexec/trustd",
+    commands: async () => processes,
+    stop: async () => assert.fail("no process may be stopped without its PID"),
+  };
+  const confirm = () =>
+    confirmProjectWorkspaceProcessStopped(path, "claude_code", ports);
+  await confirm();
+  pid = "4321";
+  await confirm();
+  // ps escapes the Korean folder name when Zotero runs without a locale.
+  processes += `\n/bin/zsh -lc cd '/Users/kim/M-kM^EM-<M-kM-,M-8/7-analysis-mxy7-1-a1b2c3' && cat`;
+  await assert.rejects(confirm(), /still running. Wait until it finishes/);
+  pid = undefined;
+  await assert.rejects(confirm(), /still running. Wait until it finishes/);
 });

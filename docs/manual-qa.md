@@ -1591,6 +1591,10 @@ window prompts or process shutdown on the installed Zotero build.
       project remains retryable from the list after restarting Zotero; retry removes
       remaining owned files and only then reports success. Check a confirmed-dead
       process and a reused PID separately; never kill a process with unknown ownership.
+- [ ] With the default temporary workspace, quit Zotero while a project analysis runs.
+      After the restart the project opens and its run is marked interrupted; Delete
+      project then succeeds, also when another analysis ran first. Repeat with a
+      custom workspace folder.
 - [ ] Place a symlink inside an owned directory pointing to a disposable external
       fixture. Deletion must fail before removing any project data, and the target
       remains intact. Remove the link and retry.
