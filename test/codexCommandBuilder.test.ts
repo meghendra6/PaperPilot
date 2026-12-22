@@ -729,6 +729,7 @@ test("getClaudeBuiltInModels exposes CLI aliases and pinned Claude ids", () => {
     "opus",
     "haiku",
     "fable",
+    "claude-opus-5-6",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
@@ -746,6 +747,7 @@ test("normalizeClaudeModel canonicalizes hand-typed Claude model names", () => {
   assert.equal(normalizeClaudeModel(" Opus "), "opus");
   assert.equal(normalizeClaudeModel(""), "sonnet");
   // Display-style and dotted versions become CLI ids.
+  assert.equal(normalizeClaudeModel("Opus 5.6"), "claude-opus-5-6");
   assert.equal(normalizeClaudeModel("Opus 5.5"), "claude-opus-5-5");
   assert.equal(normalizeClaudeModel("claude-opus-5.5"), "claude-opus-5-5");
   assert.equal(normalizeClaudeModel("Claude Fable 5.2"), "claude-fable-5-2");
@@ -779,6 +781,7 @@ test("normalizeClaudeModel canonicalizes hand-typed Claude model names", () => {
 });
 
 test("getClaudeModelLabel names catalog models and context variants", () => {
+  assert.equal(getClaudeModelLabel("claude-opus-5-6"), "Opus 5.6");
   assert.equal(getClaudeModelLabel("claude-opus-5-5"), "Opus 5.5");
   assert.equal(getClaudeModelLabel("claude-fable-5-2"), "Fable 5.2");
   assert.equal(getClaudeModelLabel("opus"), "Opus (latest)");

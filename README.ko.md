@@ -217,7 +217,7 @@ Java를 사용할 수 없으면 Paper Pilot는 폴백 사실을 `metadata.json`�
 
 ## 엔진 모드
 
-v1.0.2에서는 리더, Research Workspace, Research Studio 모두 세 가지 CLI를 지원합니다. 실제로 사용할 수 있는 모델은 설치된 CLI와 계정에 따라 달라집니다. Paper Pilot의 웹 검색과 검증형 선행연구 탐색은 Codex CLI에서만 지원합니다.
+v1.0.3에서는 리더, Research Workspace, Research Studio 모두 세 가지 CLI를 지원합니다. 실제로 사용할 수 있는 모델은 설치된 CLI와 계정에 따라 달라집니다. Paper Pilot의 웹 검색과 검증형 선행연구 탐색은 Codex CLI에서만 지원합니다.
 
 | 모드              | 적합한 용도                 | 현재 강점                                                                             |
 | ----------------- | --------------------------- | ------------------------------------------------------------------------------------- |
@@ -240,7 +240,7 @@ v1.0.2에서는 리더, Research Workspace, Research Studio 모두 세 가지 CL
 Claude Code는 로컬 `claude` CLI의 print 모드로 실행되며 리더 채팅과 워크벤치에서 사용하는 논문 워크스페이스를 읽습니다.
 
 - 설정 가능한 실행 파일 경로
-- 기본 별칭은 `sonnet`이며 `opus`, `haiku`, `fable`도 설치된 CLI가 해석합니다. 고정 ID는 `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` 등을 제공합니다. [Fable 5.2](https://code.claude.com/docs/en/model-config)는 Claude Code 2.1.321 이상이 필요합니다. 기존 `claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`도 선택할 수 있습니다.
+- 기본 별칭은 `sonnet`이며 `opus`, `haiku`, `fable`도 설치된 CLI가 해석합니다. 고정 ID는 `claude-opus-5-6`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` 등을 제공합니다. [Opus 5.6](https://code.claude.com/docs/en/model-config)은 Claude Code 2.1.354 이상, Fable 5.2는 2.1.321 이상이 필요합니다. 기존 `claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`도 선택할 수 있습니다.
 - 설정에 직접 입력한 그 밖의 모델 ID(예: `claude-opus-5-5[1m]`, Bedrock/Vertex 모델 ID)는 그대로 CLI에 전달. `Opus 5.5`, `claude-opus-5.5`처럼 직접 입력한 이름은 `claude-opus-5-5`로 정규화되며 `[1m]` 같은 컨텍스트 접미사는 유지
 - 선택적 effort 수준(`low`, `medium`, `high`, `xhigh`, `max`, 설정의 **Claude Code default**와 모델 선택기 옆의 **default effort**는 Claude Code CLI 기본값 사용)을 설정과 모델 선택기 옆에서 지정. 엔진 팝오버에서 모델과 effort를 저장하면 팝오버가 닫힘. 설치된 CLI의 `--help`에 `--effort`가 있을 때만 전달
 - chat 실행에 적용되는 permission mode 설정

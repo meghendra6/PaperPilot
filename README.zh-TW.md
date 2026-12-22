@@ -213,7 +213,7 @@ Mastery prompt 要求問題與評估採用嚴格 JSON。使用者回答與歷史
 
 ## 引擎模式
 
-v1.0.2 的閱讀器、Research Workspace 和 Research Studio 均支援這三種 CLI。實際可用的模型取決於已安裝的 CLI 和帳號權限。Paper Pilot 的網頁搜尋和驗證型先行研究探索僅支援 Codex CLI。
+v1.0.3 的閱讀器、Research Workspace 和 Research Studio 均支援這三種 CLI。實際可用的模型取決於已安裝的 CLI 和帳號權限。Paper Pilot 的網頁搜尋和驗證型先行研究探索僅支援 Codex CLI。
 
 | 模式              | 適用場景             | 目前優勢                                                       |
 | ----------------- | -------------------- | -------------------------------------------------------------- |
@@ -236,7 +236,7 @@ v1.0.2 的閱讀器、Research Workspace 和 Research Studio 均支援這三種 
 Claude Code 使用本機 `claude` CLI 的 print 模式，讀取與閱讀器聊天和工作台相同的論文工作區。
 
 - 可設定的可執行檔路徑
-- 預設別名為 `sonnet`，已安裝的 CLI 也會解析 `opus`、`haiku` 和 `fable`。固定 ID 包括 `claude-opus-5-5`、`claude-sonnet-5-5`、`claude-haiku-5-5` 和 `claude-fable-5-2`。[Fable 5.2](https://code.claude.com/docs/en/model-config) 需要 Claude Code 2.1.321 或更新版本。仍可選擇 `claude-fable-5-1`、`claude-opus-5` 和 `claude-sonnet-5`。
+- 預設別名為 `sonnet`，已安裝的 CLI 也會解析 `opus`、`haiku` 和 `fable`。固定 ID 包括 `claude-opus-5-6`、`claude-opus-5-5`、`claude-sonnet-5-5`、`claude-haiku-5-5` 和 `claude-fable-5-2`。[Opus 5.6](https://code.claude.com/docs/en/model-config) 需要 Claude Code 2.1.354 或更新版本，Fable 5.2 需要 2.1.321 或更新版本。仍可選擇 `claude-fable-5-1`、`claude-opus-5` 和 `claude-sonnet-5`。
 - 在設定中手動輸入的其他模型 ID（例如 `claude-opus-5-5[1m]` 或 Bedrock/Vertex 模型 ID）會原樣傳給 CLI；`Opus 5.5`、`claude-opus-5.5` 等手動輸入的名稱會正規化為 `claude-opus-5-5`，並保留 `[1m]` 等脈絡後綴
 - 可選的 effort 等級（`low`、`medium`、`high`、`xhigh`、`max`；設定中的 **Claude Code default** 與模型選擇器旁的 **default effort** 沿用 Claude Code CLI 預設值），可在設定中或模型選擇器旁設定；在引擎彈出面板中儲存模型與 effort 後，彈出面板會關閉；僅當已安裝 CLI 的 `--help` 列出 `--effort` 時才會傳入
 - 可設定的 permission mode（僅用於聊天執行）

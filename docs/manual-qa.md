@@ -12,11 +12,11 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 - [ ] The candidate `.xpi` installs successfully in Zotero
 - [ ] Java 11+ is installed if OpenDataLoader-backed structured extraction is expected
 
-### 1.0.2 CLI compatibility
+### 1.0.3 CLI compatibility
 
 - [ ] In a clean profile verify that Codex offers `gpt-6.3-astra` with `medium` selected. Switch from `persistent` to a model without that level and check the saved and executed effort.
 - [ ] Upgrade with an explicit model pin and a restricted allowlist. Check the reader and Studio both retain the choices.
-- [ ] Verify that Claude Code accepts `claude-fable-5-2` when available and that the default `sonnet` alias still works.
+- [ ] Verify that Claude Code accepts `claude-opus-5-6` and `claude-fable-5-2` when available and that the default `sonnet` alias still works.
 - [ ] Compare the Antigravity picker with `agy models`. Save an ID including effort, switch away and back, then reopen the paper. Check that no separate effort or verified discovery option is enabled.
 - [ ] Ask two questions in the same paper with Antigravity. Confirm only the second uses the previous conversation ID. Change the PDF and verify the next request starts fresh. Check cancellation, a structured analysis and the missing-CLI notice.
 - [ ] In Studio run an Antigravity proposal against a saved selection. Verify that the document changes only after review. Reopen the project and confirm the provider and model in conversation history.
@@ -322,7 +322,7 @@ compatibility.
 
 ## 5. Claude Code model and effort
 
-- [ ] Open the Claude model picker and confirm that, after any recently used models, it lists the family aliases `sonnet`, `opus`, `haiku`, and `fable` (labelled `(latest)`), followed by pinned `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-1`, `claude-opus-5`, and `claude-sonnet-5`; a fresh profile selects `sonnet`
+- [ ] Open the Claude model picker and confirm that, after any recently used models, it lists the family aliases `sonnet`, `opus`, `haiku`, and `fable` (labelled `(latest)`), followed by pinned `claude-opus-5-6`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`, `claude-fable-5-1`, `claude-opus-5`, and `claude-sonnet-5`; a fresh profile selects `sonnet`
 - [ ] Save `Opus 5.5` or `claude-opus-5.5` as the Claude default model in settings; confirm the picker selects `claude-opus-5-5` and the launched `claude -p` command uses `--model claude-opus-5-5`
 - [ ] Set the Claude default model to `claude-opus-5-5[1m]`; confirm the picker shows it with a 1M-context label, a chat run completes, and the launched command passes `claude-opus-5-5[1m]` unchanged. Record an account or CLI rejection of that id as an external limitation
 - [ ] In the reader pane, choose an effort such as `high` next to the model picker and click Save; confirm the header chip shows it, the settings `Claude effort` field shows `high`, the choice survives a pane refresh, and the launched command includes `--effort high`
@@ -1344,6 +1344,11 @@ Studio follow-up checks (2026-10-23):
 - Insert footnote 1 and endnote 1, edit only the endnote, save and reopen. Remove
   the endnote and verify that the footnote remains. Inspect both the document
   reference elements and note-body XML. Browser and OOXML checks passed.
+- Type in a footnote and stay in it. Verify that autosave stores the text. Clear
+  the note, wait three seconds, type a replacement and verify that the note and
+  its reference remain. Leave a cleared note and verify that it is removed. Undo
+  a note edit from the body and verify that the stored file matches the page.
+  Browser checks passed on 2026-12-22.
 - Insert a figure caption and caption list, refresh, save and reopen. Verify
   `SEQ Figure` and `TOC \c "Figure"` instructions and matching rendered text.
   Browser and OOXML checks passed; caption-list page numbers are omitted.

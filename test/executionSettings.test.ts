@@ -132,6 +132,7 @@ test("Codex allowed models determine both effective selection and picker options
     rememberRecentModel("claude_code", "sonnet");
     renderModelHistory(container as any, input as any, "claude_code");
     assert(!options.some((entry) => entry.value.startsWith("gpt-")));
+    assert(options.some((entry) => entry.value === "claude-opus-5-6"));
     assert(options.some((entry) => entry.value === "claude-opus-5-5"));
     assert(options.some((entry) => entry.value === "claude-fable-5-2"));
     renderModelHistory(container as any, input as any, "codex_cli");

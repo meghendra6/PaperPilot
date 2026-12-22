@@ -218,7 +218,7 @@ When Java 11+ is available, `paper.md` and `paper.json` come from the bundled Op
 
 ## Engine modes
 
-In v1.0.2 the reader, Research Workspace and Research Studio support all three CLIs. Model availability depends on the installed CLI and your account. Only Codex CLI supports Paper Pilot’s web search and verified prior-work discovery.
+In v1.0.3 the reader, Research Workspace and Research Studio support all three CLIs. Model availability depends on the installed CLI and your account. Only Codex CLI supports Paper Pilot’s web search and verified prior-work discovery.
 
 | Mode              | Best for                       | Current strengths                                                                               |
 | ----------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- |
@@ -241,7 +241,7 @@ In v1.0.2 the reader, Research Workspace and Research Studio support all three C
 Claude Code runs the local `claude` CLI in print mode and reads the same paper workspace as the reader chat and workbench.
 
 - configurable executable path
-- The default alias is `sonnet`. Claude Code also resolves `opus`, `haiku` and `fable`. Pinned IDs include `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` and `claude-fable-5-2` ([Fable 5.2](https://code.claude.com/docs/en/model-config) requires Claude Code 2.1.321+). The older `claude-fable-5-1`, `claude-opus-5` and `claude-sonnet-5` remain selectable.
+- The default alias is `sonnet`. Claude Code also resolves `opus`, `haiku` and `fable`. Pinned IDs include `claude-opus-5-6`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` and `claude-fable-5-2` ([Opus 5.6](https://code.claude.com/docs/en/model-config) requires Claude Code 2.1.354+, Fable 5.2 requires 2.1.321+). The older `claude-fable-5-1`, `claude-opus-5` and `claude-sonnet-5` remain selectable.
 - any other model id typed in settings (for example `claude-opus-5-5[1m]` or a Bedrock/Vertex model id) is passed to the CLI unchanged; hand-typed names such as `Opus 5.5` or `claude-opus-5.5` are normalized to `claude-opus-5-5`, keeping a context suffix such as `[1m]`
 - optional effort level (`low`, `medium`, `high`, `xhigh`, or `max`), set in settings or next to the model picker. Saving the model and effort in the engine popover closes the popover. The empty choice keeps the CLI default: settings call it **Claude Code default**, and the picker calls it **default effort**. The level is passed as `--effort` only when the installed CLI's `--help` lists that flag
 - configurable permission mode for chat runs
