@@ -1286,6 +1286,9 @@ Additional Studio checks:
   overwriting data. Evidence records and conversations are outside this backup.
 - Archive/resume an AI conversation. Preserve the conversation being replaced,
   and reject proposals whose target revision changed since their original turn.
+- Import project Zotero references with `&`, `%`, `$`, `#` and `_` in a title,
+  journal name and web address. Cite one in a `.tex` draft, build it, and compare
+  the printed bibliography with Zotero.
 - Import manual Unicode BibTeX and insert APA text. Native Zotero snapshots and
   installed CSL styles require separate native validation. Insert Word citation
   fields from multiple files, repeat and reorder sources, then refresh with APA

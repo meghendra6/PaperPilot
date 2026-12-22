@@ -156,7 +156,9 @@ bundled; PDFs imported as Studio documents are included.
 
 `references.ts` uses bundled Citation.js BibTeX and CSL plugins without DOI
 resolution or network lookups. Manual and project-Zotero snapshots become local
-BibTeX files. DOCX citation insertion uses SuperDoc's Word `CITATION` fields and
+BibTeX files. The writer escapes LaTeX special characters in text fields, keeps
+the formulas, commands and capital-protecting braces a title already holds, and
+reads the result back before the file is created. DOCX citation insertion uses SuperDoc's Word `CITATION` fields and
 bibliography sources. Explicit refresh applies CSL to all citation clusters in
 document order and updates a `BIBLIOGRAPHY` field, including numeric numbering.
 Supported source metadata and rendered field results round-trip through DOCX;
