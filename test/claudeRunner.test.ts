@@ -20,6 +20,7 @@ type BuildClaudeCommand = (params: {
   executablePath: string;
   permissionMode: string;
   outputSchema?: Record<string, unknown>;
+  safeMode?: boolean;
 }) => string;
 
 test("buildClaudeCommand streams the prompt file into Claude Code print mode", () => {
@@ -55,7 +56,6 @@ test("buildClaudeCommand streams the prompt file into Claude Code print mode", (
   assert.match(script, /--model 'sonnet'/);
   assert.match(script, /--resume 'claude-thread-7'/);
   assert.match(script, /--permission-mode 'default'/);
-  assert.match(script, /--setting-sources project,local/);
   assert.match(
     script,
     /2> '\/tmp\/Paper Pilot\/Smith'\\''s paper\/claude-stderr\.log'/,
@@ -216,4 +216,30 @@ test("Claude progress never pairs a late exit code with output read before it", 
   } finally {
     Object.assign(runtime, previous);
   }
+});
+
+test("Claude runs load no settings or MCP file from the workspace", () => {
+  const { buildClaudeCommand } = claudeRunner as unknown as {
+    buildClaudeCommand: BuildClaudeCommand;
+  };
+  const params = {
+    promptPath: "/tmp/paper/claude-prompt.txt",
+    outputPath: "/tmp/paper/claude-output.txt",
+    stderrPath: "/tmp/paper/claude-stderr.log",
+    exitCodePath: "/tmp/paper/claude-exit.txt",
+    pidPath: "/tmp/paper/claude-pid.txt",
+    workspacePath: "/tmp/paper",
+    model: "sonnet",
+    executablePath: "claude",
+    permissionMode: "default",
+  };
+  // The empty source list blocks a planted .claude/settings.json hook and a
+  // planted .mcp.json server, also in a CLI without --safe-mode.
+  const older = buildClaudeCommand(params);
+  assert.match(older, / --setting-sources '' > /);
+  // The CLI exits on --strict-mcp-config when an organization manages MCP.
+  assert.doesNotMatch(older, /--safe-mode|--strict-mcp-config/);
+  const current = buildClaudeCommand({ ...params, safeMode: true });
+  assert.match(current, / --safe-mode --setting-sources '' > /);
+  assert.equal(checkShellSyntax(current).status, 0);
 });

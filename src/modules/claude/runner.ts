@@ -89,6 +89,7 @@ export function buildClaudeCommand(params: {
   executablePath: string;
   permissionMode: string;
   outputSchema?: StructuredOutputSchema;
+  safeMode?: boolean;
 }) {
   const env = buildCliCommandEnvironment(params.executablePath);
   const environmentLines = Object.entries(env)
@@ -109,13 +110,26 @@ export function buildClaudeCommand(params: {
     ? `--json-schema ${shellEscape(JSON.stringify(params.outputSchema))}`
     : "";
 
+  // An earlier run in this workspace may have followed instructions hidden in
+  // the paper and written .claude/settings.json, .mcp.json or CLAUDE.md. Print
+  // mode runs hooks from such a file without asking, outside any sandbox. An
+  // empty source list loads no settings file and no .mcp.json. --safe-mode also
+  // turns off CLAUDE.md, rules, skills and plugins. Do not add
+  // --strict-mcp-config: the CLI exits when an organization manages MCP servers.
+  const isolationPart = [
+    params.safeMode ? "--safe-mode" : "",
+    `--setting-sources ${shellEscape("")}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return [
     `mkdir -p ${shellEscape(outputDir)}`,
     `rm -f ${shellEscape(params.outputPath)} ${shellEscape(params.stderrPath)} ${shellEscape(params.exitCodePath)} ${shellEscape(params.pidPath)}`,
     ...environmentLines,
     backgroundJobWithPid(
       `cd ${shellEscape(params.workspacePath)} && ` +
-        `cat ${shellEscape(params.promptPath)} | ${shellEscape(params.executablePath)} -p --output-format ${params.eventOutput ? "stream-json --verbose --include-partial-messages" : "text"} --model ${shellEscape(params.model)} ${effortPart} ${resumePart} ${outputSchemaPart} --permission-mode ${shellEscape(permissionMode)} --setting-sources project,local > ${shellEscape(params.outputPath)} 2> ${shellEscape(params.stderrPath)}`,
+        `cat ${shellEscape(params.promptPath)} | ${shellEscape(params.executablePath)} -p --output-format ${params.eventOutput ? "stream-json --verbose --include-partial-messages" : "text"} --model ${shellEscape(params.model)} ${effortPart} ${resumePart} ${outputSchemaPart} --permission-mode ${shellEscape(permissionMode)} ${isolationPart} > ${shellEscape(params.outputPath)} 2> ${shellEscape(params.stderrPath)}`,
       params,
     ),
   ].join(" && ");
@@ -250,8 +264,15 @@ export async function startClaudeRunForQuestion(params: {
     flag: "--include-partial-messages",
     environment: buildCliCommandEnvironment(executablePath),
   });
+  const safeMode = await cliSupportsFlag({
+    executablePath,
+    helpArgs: ["--help"],
+    flag: "--safe-mode",
+    environment: buildCliCommandEnvironment(executablePath),
+  });
   const script = buildClaudeCommand({
     eventOutput,
+    safeMode,
     promptPath,
     outputPath,
     stderrPath,

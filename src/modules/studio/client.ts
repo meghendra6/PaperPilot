@@ -1,6 +1,7 @@
 import { academicDraft } from "./academicDraft";
 import { SuperDoc, DOCX } from "@paperpilot/studio-editor";
 import { isCommentMutation } from "./docxEvents";
+import { closeBlankNote, isOpenNoteBlank, onNoteEdit } from "./docxNotes";
 import { docxStructure } from "./docxStructure";
 import type {
   StudioDocument,
@@ -320,7 +321,7 @@ const saveStatus = node("span", "", "save-state");
 saveStatus.setAttribute("aria-live", "polite");
 const identity = node("div", undefined, "document-identity");
 identity.append(documentName, saveStatus);
-const saveButton = button("Save", () => save());
+const saveButton = button("Save", saveAndKeepEditing);
 const exportButton = button("Export", () =>
   documentOperation(async () => {
     if (!active) return;
@@ -857,9 +858,16 @@ function changed() {
   status.textContent = "Unsaved changes";
   delete status.dataset.error;
   clearTimeout(timer);
-  timer = window.setTimeout(() => {
-    void save().catch(showError);
-  }, 1500);
+  timer = window.setTimeout(autosave, 1500);
+}
+
+function autosave() {
+  // A save removes a blank note. Wait until the user retypes or leaves it.
+  if (isOpenNoteBlank(editor?.activeEditor)) {
+    timer = window.setTimeout(autosave, 1500);
+    return;
+  }
+  void save(true).catch(showError);
 }
 
 function toBase64(bytes: Uint8Array<ArrayBufferLike>) {
@@ -1193,6 +1201,7 @@ async function mountDocx(bytes?: Uint8Array<ArrayBufferLike>) {
         clearTimeout(deadline);
         if (owner !== generation) return;
         ready = true;
+        onNoteEdit(editor?.activeEditor, changed);
         if (structure.element.open) {
           try {
             structure.refresh();
@@ -1428,6 +1437,8 @@ const saveCoordinator = new SaveCoordinator(
   () => Boolean(active && ready && savedEditRevision !== editRevision),
   async () => {
     const captured = active!;
+    // Closing the note is an edit, so do it before reading the revision.
+    closeBlankNote(editor?.activeEditor);
     const revision = editRevision;
     const insertions = [...pendingInsertions];
     status.textContent = "Saving…";
@@ -1456,10 +1467,18 @@ const saveCoordinator = new SaveCoordinator(
     delete status.dataset.error;
     await refresh();
   },
+  // The user may clear a note while an earlier edit is still being saved.
+  () => isOpenNoteBlank(editor?.activeEditor),
 );
 
-async function save(): Promise<void> {
-  const flight = saveCoordinator.save();
+/** The Save command. It also stores the removal of a note left blank. */
+function saveAndKeepEditing() {
+  closeBlankNote(editor?.activeEditor);
+  return save(true);
+}
+
+async function save(keepEditing = false): Promise<void> {
+  const flight = saveCoordinator.save(keepEditing);
   updateActions();
   try {
     await flight;
@@ -1898,7 +1917,7 @@ window.addEventListener(
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
     if (event.key.toLowerCase() === "s") {
       event.preventDefault();
-      void save().catch(showError);
+      void saveAndKeepEditing().catch(showError);
     } else if (
       event.key.toLowerCase() === "p" &&
       !document.querySelector("dialog[open]")

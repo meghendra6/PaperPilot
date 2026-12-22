@@ -248,7 +248,7 @@ test("project-only engine preparation never reads Zotero parent data and creates
           commands.push(args[1]);
         },
         subprocess: async () =>
-          "--output-format stream-json --verbose --include-partial-messages --sandbox",
+          "--output-format stream-json --verbose --include-partial-messages --sandbox --safe-mode",
       },
     },
   };
@@ -297,6 +297,10 @@ test("project-only engine preparation never reads Zotero parent data and creates
         if (result.ok) assert.ok(result.timings?.contextReadyAt);
       }
       assert.notEqual(previousPaths[0], previousPaths[1]);
+      const launches = commands.filter((script) => script.includes(" -p "));
+      assert.equal(launches.length, 2);
+      for (const script of launches)
+        assert.match(script, /--safe-mode --setting-sources ''/);
     }
     assert.equal(commands.length, 2);
     assert.ok(commands.every((command) => command.includes("stream-json")));

@@ -53,3 +53,49 @@ test("a failed save rejects every waiter, keeps the draft dirty, and permits ret
   await coordinator.save();
   assert.equal(saved, true);
 });
+
+test("an edit held during an autosave waits, unless the document is about to change", async () => {
+  let revision = 1;
+  let saved = 0;
+  let held = false;
+  let release: () => void = () => {};
+  const coordinator = new SaveCoordinator(
+    () => revision !== saved,
+    async () => {
+      const captured = revision;
+      await new Promise<void>((resolve) => (release = resolve));
+      saved = captured;
+    },
+    () => held,
+  );
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  const autosave = coordinator.save(true);
+  await settle();
+  // The user clears a note while the autosave is still writing.
+  revision = 2;
+  held = true;
+  release();
+  await autosave;
+  assert.equal(saved, 1);
+  assert.equal(coordinator.pending, false);
+
+  // Leaving the document stores everything, also when it joins an autosave.
+  held = false;
+  const second = coordinator.save(true);
+  await settle();
+  revision = 3;
+  held = true;
+  const navigation = coordinator.save();
+  assert.equal(second, navigation);
+  release();
+  await settle();
+  release();
+  await navigation;
+  assert.equal(saved, 3);
+
+  // That choice does not carry over to the next autosave.
+  revision = 4;
+  await coordinator.save(true);
+  assert.equal(saved, 3);
+});

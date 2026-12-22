@@ -38,6 +38,11 @@ export function buildPaperWorkspacePath(params: {
   return `${params.root.replace(/\/+$/, "")}/${params.itemID}-${slug}`;
 }
 
+/** Where a writable run's shell commands keep their temporary files. */
+export function workspaceTempDirectory(workspacePath: string) {
+  return `${workspacePath.replace(/\/+$/, "")}/.paperpilot-tmp`;
+}
+
 let runSequence = 0;
 export function createWorkspaceRunID() {
   return `${Date.now().toString(36)}-${(++runSequence).toString(36)}-${Math.random().toString(36).slice(2, 12)}`;

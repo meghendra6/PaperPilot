@@ -428,6 +428,82 @@ test("discovery timeout and outer cancellation remain active through body consum
   assert.ok(streamController, "body stream was created before cancellation");
 });
 
+test("scholarly providers work without a ReadableStream constructor, as in Zotero", async () => {
+  const runtime = globalThis as any;
+  const original = runtime.ReadableStream;
+  const names: Record<string, string> = {
+    "api.semanticscholar.org": "provider-semantic-scholar.json",
+    "api.openalex.org": "provider-openalex.json",
+    "dblp.org": "provider-dblp.json",
+    "api.crossref.org": "provider-crossref.json",
+  };
+  // Node's Response needs the constructor, so build the responses first.
+  const responses = new Map(
+    Object.entries(names).map(([host, name]) => [
+      host,
+      new Response(fixture(name), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    ]),
+  );
+  let requests = 0;
+  runtime.ReadableStream = undefined;
+  try {
+    const result = await searchCandidateProviders({
+      query: "topic",
+      fetch: (async (input: string | URL | Request) => {
+        requests += 1;
+        return responses.get(new URL(String(input)).hostname)!;
+      }) as typeof fetch,
+    });
+    assert.deepEqual(result.limitations, []);
+    assert.equal(result.candidates.length, 4);
+    assert.equal(requests, 4);
+  } finally {
+    runtime.ReadableStream = original;
+  }
+});
+
+test("a guarded response keeps its metadata and never returns a truncated body", async () => {
+  const guarded = await withDiscoveryFetchTimeout(
+    (async () =>
+      Object.assign(
+        new Response('{"title":"é"}', {
+          status: 203,
+          headers: { "x-source": "fixture" },
+        }),
+        { remoteAddress: "8.8.8.8" },
+      )) as typeof fetch,
+    5_000,
+  )("https://provider.example/data");
+  assert.equal(guarded.status, 203);
+  assert.equal(guarded.ok, true);
+  assert.equal(guarded.headers.get("x-source"), "fixture");
+  assert.equal((guarded as any).remoteAddress, "8.8.8.8");
+  assert.deepEqual(await guarded.json(), { title: "é" });
+
+  const abortController = new AbortController();
+  const partial = await withDiscoveryFetchTimeout(
+    (async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"complete":true}'));
+          },
+        }),
+      )) as typeof fetch,
+    5_000,
+    abortController.signal,
+  )("https://provider.example/data");
+  const reader = partial.body!.getReader();
+  assert.equal((await reader.read()).done, false);
+  const pending = reader.read();
+  abortController.abort(new Error("outer cancellation"));
+  await assert.rejects(pending, /outer cancellation/);
+  await assert.rejects(reader.read(), /outer cancellation/);
+});
+
 test("Semantic Scholar is candidate discovery only and normalizes records", async () => {
   const candidates = await semanticScholarProvider.search("topic", {
     fetch: (async () =>

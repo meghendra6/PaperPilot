@@ -370,18 +370,35 @@ function metadataSignals(params: {
   );
 }
 
-function runtimeGetAllItems(libraryID: number) {
+async function runtimeGetAllItems(libraryID: number) {
   const zotero = (
     globalThis as typeof globalThis & {
       Zotero?: {
-        Items?: { getAll?: (...args: unknown[]) => Promise<unknown[]> };
+        Items?: {
+          getAll?: (...args: unknown[]) => Promise<unknown[]>;
+          loadDataTypes?: (
+            items: unknown[],
+            dataTypes: string[],
+          ) => Promise<void>;
+        };
       };
     }
   ).Zotero;
-  if (typeof zotero?.Items?.getAll !== "function") {
+  const zoteroItems = zotero?.Items;
+  if (typeof zoteroItems?.getAll !== "function") {
     throw new Error("Zotero library metadata is unavailable.");
   }
-  return zotero.Items.getAll(libraryID, true, false, false);
+  // getAll() omits child notes and attachments but returns PDF annotations.
+  const items = (
+    await zoteroItems.getAll(libraryID, true, false, false)
+  ).filter((item) => {
+    const isRegularItem = record(item)?.isRegularItem;
+    return typeof isRegularItem !== "function" || isRegularItem.call(item);
+  });
+  // Zotero loads a library's fields when the library is first opened. Until
+  // then getField(), getCreators() and getTags() throw for its items.
+  await zoteroItems.loadDataTypes?.(items, ["itemData", "creators", "tags"]);
+  return items;
 }
 
 async function citationHealthLocalLibraryIDs(
@@ -412,6 +429,8 @@ async function citationHealthLocalLibraryIDs(
     try {
       for (const entry of await getAllLibraries()) {
         const library = record(entry);
+        // Items in a feed are not part of the user's library.
+        if (library?.libraryType === "feed") continue;
         const libraryID = Number(library?.libraryID ?? library?.id ?? entry);
         if (Number.isInteger(libraryID) && libraryID > 0) {
           libraryIDs.add(libraryID);
@@ -449,12 +468,15 @@ export async function collectCitationHealthLocalLibrarySnapshot(
       rawItems = await getAllItems(libraryID);
     } catch (error) {
       limitations.add(
-        `Library ${libraryID} metadata could not be read: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        // Zotero appends the whole SQL query to a database error.
+        `Library ${libraryID} metadata could not be read: ${cleanText(
+          error instanceof Error ? error.message : String(error),
+          300,
+        )}`,
       );
       continue;
     }
+    let unreadableItems = 0;
     for (const candidate of rawItems) {
       if (items.length >= MAX_LIBRARY_ITEMS) {
         truncated = true;
@@ -469,11 +491,15 @@ export async function collectCitationHealthLocalLibrarySnapshot(
         const isNote =
           typeof item.isNote === "function" &&
           Boolean((item.isNote as () => unknown)());
-        if (isAttachment || isNote) continue;
-        const getField =
+        const isAnnotation =
+          typeof item.isAnnotation === "function" &&
+          Boolean((item.isAnnotation as () => unknown)());
+        if (isAttachment || isNote || isAnnotation) continue;
+        // Call through the item: Zotero's getField() reads its state from this.
+        const getField = (field: string) =>
           typeof item.getField === "function"
-            ? (item.getField as (field: string) => unknown)
-            : () => undefined;
+            ? (item as { getField(field: string): unknown }).getField(field)
+            : undefined;
         const itemID = Number(item.id);
         const resolvedLibraryID = Number(item.libraryID ?? libraryID);
         const itemKey = cleanText(item.key, 256);
@@ -487,7 +513,8 @@ export async function collectCitationHealthLocalLibrarySnapshot(
           continue;
         }
         const title = cleanText(getField("title"), 2_000);
-        const extra = cleanText(getField("extra"), 4_000);
+        // Extra is line based, so keep its line breaks for the status lines.
+        const extra = String(getField("extra") ?? "").slice(0, 4_000);
         const rawTags =
           typeof item.getTags === "function"
             ? (item.getTags as () => unknown)()
@@ -532,7 +559,13 @@ export async function collectCitationHealthLocalLibrarySnapshot(
         });
       } catch {
         // A malformed item cannot prevent the rest of the local library scan.
+        unreadableItems += 1;
       }
+    }
+    if (unreadableItems) {
+      limitations.add(
+        `${unreadableItems.toLocaleString()} item${unreadableItems === 1 ? "" : "s"} in library ${libraryID} could not be read, so a cited work may be reported as absent although it is there.`,
+      );
     }
     if (truncated) break;
   }
@@ -608,33 +641,41 @@ function localLibraryMatches(
     byTitle: ReadonlyMap<string, CitationHealthLocalLibraryItem[]>;
     byAuthorYear: ReadonlyMap<string, CitationHealthLocalLibraryItem[]>;
   },
-) {
+): { items: CitationHealthLocalLibraryItem[]; nameAndYearOnly?: boolean } {
   const resolution = record(context.resolution) ?? {};
   const reference = record(context.reference) ?? {};
   const resolvedLibraryID = Number(resolution.zoteroLibraryID);
   const resolvedItemKey = cleanText(resolution.zoteroItemKey, 256);
   if (Number.isInteger(resolvedLibraryID) && resolvedItemKey) {
-    return (
-      indexes.byLibraryItem.get(`${resolvedLibraryID}:${resolvedItemKey}`) ?? []
-    );
+    return {
+      items:
+        indexes.byLibraryItem.get(`${resolvedLibraryID}:${resolvedItemKey}`) ??
+        [],
+    };
   }
   const doi = normalizeDOI(reference.doi ?? resolution.doi);
-  if (doi) return indexes.byDOI.get(doi) ?? [];
+  if (doi) return { items: indexes.byDOI.get(doi) ?? [] };
   const title = normalizeTitle(reference.title ?? resolution.title);
   const year = optionalYear(reference.year);
   if (title) {
-    return (indexes.byTitle.get(title) ?? []).filter(
-      (item) =>
-        year === undefined || item.year === undefined || item.year === year,
-    );
+    return {
+      items: (indexes.byTitle.get(title) ?? []).filter(
+        (item) =>
+          year === undefined || item.year === undefined || item.year === year,
+      ),
+    };
   }
   if (year !== undefined) {
     const firstAuthor = normalizeAuthor(reference.firstAuthor);
     if (firstAuthor) {
-      return indexes.byAuthorYear.get(`${firstAuthor}:${year}`) ?? [];
+      // The index holds every author, so unrelated papers match here too.
+      return {
+        items: indexes.byAuthorYear.get(`${firstAuthor}:${year}`) ?? [],
+        nameAndYearOnly: true,
+      };
     }
   }
-  return [];
+  return { items: [] };
 }
 
 function contextEvidence(context: UnknownRecord) {
@@ -1045,6 +1086,8 @@ export function buildCitationHealthReport(params: {
   const findings: CitationHealthFinding[] = [];
   const contextsByIdentity = new Map<string, UnknownRecord[]>();
   const matchedLocalItemKeys = new Set<string>();
+  // Matched by Zotero key, DOI or title, not only by surname and year.
+  const identifiedLocalItemKeys = new Set<string>();
   const localItemProvenance = new Map<
     string,
     { sourceIDs: Set<string>; contextIDs: Set<string>; identities: Set<string> }
@@ -1056,10 +1099,14 @@ export function buildCitationHealthReport(params: {
     contextsByIdentity.set(identity, grouped);
     const resolution = record(context.resolution) ?? {};
     const resolutionStatus = cleanText(resolution.status, 80) || "unresolved";
-    const localMatches = localLibraryMatches(context, localLibraryIndexes);
+    const { items: localMatches, nameAndYearOnly } = localLibraryMatches(
+      context,
+      localLibraryIndexes,
+    );
     for (const item of localMatches) {
       const itemKey = `${item.libraryID}:${item.itemKey}`;
       matchedLocalItemKeys.add(itemKey);
+      if (!nameAndYearOnly) identifiedLocalItemKeys.add(itemKey);
       const provenance = localItemProvenance.get(itemKey) ?? {
         sourceIDs: new Set<string>(),
         contextIDs: new Set<string>(),
@@ -1221,12 +1268,16 @@ export function buildCitationHealthReport(params: {
     const contextIDs = [...(provenance?.contextIDs ?? [])];
     const referenceIdentity =
       [...(provenance?.identities ?? [])].sort()[0] ?? identities[0];
+    const nameAndYearOnly =
+      !identifiedLocalItemKeys.has(itemKey) &&
+      !identities.some((identity) => sourceIdentityKeys.has(identity));
     for (const signal of item.signals) {
       findings.push(
         finding({
           kind: "local-correction-retraction-signal",
           severity:
             signal.field !== "title" &&
+            !nameAndYearOnly &&
             (signal.kind === "retraction" || signal.kind === "withdrawal")
               ? "high"
               : "review",
@@ -1238,10 +1289,15 @@ export function buildCitationHealthReport(params: {
           localItem: {
             libraryID: item.libraryID,
             itemKey: item.itemKey,
-            title: item.title,
+            title: item.title || `Untitled item ${item.itemKey}`,
           },
           evidence: [],
           limitations: [
+            ...(nameAndYearOnly
+              ? [
+                  "This item matches the citation only by surname and year. It may be a different paper; compare it with the reference list.",
+                ]
+              : []),
             `This signal comes from the local Zotero ${signal.field} field. Paper Pilot has not independently verified the publisher record.`,
           ],
         }),

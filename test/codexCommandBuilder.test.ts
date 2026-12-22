@@ -168,6 +168,10 @@ test("buildCodexExecCommand builds the expected first-question command", () => {
       "gpt-5.6-terra",
       "--sandbox",
       "read-only",
+      "-c",
+      "project_doc_max_bytes=0",
+      "-c",
+      "project_root_markers=[]",
       "--skip-git-repo-check",
       "-",
     ],
@@ -192,6 +196,10 @@ test("buildCodexExecCommand adds web search before exec when enabled", () => {
       "gpt-5.6-terra",
       "--sandbox",
       "read-only",
+      "-c",
+      "project_doc_max_bytes=0",
+      "-c",
+      "project_root_markers=[]",
       "-",
     ],
   );
@@ -216,6 +224,10 @@ test("buildCodexExecCommand normalizes legacy approval mode labels", () => {
       "gpt-5.6-terra",
       "--sandbox",
       "read-only",
+      "-c",
+      "project_doc_max_bytes=0",
+      "-c",
+      "project_root_markers=[]",
       "-",
     ],
   );
@@ -250,6 +262,10 @@ test("buildCodexExecCommand includes image flag when provided", () => {
       "gpt-5.6-terra",
       "--sandbox",
       "read-only",
+      "-c",
+      "project_doc_max_bytes=0",
+      "-c",
+      "project_root_markers=[]",
       "--image",
       "/tmp/paper-workspace/figure.png",
       "-",
@@ -289,6 +305,18 @@ test("buildCodexResumeCommand preserves configured permissions on follow-up", ()
       "--sandbox",
       "workspace-write",
       "--skip-git-repo-check",
+      "-c",
+      "project_doc_max_bytes=0",
+      "-c",
+      "project_root_markers=[]",
+      "-c",
+      "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+      "-c",
+      "sandbox_workspace_write.exclude_slash_tmp=true",
+      "-c",
+      'shell_environment_policy.set.TMPDIR="/tmp/paper-workspace/.paperpilot-tmp"',
+      "-c",
+      'shell_environment_policy.set.TMPPREFIX="/tmp/paper-workspace/.paperpilot-tmp/zsh"',
       "resume",
       "--last",
       "-",
@@ -312,11 +340,36 @@ test("buildCodexResumeCommand adds web search before exec when enabled", () => {
       "--sandbox",
       "read-only",
       "--skip-git-repo-check",
+      "-c",
+      "project_doc_max_bytes=0",
+      "-c",
+      "project_root_markers=[]",
       "resume",
       "--last",
       "-",
     ],
   );
+});
+
+test("a writable Codex chat is limited to its own workspace directory", () => {
+  const overrides = (sandbox: "read-only" | "workspace-write") => {
+    const command = buildCodexExecCommand({
+      cd: '/tmp/Paper "Pilot"/42-chat-a/',
+      model: "gpt-5.6-terra",
+      sandbox,
+    });
+    return command.filter((_value, index) => command[index - 1] === "-c");
+  };
+  // Instruction files and skills that an earlier run left behind stay unread.
+  const always = ["project_doc_max_bytes=0", "project_root_markers=[]"];
+  assert.deepEqual(overrides("read-only"), always);
+  assert.deepEqual(overrides("workspace-write"), [
+    ...always,
+    "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+    "sandbox_workspace_write.exclude_slash_tmp=true",
+    'shell_environment_policy.set.TMPDIR="/tmp/Paper \\"Pilot\\"/42-chat-a/.paperpilot-tmp"',
+    'shell_environment_policy.set.TMPPREFIX="/tmp/Paper \\"Pilot\\"/42-chat-a/.paperpilot-tmp/zsh"',
+  ]);
 });
 
 test("buildPaperWorkspacePath creates a stable per-paper workspace path", () => {
@@ -676,6 +729,7 @@ test("getClaudeBuiltInModels exposes CLI aliases and pinned Claude ids", () => {
     "opus",
     "haiku",
     "fable",
+    "claude-opus-5-6",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
@@ -693,6 +747,7 @@ test("normalizeClaudeModel canonicalizes hand-typed Claude model names", () => {
   assert.equal(normalizeClaudeModel(" Opus "), "opus");
   assert.equal(normalizeClaudeModel(""), "sonnet");
   // Display-style and dotted versions become CLI ids.
+  assert.equal(normalizeClaudeModel("Opus 5.6"), "claude-opus-5-6");
   assert.equal(normalizeClaudeModel("Opus 5.5"), "claude-opus-5-5");
   assert.equal(normalizeClaudeModel("claude-opus-5.5"), "claude-opus-5-5");
   assert.equal(normalizeClaudeModel("Claude Fable 5.2"), "claude-fable-5-2");
@@ -726,6 +781,7 @@ test("normalizeClaudeModel canonicalizes hand-typed Claude model names", () => {
 });
 
 test("getClaudeModelLabel names catalog models and context variants", () => {
+  assert.equal(getClaudeModelLabel("claude-opus-5-6"), "Opus 5.6");
   assert.equal(getClaudeModelLabel("claude-opus-5-5"), "Opus 5.5");
   assert.equal(getClaudeModelLabel("claude-fable-5-2"), "Fable 5.2");
   assert.equal(getClaudeModelLabel("opus"), "Opus (latest)");
@@ -940,6 +996,10 @@ test("buildCodexResumeCommand prefers explicit session ids over --last", () => {
       "--sandbox",
       "read-only",
       "--skip-git-repo-check",
+      "-c",
+      "project_doc_max_bytes=0",
+      "-c",
+      "project_root_markers=[]",
       "resume",
       "thread-123",
       "-",

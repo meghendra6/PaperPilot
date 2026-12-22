@@ -45,6 +45,11 @@ export default tseslint.config(
             "AbortController is not defined in the Zotero add-on sandbox. Create it from a window (new win.AbortController()).",
         },
         {
+          selector: "NewExpression[callee.name='ReadableStream']",
+          message:
+            "ReadableStream is not defined in the Zotero add-on sandbox. Wrap the reader of an existing response body.",
+        },
+        {
           selector: "NewExpression[callee.name='DOMException']",
           message:
             "DOMException is not defined in the Zotero add-on sandbox. Throw Object.assign(new Error(message), { name: 'AbortError' }).",

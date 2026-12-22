@@ -115,6 +115,7 @@ const CLAUDE_BUILT_IN_MODEL_CATALOG: ClaudeBuiltInModel[] = [
   { slug: "opus", displayName: "Opus (latest)" },
   { slug: "haiku", displayName: "Haiku (latest)" },
   { slug: "fable", displayName: "Fable (latest)" },
+  { slug: "claude-opus-5-6", displayName: "Opus 5.6" },
   { slug: "claude-opus-5-5", displayName: "Opus 5.5" },
   { slug: "claude-sonnet-5-5", displayName: "Sonnet 5.5" },
   { slug: "claude-haiku-5-5", displayName: "Haiku 5.5" },

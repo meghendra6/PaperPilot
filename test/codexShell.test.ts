@@ -3,6 +3,19 @@ import * as assert from "node:assert/strict";
 
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
   buildBackgroundCodexShellScript,
   shellExportLine,
 } from "../src/modules/codex/shell";
@@ -67,4 +80,49 @@ test("PATH keeps the fixed CLI directories first and then the login PATH", () =>
   );
   assert.equal(result.stdout, "/opt/homebrew/bin:/usr/bin:/login/only/bin");
   assert.equal(shellExportLine("HOME", "/Users/me"), "export HOME='/Users/me'");
+});
+
+test("a writable run starts with its own empty temporary directory", () => {
+  const root = mkdtempSync(join(tmpdir(), "paperpilot-run-tmp-"));
+  try {
+    const outside = join(root, "outside");
+    const temporaryDirectory = join(root, ".paperpilot-tmp");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "keep.txt"), "keep");
+    writeFileSync(join(root, "prompt.txt"), "question");
+    const script = buildBackgroundCodexShellScript({
+      promptPath: join(root, "prompt.txt"),
+      outputPath: join(root, "out.jsonl"),
+      stderrPath: join(root, "stderr.log"),
+      exitCodePath: join(root, "exit.txt"),
+      pidPath: join(root, "pid.txt"),
+      command: ["/bin/cat"],
+      temporaryDirectory,
+    });
+    const leftovers = [
+      () => {},
+      // An earlier run may have replaced the directory with a link.
+      () => symlinkSync(outside, temporaryDirectory),
+      // Go's module cache, for example, has folders without write permission.
+      () => {
+        const locked = join(temporaryDirectory, "locked");
+        mkdirSync(locked, { recursive: true });
+        writeFileSync(join(locked, "file"), "x");
+        symlinkSync(outside, join(temporaryDirectory, "link"));
+        chmodSync(locked, 0o555);
+      },
+    ];
+    for (const leave of leftovers) {
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+      leave();
+      const result = spawnSync("/bin/sh", ["-c", `${script}; wait`]);
+      assert.equal(result.status, 0, String(result.stderr));
+      assert.equal(readFileSync(join(root, "out.jsonl"), "utf-8"), "question");
+      assert.ok(!lstatSync(temporaryDirectory).isSymbolicLink());
+      assert.deepEqual(readdirSync(temporaryDirectory), []);
+      assert.equal(readFileSync(join(outside, "keep.txt"), "utf-8"), "keep");
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
