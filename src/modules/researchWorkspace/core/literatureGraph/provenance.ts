@@ -24,6 +24,7 @@ const BIBLIOGRAPHIC_KINDS = new Set([
 /** Local changes to an edge the model returned. Only this module writes them. */
 type RelationshipGraphAdjustment =
   | "quote-not-verified"
+  | "source-mismatch"
   | "direction"
   | "second-kind";
 
@@ -53,11 +54,9 @@ function bibliographicProvenanceCandidate(
   return { kind, sourceID, ...(identifier ? { identifier } : {}) };
 }
 
-function hasVerifiedLocalEvidence(edge: any) {
-  return Boolean(
-    edge.evidence?.some(
-      (reference: any) => reference.verification?.status === "verified",
-    ),
+function hasVerifiedLocalEvidence(evidence: any[]) {
+  return evidence.some(
+    (reference) => reference.verification?.status === "verified",
   );
 }
 
@@ -91,6 +90,14 @@ export function validateAndAnnotateRelationshipGraph(params: {
     nodes.set(node.id, node);
   }
 
+  // The quote check already dropped quotes with a wrong source. It does not see
+  // an entry without a quote and a location, so such an entry is dropped here.
+  const projectEvidence = (edge: any): any[] =>
+    (edge.evidence ?? []).filter(
+      (reference: any) =>
+        attachmentBySource.get(String(reference.sourceID ?? "")) ===
+        String(reference.attachmentKey ?? ""),
+    );
   const pairKey = (edge: any) => `${edge.source}\u0000${edge.target}`;
   const hasInvalidDirection = (edge: any) =>
     (PAPER_SOURCE_EDGE_KINDS.has(edge.kind) &&
@@ -103,7 +110,7 @@ export function validateAndAnnotateRelationshipGraph(params: {
   for (const edge of params.graph.edges ?? []) {
     if (!edge || edge.kind === "related" || hasInvalidDirection(edge)) continue;
     const kept = keptKinds.get(pairKey(edge));
-    const verified = hasVerifiedLocalEvidence(edge);
+    const verified = hasVerifiedLocalEvidence(projectEvidence(edge));
     if (!kept || (verified && !kept.verified))
       keptKinds.set(pairKey(edge), { kind: edge.kind, verified });
   }
@@ -131,22 +138,13 @@ export function validateAndAnnotateRelationshipGraph(params: {
       adjustments.push("second-kind");
     const convertedFrom = adjustments.length ? edge.kind : undefined;
 
-    for (const reference of edge.evidence ?? []) {
-      const sourceID = String(reference.sourceID ?? "");
-      const attachmentKey = String(reference.attachmentKey ?? "");
-      if (
-        !allowedSourceIDs.has(sourceID) ||
-        attachmentBySource.get(sourceID) !== attachmentKey
-      ) {
-        throw new Error(
-          `Graph edge ${edge.id} contains evidence from an unsupported attachment.`,
-        );
-      }
-    }
+    const evidence = projectEvidence(edge);
     // Only locally verified evidence verifies an edge; the model's own
     // `verified` flag and bibliographic claims are not trusted.
-    const verified = hasVerifiedLocalEvidence(edge);
-    if (edge.verified === true && !verified)
+    const verified = hasVerifiedLocalEvidence(evidence);
+    if (edge.evidence?.length && !evidence.length)
+      adjustments.push("source-mismatch");
+    else if (edge.verified === true && !verified)
       adjustments.push("quote-not-verified");
     const bibliographicProvenance = bibliographicProvenanceCandidate(
       edge.bibliographicProvenance,
@@ -160,6 +158,7 @@ export function validateAndAnnotateRelationshipGraph(params: {
     const { bibliographicProvenance: _unvalidated, ...rest } = edge;
     return {
       ...rest,
+      evidence,
       ...(convertedFrom
         ? { kind: "related", type: "related", modelKind: convertedFrom }
         : {}),
@@ -187,6 +186,9 @@ export function describeRelationshipGraphAdjustments(
   const unverified = lists.filter((list) =>
     list.includes("quote-not-verified"),
   ).length;
+  const mismatched = lists.filter((list) =>
+    list.includes("source-mismatch"),
+  ).length;
   const converted = lists.filter(
     (list) => list.includes("direction") || list.includes("second-kind"),
   ).length;
@@ -194,6 +196,11 @@ export function describeRelationshipGraphAdjustments(
     ...(unverified
       ? [
           `${unverified} marked not verified because no quote could be matched in the PDF`,
+        ]
+      : []),
+    ...(mismatched
+      ? [
+          `${mismatched} saved as not verified because the evidence did not name its paper correctly`,
         ]
       : []),
     ...(converted
