@@ -659,6 +659,11 @@ export function renderContradictionGapPanel(
           capturedPapers,
           generation,
         );
+        warnRunningAnalysis(
+          root,
+          details.project.projectID,
+          "Review saved. It changes a result that the running analysis may use, so the analysis may not complete. If it stops, run it again.",
+        );
       } catch (error) {
         setMessage(
           root,
@@ -999,7 +1004,7 @@ export function renderScreeningLog(
             warnRunningAnalysis(
               root,
               details.project.projectID,
-              "Decision saved. If the running analysis includes this paper, it will not complete. Run it again.",
+              "Decision saved. It changes which papers this project includes, so the running analysis may not complete. If it stops, run it again.",
             );
         } catch (error) {
           await reportSaveError(root, error, redraw);
@@ -1019,14 +1024,14 @@ export function renderScreeningLog(
     row.append(heading, form);
     if (rowView.history.length) {
       const history = element(doc, "details", "pprw-screening-history");
-      history.append(
-        element(
-          doc,
-          "summary",
-          "",
-          `${rowView.history.length} immutable decision event${rowView.history.length === 1 ? "" : "s"}`,
-        ),
+      const historySummary = element(
+        doc,
+        "summary",
+        "",
+        `${rowView.history.length} immutable decision event${rowView.history.length === 1 ? "" : "s"}`,
       );
+      historySummary.dataset.restoreKey = restoreKey("history");
+      history.append(historySummary);
       const historyList = element(doc, "ol", "");
       for (const event of [...rowView.history].reverse()) {
         historyList.append(
@@ -1236,7 +1241,9 @@ export function renderArtifactHistory(
     const readable = readResearchWorkspaceArtifact(storedArtifact);
     const artifact = readable.artifact;
     const item = element(doc, "details", "pprw-artifact-card");
+    item.dataset.restoreScope = artifact.artifactID;
     const summary = element(doc, "summary", "pprw-artifact-summary");
+    summary.dataset.restoreKey = `artifact:${artifact.artifactID}`;
     summary.append(
       element(doc, "strong", "", artifact.title),
       ...(readable.legacy

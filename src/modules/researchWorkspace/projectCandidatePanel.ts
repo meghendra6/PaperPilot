@@ -13,6 +13,7 @@ import {
   reportSaveError,
   setMessage,
   textInput,
+  warnRunningAnalysis,
 } from "./projectSurfaceShared";
 
 export function renderProjectCandidateInbox(
@@ -172,19 +173,27 @@ export function renderProjectCandidateInbox(
           ? "Loading and linking the selected PDF…"
           : "Linking the selected Zotero item…",
       );
-      if (pdf)
-        await bindResearchWorkspaceCandidatePDF({
+      let added = false;
+      if (pdf) {
+        const { members } = await bindResearchWorkspaceCandidatePDF({
           projectID: details.project.projectID,
           candidateID: candidate.candidateID,
           attachmentID: selected.id,
         });
-      else
+        added = members.length > details.members.length;
+      } else
         await linkResearchWorkspaceCandidateItem({
           projectID: details.project.projectID,
           candidateID: candidate.candidateID,
           itemID: selected.id,
         });
       await refresh();
+      if (added)
+        warnRunningAnalysis(
+          root,
+          details.project.projectID,
+          "PDF linked. It changes which papers this project includes, so the running analysis may not complete. If it stops, run it again.",
+        );
     };
     row.append(
       button(doc, "Link selected Zotero item", () => linkSelection(false)),

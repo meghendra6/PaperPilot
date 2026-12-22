@@ -17,6 +17,11 @@ const facade = load(`${workspace}/facade`);
 const storage = load(`${workspace}/storage`);
 const paperSource = load(`${workspace}/paperSource`);
 const analysisRunner = load(`${workspace}/analysisRunner`);
+const { buildContradictionGapDashboard } = load(
+  `${workspace}/contradictionGap`,
+);
+const { projectScopeFingerprint } = load(`${workspace}/operationInputs`);
+const { sendComparisonQuestionToProject } = load("../src/modules/readerPane");
 const { renderResearchWorkspaceProjectSurface } = load(
   `${workspace}/projectWindowView`,
 );
@@ -112,8 +117,11 @@ async function openProject(t) {
     analysisRunner,
     "runResearchWorkspaceAnalysis",
     ({ signal }) =>
-      new Promise((_resolve, reject) => {
-        engine = { fail: (message) => reject(new Error(message)) };
+      new Promise((resolve, reject) => {
+        engine = {
+          fail: (message) => reject(new Error(message)),
+          answer: (value) => resolve(JSON.stringify(value)),
+        };
         signal.addEventListener("abort", () =>
           reject(Object.assign(new Error("Aborted"), { name: "AbortError" })),
         );
@@ -185,19 +193,24 @@ async function openProject(t) {
   const analysis = () => root.querySelector(".pprw-project-operations");
   const analysisStatus = () =>
     analysis()?.querySelector(".pprw-status")?.textContent;
-  const startAnalysis = async () => {
+  const startAnalysis = async (tool = "Extract claims") => {
     engine = undefined;
     await press("Open analysis tools");
-    await press("Extract claims", analysis());
+    await press(tool, analysis());
     await until(() => engine, "the engine did not start");
     return engine;
   };
 
-  await renderResearchWorkspaceProjectSurface(root, {});
-  root.querySelector(".pprw-project-card button").click();
-  await until(() => status() === "success: Project ready.", "not opened");
+  const reopen = async () => {
+    await renderResearchWorkspaceProjectSurface(root, {});
+    root.querySelector(".pprw-project-card button").click();
+    await until(() => status() === "success: Project ready.", "not opened");
+  };
+  await reopen();
   return {
     projectID,
+    repository,
+    reopen,
     project,
     root,
     until,
@@ -210,6 +223,11 @@ async function openProject(t) {
     analysis,
     analysisStatus,
     startAnalysis,
+    /** Waits until the run ended and the page was drawn again. */
+    async runEnded() {
+      const before = statusLine();
+      await until(() => !before.isConnected, "the page was not refreshed");
+    },
     /** Opening the tools waits for the PDFs until the result is called. */
     pausePDFReading() {
       let resume;
@@ -226,7 +244,7 @@ test("screening decisions and the protocol can be saved while an analysis runs",
   view.enter("Screening decision for Paper B", "exclude");
   view.enter("Screening reason for Paper B", "Wrong population");
   await view.record("B");
-  assert.match(view.status(), /^warning: Decision saved\..*will not complete/);
+  assert.match(view.status(), /^warning: Decision saved\..*may not complete/);
   assert.equal((await view.events("B"))[0].reason.text, "Wrong population");
 
   // A question from chat changes the project without redrawing this window.
@@ -486,4 +504,238 @@ test("a run and a save that write the project at the same time both succeed", as
   assert.equal(saved.project.name, "New name");
   assert.deepEqual(saved.project.runIDs, ["run-first", "run-second"]);
   assert.equal(saved.members[0].readingProgress, "read");
+});
+
+for (const end of ["cancelled", "failed", "finished"])
+  test(`a refused save stays in the status line after a run is ${end}`, async (t) => {
+    const view = await openProject(t);
+    const engine = await view.startAnalysis("Relationship Graph");
+    view.enter("Screening decision for Paper B", "exclude");
+    await view.record("B");
+    const refusal = "error: An exclusion decision requires a reason.";
+    assert.equal(view.status(), refusal);
+    const ended = view.runEnded();
+    if (end === "cancelled") await view.press("Cancel", view.analysis());
+    else if (end === "failed") engine.fail("Codex is not signed in");
+    else engine.answer(graphOf("A", "B", "C"));
+    await ended;
+    assert.equal(view.status(), refusal);
+    const line = view.root.querySelector("[data-project-message]");
+    assert.equal(line.getAttribute("role"), "alert");
+    assert.equal(view.field("Screening decision for Paper B").value, "exclude");
+    assert.equal((await view.events("B")).length, 0);
+    // The next save replaces it.
+    view.enter("Screening reason for Paper B", "Wrong population");
+    await view.record("B");
+    assert.equal(view.status(), "success: Project ready.");
+  });
+
+test("a warning about the running analysis goes away with that run", async (t) => {
+  const view = await openProject(t);
+  const engine = await view.startAnalysis();
+  view.enter("Inclusion criteria, one per line", "Adults");
+  await view.press("Save screening protocol");
+  assert.match(view.status(), /^warning: Screening protocol saved\./);
+  const ended = view.runEnded();
+  engine.fail("Codex is not signed in");
+  await ended;
+  assert.equal(view.status(), "success: Project ready.");
+});
+
+function graphOf(...names) {
+  return {
+    nodes: names.map((name) => ({
+      id: name.toLowerCase(),
+      kind: "paper",
+      label: name,
+      paperKey: paper(name).sourceID,
+    })),
+    edges: [],
+  };
+}
+
+/** Saves a Contradictions & Gaps report with one comparison to review. */
+async function saveReport(view, names) {
+  const details = await facade.loadResearchWorkspaceProject(view.projectID);
+  const sourceIDs = names.map((name) => paper(name).sourceID);
+  const generatedAt = "2026-08-30T12:00:00.000Z";
+  const report = buildContradictionGapDashboard({ details, generatedAt });
+  await view.repository.createArtifact(view.projectID, {
+    type: "contradiction-gap-dashboard",
+    title: "Contradictions & Gaps",
+    status: "complete",
+    sourceIDs,
+    lineage: {
+      inputs: names.map((name) => ({
+        sourceID: paper(name).sourceID,
+        contentFingerprint: paper(name).contentFingerprint.value,
+        contextProjectionFingerprint: "projection",
+      })),
+      operation: "contradiction-gap-dashboard",
+      operationVersion: "1",
+      promptVersion: "1",
+      parserVersion: "1",
+      evidenceVerifierVersion: "1",
+      providerMode: "local",
+      scopeFingerprint: projectScopeFingerprint(details, sourceIDs),
+      runID: "run-report",
+    },
+    payload: {
+      ...report,
+      relationships: [
+        {
+          relationshipID: "relationship-1",
+          topic: "Accuracy",
+          classification: "uncertain",
+          sides: [],
+          comparability: { status: "unknown", differences: [] },
+          limitations: [],
+          origin: "deterministic",
+          reviewState: "unreviewed",
+        },
+      ],
+    },
+    completedAt: generatedAt,
+  });
+}
+
+test("saves that change what a report covers say that the run may not complete", async (t) => {
+  const actions = {
+    // Paper C is not part of the run.
+    async "include another paper"(view) {
+      view.enter("Screening decision for Paper C", "include");
+      await view.record("C");
+      return /^warning: Decision saved\. .* may not complete\. If it stops, run it again\.$/;
+    },
+    async "confirm a comparison"(view) {
+      await view.press("Confirm rule result");
+      return /^warning: Review saved\. .* may not complete\. If it stops, run it again\.$/;
+    },
+    async "link a PDF"(view) {
+      const attachment = { id: 4, key: "PDFD", isAttachment: () => true };
+      globalThis.Zotero.Items = { getAsync: async () => attachment };
+      globalThis.Zotero.getActiveZoteroPane = () => ({
+        getSelectedItems: () => [attachment],
+      });
+      await view.press("Link selected PDF");
+      return /^warning: PDF linked\. .* may not complete\. If it stops, run it again\.$/;
+    },
+  };
+  t.mock.method(paperSource, "loadResearchWorkspacePaper", async () =>
+    paper("D"),
+  );
+  for (const [name, act] of Object.entries(actions))
+    await t.test(name, async (t) => {
+      const view = await openProject(t);
+      await facade.addResearchWorkspaceCandidate({
+        projectID: view.projectID,
+        metadata: { title: "Candidate" },
+        provenance: { kind: "manual" },
+      });
+      view.enter("Screening decision for Paper C", "exclude");
+      view.enter("Screening reason for Paper C", "Not yet");
+      await view.record("C");
+      await saveReport(view, ["A", "B"]);
+      await view.reopen();
+      const engine = await view.startAnalysis("Relationship Graph");
+      const warning = await act(view);
+      assert.match(view.status(), warning);
+      const ended = view.runEnded();
+      engine.answer(graphOf("A", "B"));
+      await ended;
+      assert.equal(
+        view.analysisStatus(),
+        "An upstream artifact changed during analysis.",
+      );
+    });
+});
+
+test("linking a PDF that the project already has does not warn", async (t) => {
+  const view = await openProject(t);
+  await facade.addResearchWorkspaceCandidate({
+    projectID: view.projectID,
+    metadata: { title: "Candidate" },
+    provenance: { kind: "manual" },
+  });
+  await view.reopen();
+  t.mock.method(paperSource, "loadResearchWorkspacePaper", async () =>
+    paper("A"),
+  );
+  const attachment = { id: 1, key: "PDFA", isAttachment: () => true };
+  globalThis.Zotero.Items = { getAsync: async () => attachment };
+  globalThis.Zotero.getActiveZoteroPane = () => ({
+    getSelectedItems: () => [attachment],
+  });
+  const engine = await view.startAnalysis("Relationship Graph");
+  await view.press("Link selected PDF");
+  assert.equal(view.status(), "success: Project ready.");
+  const ended = view.runEnded();
+  engine.answer(graphOf("A", "B", "C"));
+  await ended;
+  assert.match(view.analysisStatus(), /Relationship Graph.* completed\.$/);
+});
+
+test("a comparison question from chat says when it ends a running analysis", async (t) => {
+  const view = await openProject(t);
+  const ask = (messageID) =>
+    sendComparisonQuestionToProject({
+      projectID: view.projectID,
+      question: "Which sample was used?",
+      provenance: { sessionID: "session", messageID },
+    });
+  assert.equal(await ask("message-1"), "Question added to the project.");
+  const engine = await view.startAnalysis("Relationship Graph");
+  assert.match(
+    await ask("message-2"),
+    /^Question added to the project\. .* will not complete\. Run it again\.$/,
+  );
+  const ended = view.runEnded();
+  engine.answer(graphOf("A", "B", "C"));
+  await ended;
+  assert.match(view.analysisStatus(), /question.* changed during analysis\.$/);
+  assert.equal(await ask("message-3"), "Question added to the project.");
+});
+
+test("the refresh after a run keeps the text cursor and the open sections", async (t) => {
+  const view = await openProject(t);
+  await view.record("B");
+  await view.record("C");
+  await saveReport(view, ["A", "B", "C"]);
+  await view.reopen();
+  const engine = await view.startAnalysis();
+  const sections = () => [
+    ...view.root.querySelectorAll(".pprw-project-tabpanel details"),
+  ];
+  const openSections = () =>
+    sections()
+      .filter((node) => node.open && !view.analysis().contains(node))
+      .map((node) => node.closest("article")?.textContent ?? node.className);
+  assert.deepEqual(openSections(), []);
+  const report = sections().find((node) => node.matches(".pprw-artifact-card"));
+  report.open = true;
+  view.root.querySelector(".pprw-screening-protocol").open = true;
+  // The second of two sections that have the same label.
+  [...view.root.querySelectorAll(".pprw-screening-history")].at(-1).open = true;
+  const opened = openSections();
+  assert.equal(opened.length, 3);
+  view.enter("Screening reason for Paper C", "Wrong population");
+  view.field("Screening reason for Paper C").focus();
+  view.field("Screening reason for Paper C").setSelectionRange(5, 7);
+  // A result with the same title is saved before the page is drawn again.
+  await saveReport(view, ["A", "B"]);
+  const ended = view.runEnded();
+  engine.fail("Codex is not signed in");
+  await ended;
+  assert.deepEqual(openSections(), opened);
+  assert.ok(
+    view.root.querySelector(
+      `[data-restore-scope="${report.dataset.restoreScope}"]`,
+    ).open,
+  );
+  const { activeElement } = view.root.ownerDocument;
+  assert.equal(activeElement, view.field("Screening reason for Paper C"));
+  assert.deepEqual(
+    [activeElement.selectionStart, activeElement.selectionEnd],
+    [5, 7],
+  );
 });

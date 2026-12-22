@@ -45,6 +45,7 @@ import {
   generations,
   isCurrent,
   labeledField,
+  lastingMessage,
   loadSelectionPapers,
   logProjectError,
   releaseOperations,
@@ -797,6 +798,8 @@ async function renderProject(
   }
   analyze.insertBefore(scope.section, analyze.firstChild);
   if (operations.parentElement !== analyze) analyze.append(operations);
+  const lasting = options.keepMessage ? lastingMessage(root) : undefined;
+  if (lasting) message.replaceWith(lasting.cloneNode(true));
   for (const child of Array.from(root.children)) {
     if (child !== analyze) child.remove();
   }
@@ -1076,7 +1079,10 @@ export function getResearchWorkspaceSurfaceProject(
     : undefined;
 }
 
-/** Re-renders the open project in place, keeping the analysis area. */
+/**
+ * Re-renders the open project in place, keeping the analysis area and what
+ * the status line still has to say.
+ */
 export async function refreshResearchWorkspaceProject(root: HTMLElement) {
   const context = projectContexts.get(root);
   if (!context) return;
@@ -1085,6 +1091,7 @@ export async function refreshResearchWorkspaceProject(root: HTMLElement) {
     context.projectID,
     context.capturedPapers,
     generations.get(root) ?? Symbol("project-refresh"),
+    { keepMessage: true },
   );
 }
 
