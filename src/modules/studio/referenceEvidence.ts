@@ -1,4 +1,7 @@
-import { buildContradictionGapDashboard } from "../researchWorkspace/contradictionGap";
+import {
+  buildContradictionGapDashboard,
+  isSynthesisContrast,
+} from "../researchWorkspace/contradictionGap";
 import type { ResearchWorkspaceProjectDetails } from "../researchWorkspace/projectController";
 import type { EvidenceReferenceV2 } from "../researchWorkspace/evidenceVerification";
 
@@ -11,7 +14,10 @@ export interface ReferencePassage {
   reference: EvidenceReferenceV2;
 }
 
-/** Reuse the workspace's source scope, exclusion, fingerprint and verifier gates. */
+/**
+ * Reuse the workspace's source scope, exclusion, fingerprint and verifier gates.
+ * Statements that a model doubts are evidence gaps there, so they are not listed.
+ */
 export function referencePassages(
   details: ResearchWorkspaceProjectDetails,
   citationKey: string,
@@ -39,7 +45,10 @@ export function referencePassages(
               {
                 atomID: atom.atomID,
                 evidenceIndex,
-                statement: atom.statement,
+                // One paper's quote does not settle a contrast between papers.
+                statement: isSynthesisContrast(atom)
+                  ? `Uncertain comparison: ${atom.statement}`
+                  : atom.statement,
                 quote: reference.exactQuote,
                 page:
                   reference.pageLabel ??

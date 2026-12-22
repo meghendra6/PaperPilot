@@ -369,6 +369,25 @@ function arrayRecords(value: unknown) {
     : [];
 }
 
+/**
+ * The doubt that a ledger records about a claim. Quotes behind such a claim are
+ * no support for it, even when they were found.
+ */
+function claimDoubt(claim: UnknownRecord) {
+  // Also set without the model's own label, when a quote against the claim was
+  // found. Ledgers saved up to 1.0.3 have only this status.
+  if (claim.verificationStatus === "conflicting") return "conflicting";
+  switch (claim.modelStatus) {
+    case "conflicting":
+    case "unverified":
+      return claim.modelStatus;
+    case "partially_verified":
+      return "partially verified";
+    default:
+      return undefined;
+  }
+}
+
 function collectClaimLedger(
   artifact: ResearchWorkspaceArtifact,
   collector: AtomCollector,
@@ -379,39 +398,29 @@ function collectClaimLedger(
   for (const [index, claim] of arrayRecords(ledger.claims).entries()) {
     const statement = cleanText(claim.text ?? claim.statement);
     const dimension = claim.kind === "empirical_result" ? "outcome" : "claim";
-    // Quotes behind a claim that the model itself does not accept are no
-    // support for it.
-    if (
-      statement &&
-      !arrayRecords(claim.contradictions).length &&
-      (claim.modelStatus === "unverified" ||
-        claim.modelStatus === "conflicting") &&
+    const doubt = claimDoubt(claim);
+    const quotedInDoubt =
+      doubt &&
       arrayRecords(claim.support).some(
         (reference) => record(reference.verification)?.status === "verified",
-      )
-    ) {
-      gaps.push(
-        createGap({
-          kind: "missing-verified-evidence",
-          statement: `The current claim ledger quotes the paper for “${statement}” but calls the claim ${claim.modelStatus}.`,
-          sourceIDs: [...artifact.sourceIDs],
-        }),
       );
-      continue;
-    }
-    const supported = addAtoms({
-      collector,
-      artifact,
-      sourcePath: `claims[${index}].support`,
-      statement,
-      dimension,
-      evidence: claim.support,
-    });
+    const supported = quotedInDoubt
+      ? []
+      : addAtoms({
+          collector,
+          artifact,
+          sourcePath: `claims[${index}].support`,
+          statement,
+          dimension,
+          evidence: claim.support,
+        });
     if (statement && !supported.length) {
       gaps.push(
         createGap({
           kind: "missing-verified-evidence",
-          statement: `The current claim ledger contains “${statement}” without a locally verified evidence locator.`,
+          statement: quotedInDoubt
+            ? `The current claim ledger quotes the paper for “${statement}” but calls the claim ${doubt}.`
+            : `The current claim ledger contains “${statement}” without a locally verified evidence locator.`,
           sourceIDs: [...artifact.sourceIDs],
         }),
       );
@@ -570,6 +579,11 @@ function collectMatrix(
     }
   }
   return { observations, unreadBlanks };
+}
+
+/** Whether an atom comes from the contradictions list of a synthesis. */
+export function isSynthesisContrast(atom: VerifiedFactAtom) {
+  return atom.sourcePath.startsWith("contradictions[");
 }
 
 function collectSynthesis(
@@ -1068,11 +1082,15 @@ export function buildContradictionGapDashboard(params: {
     statementGroups.set(key, group);
   }
   const supportGroups = [...statementGroups.entries()]
-    .map(([key, atoms]) => ({
-      key,
-      atoms,
-      sourceIDs: [...new Set(atoms.map((atom) => atom.sourceID))].sort(),
-    }))
+    .map(([key, group]) => {
+      // The quotes behind a contrast come from its opposite sides.
+      const atoms = group.filter((atom) => !isSynthesisContrast(atom));
+      return {
+        key,
+        atoms,
+        sourceIDs: [...new Set(atoms.map((atom) => atom.sourceID))].sort(),
+      };
+    })
     .filter((entry) => entry.sourceIDs.length >= 2)
     .map((entry) => ({
       groupID: `support-${stableHash(entry.key)}`,

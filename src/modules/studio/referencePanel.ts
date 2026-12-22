@@ -375,13 +375,13 @@ export function referencePanel(
                 Array<Omit<ReferencePassage, "reference">>
               >("references.passages", { citationKey: record.id });
               preview.replaceChildren(
-                node("strong", `${record.title} · supporting passages`),
+                node("strong", `${record.title} · verified passages`),
               );
               if (!passages.length)
                 preview.append(
                   node(
                     "p",
-                    "No current verified passages are available. Run an evidence workflow in Research Workspace first; imported historical snapshots are not current source bindings.",
+                    "No current verified passages are available. Run an evidence workflow in Research Workspace first. Quotes behind claims that the model doubts are not listed here; they stay in the Claim Ledger. Imported historical snapshots are not current source bindings.",
                   ),
                 );
               for (const passage of passages)
