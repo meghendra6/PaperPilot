@@ -49,6 +49,7 @@ import {
   loadSelectionPapers,
   logProjectError,
   releaseOperations,
+  releaseTypedText,
   selectionWithPapers,
   setMessage,
   surfaceSelections,
@@ -141,6 +142,8 @@ function restoreSavedDraft(
   if (!text.value.trim()) {
     text.value = draft.text;
     name.value = draft.name ?? "";
+    // The next redraw keeps these fields only when they count as unsaved.
+    text.dataset.dirty = name.dataset.dirty = "true";
   }
   const title = draft.name ? `the draft “${draft.name}”` : "a draft";
   if (text.value !== draft.text)
@@ -257,9 +260,10 @@ function renderProjectHeader(
 ) {
   const header = element(doc, "div", "pprw-project-header");
   const toolbar = element(doc, "div", "pprw-project-toolbar");
-  const back = button(doc, "← All projects", () =>
-    renderResearchWorkspaceProjectSurface(root, { capturedPapers }),
-  );
+  const back = button(doc, "← All projects", async () => {
+    if (releaseTypedText(root, "Opening all projects"))
+      await renderResearchWorkspaceProjectSurface(root, { capturedPapers });
+  });
   back.setAttribute("aria-label", "All projects");
   const title = element(doc, "h2", "", details.project.name);
   title.title = details.project.name;
@@ -623,7 +627,10 @@ async function renderProject(
       throw new Error(
         "No readable non-excluded PDF is available in this scope.",
       );
-    if (!releaseOperations(root, "Preparing a new analysis scope"))
+    if (
+      !releaseTypedText(root, "Opening the analysis tools again") ||
+      !releaseOperations(root, "Preparing a new analysis scope")
+    )
       return false;
     selectProjectTab(root, "analyze");
     activeOperationRoots.set(root, operations);
@@ -738,13 +745,13 @@ async function renderProject(
           !isResearchWorkspaceMemberExcluded(member),
       ),
     );
-    await activate(papers, SELECTION_SCOPE_LABEL);
+    const opened = await activate(papers, SELECTION_SCOPE_LABEL);
     // New members change the revisions and the member lists. The
     // re-render keeps the analysis area for the same project.
     await refreshResearchWorkspaceProject(root);
     setMessage(
       root,
-      `${addedPapersMessage("Added", loaded.papers.length, loaded.unread)} The analysis tools below use them.`,
+      `${addedPapersMessage("Added", loaded.papers.length, loaded.unread)} The analysis tools ${opened ? "below use them" : "still use the earlier papers"}.`,
       loaded.unread ? "warning" : "success",
     );
   };

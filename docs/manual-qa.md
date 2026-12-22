@@ -1128,10 +1128,14 @@ narrow width.
   **Papers** and choose **Rerun** again: it runs with the other two and names the
   paper it left out. When a current result of those two papers exists, it asks
   before it replaces that result.
+- Type a cross-paper answer and a stance correction reason, then choose
+  **Rerun**, **Open analysis tools**, and **← All projects**. Each asks before
+  it discards the text, and **Cancel** keeps the text.
 - Build a Citation & Reference Health checklist with an imported draft, make it
   stale, reopen the project, and choose **Rerun**. The new checklist names the
   same draft. With a draft longer than 16,000 characters, the status line asks
-  to import it again instead.
+  to import it again instead. Run an analysis before you choose Build: the
+  restored part, or a draft imported from a file, is still in its field.
 - In a multi-paper analysis, change **Paper for single-paper tools**; the
   single-paper section and search name the chosen paper. The chooser is
   disabled while a tool runs.

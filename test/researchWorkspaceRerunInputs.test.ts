@@ -227,7 +227,10 @@ async function openProject(
     assert.ok(target, `button ${label}`);
     target.click();
   };
-  const type = (field: HTMLTextAreaElement, value: string) => {
+  const type = (
+    field: HTMLTextAreaElement | HTMLInputElement,
+    value: string,
+  ) => {
     field.value = value;
     field.dispatchEvent(new Event("input", { bubbles: true }));
   };
@@ -244,6 +247,9 @@ async function openProject(
     prompts,
     /** The reader agrees to every question, or declines it. */
     answerPrompts: (value: boolean) => (agree = value),
+    Event,
+    field: <T extends Element>(placeholder: string) =>
+      root.querySelector<T>(`[placeholder="${placeholder}"]`)!,
     decide: async (name: string, decision: "include" | "exclude") =>
       facade.recordResearchWorkspaceScreeningDecision({
         shown: await facade.loadResearchWorkspaceProject(projectID),
@@ -487,6 +493,94 @@ test("Rerun names the excluded papers when too few are left", async (t) => {
   assert.deepEqual(window.prompts, []);
 });
 
+test("typed answers and reasons are not dropped without a question", async (t) => {
+  const window = await openProject(t);
+  await facade.runResearchWorkspaceProjectSynthesis({
+    papers: window.papers,
+    projectID: window.projectID,
+    question: SAVED_QUESTION,
+  });
+  await window.replacePDF();
+  await window.show();
+  await window.openTools();
+  const answer = () => window.field<HTMLTextAreaElement>("Cross-paper answer");
+  const reason = () =>
+    window.field<HTMLInputElement>("Why should this stance change?");
+  const press = async (label: string) => {
+    window.click(label);
+    await window.until(label, () => !window.root.hasAttribute("aria-busy"));
+  };
+  window.type(answer(), "Both keep a fixed-size state.");
+  window.type(reason(), "The sentence is about another method.");
+
+  window.answerPrompts(false);
+  for (const [label, action] of [
+    ["Rerun Project Synthesis", "Opening the analysis tools again"],
+    ["Open analysis tools", "Opening the analysis tools again"],
+    ["All projects", "Opening all projects"],
+  ]) {
+    await press(label);
+    assert.equal(
+      window.prompts.pop(),
+      `${action} discards what you typed but did not submit: your cross-paper answer and your reason for a stance correction. Continue?`,
+    );
+    assert.equal(
+      window.message(),
+      "Nothing was changed. Your text is still in the Analyze tab.",
+    );
+    assert.equal(answer().value, "Both keep a fixed-size state.");
+    assert.equal(reason().value, "The sentence is about another method.");
+  }
+  assert.equal(window.asked.length, 1);
+
+  // Another paper for the single-paper tools keeps the answer only.
+  const chooser = () =>
+    window.root.querySelector<HTMLSelectElement>(".pprw-paper-chooser select")!;
+  const choose = () => {
+    chooser().value = window.papers[1].sourceID;
+    chooser().dispatchEvent(new (window.Event as any)("change"));
+  };
+  choose();
+  assert.equal(
+    window.prompts.pop(),
+    "Choosing another paper discards what you typed but did not submit: your reason for a stance correction. Continue?",
+  );
+  assert.equal(chooser().value, window.papers[0].sourceID);
+  assert.equal(reason().value, "The sentence is about another method.");
+  window.answerPrompts(true);
+  choose();
+  await window.until("other paper", () => reason()?.value === "");
+  assert.equal(answer().value, "Both keep a fixed-size state.");
+  // The window asks before a relaunch only for text that is marked.
+  assert.equal(answer().dataset.dirty, "true");
+  window.prompts.length = 0;
+
+  await press("Rerun Project Synthesis");
+  await window.runs(2);
+  assert.equal(window.prompts.length, 1);
+  assert.equal(answer().value, "");
+  // Nothing is typed now, so nothing is asked.
+  await press("Open analysis tools");
+  assert.equal(window.prompts.length, 1);
+});
+
+test("a typed synthesis question stays marked as unsaved when the tools open again", async (t) => {
+  const window = await openProject(t, "How do the training costs compare?");
+  await window.show();
+  await window.openTools();
+  assert.equal(window.question().dataset.dirty, undefined);
+  window.type(window.question(), "Does either method help on short inputs?");
+  const box = window.question();
+  window.click("Open analysis tools");
+  await window.until("tools again", () => window.question() !== box);
+  assert.equal(
+    window.question().value,
+    "Does either method help on short inputs?",
+  );
+  assert.equal(window.question().dataset.dirty, "true");
+  assert.deepEqual(window.prompts, []);
+});
+
 const DRAFT =
   "Our quantized decoder reduces energy consumption by 43% on mobile chips.";
 
@@ -505,7 +599,21 @@ async function openStaleChecklist(t: TestContext, text: string) {
     window.root.querySelector<HTMLElement>(".pprw-citation-health-panel")!;
   return {
     ...window,
+    panel,
     draftField: () => panel().querySelector("textarea")!,
+    /** Runs an analysis and waits for the redraw that follows it. */
+    analyze: async () => {
+      await window.openTools();
+      window.type(window.question(), "Which method is faster?");
+      const drawn = panel();
+      window.click("Project synthesis");
+      await window.until("redraw after a run", () => panel() !== drawn);
+    },
+    build: async () => {
+      const drawn = panel();
+      window.click("Build / refresh citation health checklist");
+      await window.until("new checklist", () => panel() !== drawn);
+    },
     checklists: async () =>
       (await window.artifacts("citation-health")).map((entry) => [
         entry.status,
@@ -552,4 +660,45 @@ test("Rerun of a checklist says when only a part of the draft was saved", async 
   );
   assert.equal(window.draftField().value.length, 16_000);
   assert.equal((await window.checklists()).length, 1);
+});
+
+test("a restored part of a draft stays in its field until the checklist is built", async (t) => {
+  const window = await openStaleChecklist(t, `${DRAFT} `.repeat(300));
+  window.rerun();
+  await window.until("message", () => /only the first/.test(window.message()));
+  await window.analyze();
+  assert.equal(window.draftField().value.length, 16_000);
+  await window.build();
+  assert.deepEqual(
+    (await window.checklists()).map((entry) => entry.slice(0, 3)),
+    [
+      ["superseded", "paper.md", 16_000],
+      ["complete", "paper.md", 16_000],
+    ],
+  );
+});
+
+test("a draft imported from a file stays in its field when the page is drawn again", async (t) => {
+  const window = await openStaleChecklist(t, "Another draft.");
+  const file = window.panel().querySelector('input[type="file"]')!;
+  Object.defineProperty(file, "files", {
+    value: [
+      {
+        name: "chapter.md",
+        size: DRAFT.length,
+        slice: () => ({ text: async () => DRAFT }),
+      },
+    ],
+  });
+  file.dispatchEvent(new (window.Event as any)("change", { bubbles: true }));
+  await window.until("import", () => window.draftField().value === DRAFT);
+  await window.analyze();
+  assert.equal(window.draftField().value, DRAFT);
+  await window.build();
+  assert.deepEqual((await window.checklists()).at(-1), [
+    "complete",
+    "chapter.md",
+    DRAFT.length,
+    1,
+  ]);
 });

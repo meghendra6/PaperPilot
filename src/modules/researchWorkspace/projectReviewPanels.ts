@@ -112,6 +112,8 @@ export function renderCitationHealthPanel(
         // second, smaller source and persisted-excerpt bound.
         draftText.value = await file.slice(0, 500_000).text();
         draftName.value = file.name;
+        // No input event marks a text that was not typed.
+        draftText.dataset.dirty = draftName.dataset.dirty = "true";
         setMessage(
           root,
           file.size > 500_000

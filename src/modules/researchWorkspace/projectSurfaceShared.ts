@@ -7,6 +7,7 @@ import { confirmCancelRunningAnalysis } from "./runGuard";
 import { runResearchWorkspaceSurfaceAction } from "./surfaceAction";
 import type { ResearchWorkspaceSurfaceSelection } from "./surfaceSelection";
 import {
+  confirmTypedTextLoss,
   disposeResearchWorkspaceView,
   isResearchWorkspaceViewRunning,
 } from "./view";
@@ -69,6 +70,20 @@ export function addedPapersMessage(
       ? ` ${unread} PDF${unread === 1 ? "" : "s"} could not be read and ${unread === 1 ? "was" : "were"} left out.`
       : ""
   }`;
+}
+
+/**
+ * Asks before an action drops an answer or a reason typed in the analysis
+ * area. Returns false when the reader keeps it; the caller must then stop.
+ */
+export function releaseTypedText(root: HTMLElement, action: string): boolean {
+  const operations = activeOperationRoots.get(root);
+  if (!operations || confirmTypedTextLoss(operations, action)) return true;
+  setMessage(
+    root,
+    "Nothing was changed. Your text is still in the Analyze tab.",
+  );
+  return false;
 }
 
 export function disposeOperations(root: HTMLElement) {
