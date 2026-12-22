@@ -128,3 +128,27 @@ export type EvidenceMatrixPresetID = keyof typeof EVIDENCE_MATRIX_PRESETS;
 export function getEvidenceMatrixPreset(id: EvidenceMatrixPresetID) {
   return EVIDENCE_MATRIX_PRESETS[id];
 }
+
+/** Words that papers use where they answer a preset column's question. */
+const PASSAGE_WORDS: Record<string, string> = {
+  contribution: "abstract introduction contribution propose novel conclusion",
+  method: "method approach architecture algorithm design",
+  dataset: "dataset benchmark workload corpus sample participant",
+  evaluation: "evaluation experiment dataset benchmark sample participant",
+  hardware: "hardware GPU CPU TPU NVIDIA server cluster memory",
+  primary_metric: "result metric accuracy score improvement outperform table",
+  primary_result: "result accuracy score improvement outperform table",
+  limitation: "limitation threat validity caveat future discussion",
+  code: "code github repository available availability https",
+};
+
+/** What to look for in a paper that is too long to supply in full. */
+export function evidenceMatrixPassageQuestions(
+  columns: readonly { id: string; label: string; question: string }[],
+) {
+  return columns.map((column) =>
+    [column.label, column.question, PASSAGE_WORDS[column.id]]
+      .filter(Boolean)
+      .join("\n"),
+  );
+}

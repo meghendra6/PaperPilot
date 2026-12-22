@@ -9,6 +9,11 @@ import type {
 } from "./persistence/contracts";
 import type { ResearchWorkspaceProjectDetails } from "./projectController";
 import { researchWorkspaceArtifactPayloadFingerprint } from "./artifactFingerprint";
+import {
+  evidenceMatrixCellStatus,
+  evidenceMatrixTextRead,
+  NOT_FOUND_IN_READ_TEXT,
+} from "./evidenceMatrixTextRead";
 import { stableHash } from "./identity";
 
 export { researchWorkspaceArtifactPayloadFingerprint };
@@ -454,6 +459,8 @@ function collectMatrix(
 ) {
   const payload = record(artifact.payload) ?? {};
   const matrix = record(payload.matrix) ?? payload;
+  const { shares } = evidenceMatrixTextRead(payload);
+  let unreadBlanks = 0;
   const columns = new Map(
     arrayRecords(matrix.columns).map((column) => {
       const id = cleanText(column.id, 256);
@@ -481,7 +488,10 @@ function collectMatrix(
           ? cell.value
           : ""),
     );
-    const status = cleanText(cell.status, 64) || "unknown";
+    const status = evidenceMatrixCellStatus(
+      cleanText(cell.status, 64) || "unknown",
+      shares.get(sourceID),
+    );
     const created = addAtoms({
       collector,
       artifact,
@@ -519,6 +529,8 @@ function collectMatrix(
           sourceIDs: [sourceID],
         }),
       );
+    } else if (status === NOT_FOUND_IN_READ_TEXT || status === "not_found") {
+      unreadBlanks += 1;
     } else if (statement && !created.length) {
       gaps.push(
         createGap({
@@ -531,7 +543,7 @@ function collectMatrix(
       );
     }
   }
-  return observations;
+  return { observations, unreadBlanks };
 }
 
 function collectSynthesis(
@@ -935,11 +947,14 @@ export function buildContradictionGapDashboard(params: {
   const relationships: ContradictionRelationship[] = [];
   const gaps: EvidenceGap[] = [];
   const observations: MatrixObservation[] = [];
+  let unreadBlanks = 0;
   for (const artifact of admitted) {
     if (artifact.type === "claim-ledger") {
       collectClaimLedger(artifact, collector, gaps);
     } else if (artifact.type === "evidence-matrix") {
-      observations.push(...collectMatrix(artifact, collector, gaps));
+      const collected = collectMatrix(artifact, collector, gaps);
+      observations.push(...collected.observations);
+      unreadBlanks += collected.unreadBlanks;
     } else if (artifact.type === "synthesis") {
       collectSynthesis(artifact, collector, relationships, gaps);
     } else {
@@ -1125,6 +1140,11 @@ export function buildContradictionGapDashboard(params: {
       "Only evidence references produced by the current local verifier with an exact project source identity and a supported locator method are admitted as evidence-linked assertions.",
       "Local evidence verification confirms that the stored locator and quoted content are present; it does not prove entailment, truth, or study quality.",
       "An opposite result becomes a rule-detected contradiction candidate only when different sources address the same concrete stored outcome or metric and at least two stored design dimensions match exactly.",
+      ...(unreadBlanks
+        ? [
+            `${unreadBlanks} blank matrix cell${unreadBlanks === 1 ? " is" : "s are"} not counted as missing reporting, because the paper was read only in part or the matrix does not record how much was read.`,
+          ]
+        : []),
       ...(omittedGaps
         ? [
             `${omittedGaps} lower-priority gap${omittedGaps === 1 ? " was" : "s were"} omitted to keep the dashboard within ${MAX_DASHBOARD_GAPS} gaps; "not assessed" reporting notes are omitted first.`,

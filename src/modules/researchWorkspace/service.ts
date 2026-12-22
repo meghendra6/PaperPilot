@@ -37,6 +37,7 @@ import {
   getEvidenceMatrixPreset,
   type EvidenceMatrixPresetID,
 } from "./evidenceMatrixPresets";
+import { NOT_FOUND_IN_READ_TEXT } from "./evidenceMatrixTextRead";
 import type { EvidenceVerificationDependencies } from "./evidenceVerification";
 import { verifyResearchWorkspaceEvidence } from "./evidenceVerification";
 import { stableHash } from "./identity";
@@ -456,6 +457,7 @@ class ResearchWorkspaceService {
   async extractEvidenceMatrixRow(
     matrix: EvidenceMatrix,
     paper: ResearchWorkspacePaper,
+    partlyRead = false,
   ) {
     const state = await this.state();
     const prompt = (0, prompt_4.buildEvidenceMatrixExtractionPrompt)({
@@ -465,6 +467,7 @@ class ResearchWorkspaceService {
       libraryID: paper.libraryID,
       attachmentKey: paper.attachmentKey,
       columns: matrix.columns,
+      partlyRead,
       responseLanguage: state.preferences.responseLanguage,
     });
     const parsedRow = await this.runParsed(
@@ -478,6 +481,10 @@ class ResearchWorkspaceService {
           columns: matrix.columns,
         }),
     );
+    if (partlyRead)
+      for (const cell of parsedRow.cells)
+        if (cell.status === "not_reported")
+          cell.status = NOT_FOUND_IN_READ_TEXT;
     return this.verifyEvidence(parsedRow, [paper]);
   }
   mergeEvidenceMatrixRow(matrix: EvidenceMatrix, row: MatrixRow) {

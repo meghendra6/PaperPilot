@@ -1,6 +1,7 @@
 import type { StructuredOutputSchema } from "../ai/structuredOutput";
 import type { WorkspaceSupplementalFiles } from "../workspace/supplementalFiles";
 import type { ResearchWorkspaceContextPlan } from "./contextPlanner";
+import { evidenceMatrixForModel } from "./evidenceMatrixTextRead";
 import type { ResearchWorkspaceArtifact } from "./persistence/contracts";
 import type { ResearchWorkspacePaper } from "./paperSource";
 import type { ResearchWorkspaceProjectDetails } from "./projectController";
@@ -26,6 +27,7 @@ export interface ResearchWorkspaceProjectWorkspace {
   files: WorkspaceSupplementalFiles;
   indexMarkdown: string;
   admission: ProjectOperationAdmission;
+  priorArtifacts: ResearchWorkspaceArtifact[];
 }
 
 function json(value: unknown) {
@@ -58,6 +60,8 @@ export function buildResearchWorkspaceProjectWorkspace(params: {
   descriptor: ResearchWorkspaceProjectOperationDescriptor;
   outputSchema: StructuredOutputSchema;
   consumedArtifacts?: readonly ResearchWorkspaceArtifact[];
+  /** Admits the inputs of a run whose model calls each read one paper. */
+  run?: Pick<ResearchWorkspaceProjectWorkspace, "admission" | "priorArtifacts">;
 }): ResearchWorkspaceProjectWorkspace {
   const projections = new Map(
     params.contextPlan.projections.map((projection) => [
@@ -74,32 +78,34 @@ export function buildResearchWorkspaceProjectWorkspace(params: {
   const continuesOperation = params.consumedArtifacts?.some(
     (input) => input.lineage.operation === params.descriptor.operation,
   );
-  const priorArtifacts = admittedProjectArtifacts(
-    params.details,
-    params.papers,
-    continuesOperation ? undefined : params.descriptor.operation,
-  )
-    .filter(
-      (artifact) =>
-        artifact.lineage.operation !== params.descriptor.operation ||
-        params.consumedArtifacts?.some(
-          (input) => input.artifactID === artifact.artifactID,
-        ),
+  const priorArtifacts =
+    params.run?.priorArtifacts ??
+    admittedProjectArtifacts(
+      params.details,
+      params.papers,
+      continuesOperation ? undefined : params.descriptor.operation,
     )
-    .sort(
-      (a, b) =>
-        Number(
+      .filter(
+        (artifact) =>
+          artifact.lineage.operation !== params.descriptor.operation ||
           params.consumedArtifacts?.some(
-            (input) => input.artifactID === b.artifactID,
+            (input) => input.artifactID === artifact.artifactID,
           ),
-        ) -
-        Number(
-          params.consumedArtifacts?.some(
-            (input) => input.artifactID === a.artifactID,
+      )
+      .sort(
+        (a, b) =>
+          Number(
+            params.consumedArtifacts?.some(
+              (input) => input.artifactID === b.artifactID,
+            ),
+          ) -
+          Number(
+            params.consumedArtifacts?.some(
+              (input) => input.artifactID === a.artifactID,
+            ),
           ),
-        ),
-    )
-    .slice(0, 12);
+      )
+      .slice(0, 12);
   for (const artifact of params.consumedArtifacts ?? []) {
     if (
       !priorArtifacts.some((input) => input.artifactID === artifact.artifactID)
@@ -108,15 +114,17 @@ export function buildResearchWorkspaceProjectWorkspace(params: {
         "A required upstream artifact is stale or outside the admitted source scope.",
       );
   }
-  const admission = createProjectOperationAdmission(
-    params.details,
-    params.papers,
-    {
-      ...params.descriptor,
-      outputSchema: params.outputSchema,
-    },
-    priorArtifacts,
-  );
+  const admission =
+    params.run?.admission ??
+    createProjectOperationAdmission(
+      params.details,
+      params.papers,
+      {
+        ...params.descriptor,
+        outputSchema: params.outputSchema,
+      },
+      priorArtifacts,
+    );
 
   for (const paper of [...params.papers].sort((left, right) =>
     left.sourceID.localeCompare(right.sourceID),
@@ -221,7 +229,10 @@ export function buildResearchWorkspaceProjectWorkspace(params: {
         status: artifact.status,
         sourceIDs: artifact.sourceIDs,
         lineage: artifact.lineage,
-        payload: artifact.payload,
+        payload:
+          artifact.type === "evidence-matrix"
+            ? evidenceMatrixForModel(artifact.payload)
+            : artifact.payload,
       });
   }
 
@@ -271,5 +282,5 @@ export function buildResearchWorkspaceProjectWorkspace(params: {
     "",
   ].join("\n");
   files["PROJECT_INDEX.md"] = indexMarkdown;
-  return { files, indexMarkdown, admission };
+  return { files, indexMarkdown, admission, priorArtifacts };
 }

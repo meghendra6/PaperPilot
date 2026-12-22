@@ -551,6 +551,96 @@ test("Evidence Matrix view preserves columns, rows, coverage, and cell evidence"
   assert(!tags(rendered).includes("pre"));
 });
 
+test("a saved matrix shows how much of each paper was read", () => {
+  const cell = (status: string, value: string | null) => ({
+    columnId: "hardware",
+    value,
+    displayValue: value ?? "",
+    status,
+    evidence: [],
+  });
+  const row = (paperKey: string, cells: unknown[]) => ({
+    paperKey,
+    title: `Title ${paperKey}`,
+    cells,
+  });
+  const projection = (
+    sourceID: string,
+    available: number,
+    omitted: number,
+  ) => ({
+    sourceID,
+    availableCharacters: available,
+    omittedCharacters: omitted,
+    omittedChunkIDs: omitted ? ["omitted"] : [],
+    coverage: (available - omitted) / available,
+  });
+  // Version 1.0.3 divided one 180,000-character budget among all papers and
+  // stored "not_reported" for every blank cell.
+  const saved = {
+    matrix: {
+      columns: [{ id: "hardware", label: "Hardware" }],
+      papers: ["FULL", "PART", "PART-2", "OPEN"].map((paperKey) => ({
+        paperKey,
+        title: `Title ${paperKey}`,
+      })),
+      rows: [
+        row("FULL", [cell("not_reported", null)]),
+        row("PART", [cell("not_reported", null)]),
+        row("PART-2", [cell("extracted", "One GPU")]),
+        row("OPEN", []),
+      ],
+    },
+    contextPlan: {
+      requestedBudget: 180_000,
+      projections: [
+        projection("FULL", 20_000, 0),
+        projection("PART", 200_000, 125_100),
+        projection("PART-2", 200_000, 100_000),
+        projection("OPEN", 200_000, 100_000),
+      ],
+    },
+  };
+  const rowsOf = (payload: unknown) => {
+    const root = renderResearchWorkspaceArtifactValue(
+      new FakeDocument() as unknown as Document,
+      payload,
+      { artifactType: "evidence-matrix" },
+    ) as unknown as FakeElement;
+    const find = (node: FakeElement): FakeElement[] => [
+      ...(node.tagName === "tr" ? [node] : []),
+      ...node.children.flatMap(find),
+    ];
+    return {
+      all: renderedText(root),
+      rows: find(root).slice(1).map(renderedText),
+    };
+  };
+  const before = JSON.stringify(saved);
+  const { all, rows } = rowsOf(saved);
+  assert.match(rows[0], /Text read: 100%.*Not reported/s);
+  assert.match(rows[1], /Text read: 37%.*Not found in read text/s);
+  assert.doesNotMatch(rows[1], /Not reported/);
+  assert.match(rows[2], /Text read: 50%.*One GPU/s);
+  assert.doesNotMatch(rows[3], /Text read/);
+  assert.match(all, /2 of 4 papers exceeded the text limit/);
+  assert.match(all, /Run this analysis again to give each paper its own limit/);
+  assert.equal(JSON.stringify(saved), before);
+
+  // A current result gives every paper its own budget.
+  const current = rowsOf({
+    ...saved,
+    contextPlan: { ...saved.contextPlan, requestedBudget: 720_000 },
+  });
+  assert.match(current.all, /2 of 4 papers exceeded the text limit/);
+  assert.doesNotMatch(current.all, /Run this analysis again/);
+
+  // The oldest results do not record what was read.
+  const unrecorded = rowsOf({ matrix: saved.matrix });
+  assert.match(unrecorded.rows[0], /Text read: not recorded.*Not found/s);
+  assert.doesNotMatch(unrecorded.all, /Not reported|exceeded the text limit/);
+});
+
 test("Relationship Graph view distinguishes verified and inferred edges", () => {
   const view = createResearchWorkspaceArtifactView(
     {

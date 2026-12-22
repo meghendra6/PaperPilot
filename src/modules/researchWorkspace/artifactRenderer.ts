@@ -1110,6 +1110,23 @@ function renderMatrix(
     );
     root.append(metrics);
   }
+  const partlyRead = view.rows.filter(
+    (row) => typeof row.textRead === "number" && row.textRead < 1,
+  ).length;
+  if (partlyRead) {
+    root.append(
+      element(
+        doc,
+        "p",
+        "pprw-render-note pprw-render-note--warning",
+        `${partlyRead} of ${view.rows.length} papers exceeded the text limit and were read only in part. A blank cell in those rows means that the text read did not contain the value.${
+          view.sharedTextLimit
+            ? " Run this analysis again to give each paper its own limit."
+            : ""
+        }`,
+      ),
+    );
+  }
   const scroller = element(doc, "div", "pprw-matrix-scroll");
   const table = element(doc, "table", "pprw-matrix-table");
   table.append(element(doc, "caption", "", "Evidence Matrix"));
@@ -1127,6 +1144,20 @@ function renderMatrix(
     const tableRow = element(doc, "tr");
     const paperCell = element(doc, "th", "pprw-matrix-paper", row.title);
     paperCell.scope = "row";
+    if (row.textRead !== undefined) {
+      paperCell.append(
+        element(
+          doc,
+          "div",
+          "pprw-render-note",
+          `Text read: ${
+            typeof row.textRead === "number"
+              ? `${Math.floor(row.textRead * 100)}%`
+              : row.textRead
+          }`,
+        ),
+      );
+    }
     tableRow.append(paperCell);
     const cells = new Map(row.cells.map((cell) => [cell.columnID, cell]));
     const rowFailed = failed.has(row.sourceID);

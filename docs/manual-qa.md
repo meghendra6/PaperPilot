@@ -881,6 +881,7 @@ and the same fail-closed outcome.
 - [ ] Force all Claim Ledger evidence to `unverified`, `not-found`, or `source-unavailable`; confirm the overview reports zero ready-to-cite claims even when the model returned `verificationStatus: verified`
 - [ ] Start and resume Mastery 2.0, submit an answer with confidence, and confirm criterion scores, misconceptions, calibration, and the next review survive a Zotero restart
 - [ ] Select at least two library papers and build an Evidence Matrix and Relationship Graph; confirm persisted coverage and graph integrity, then create and grade a cross-paper mastery question
+- [ ] Build an Evidence Matrix from four or more full-length papers; confirm each row shows `Text read: 100%`. Add a paper with more than 180,000 characters of text; confirm its row shows a lower share, the warning above the table names the count, and its blank cells say `Not found in read text`
 - [ ] Classify citation contexts and confirm unknown attachment evidence is discarded rather than made navigable
 - [ ] Open the modeless project window, select several items in the Zotero library, then change the live selection; confirm the captured project papers and screening rows do not drift
 - [ ] Add inclusion and exclusion criteria, record abstract and full-text include/maybe/exclude decisions, and confirm an exclusion cannot be saved without a visible reason
