@@ -552,7 +552,10 @@ contradiction candidate requires one concrete shared outcome or metric,
 opposite evidence-linked directions from different sources, and at least two
 exactly matching stored design dimensions; explicit design differences are
 labelled non-comparable and missing comparability remains uncertain. Locator
-verification does not prove entailment or truth. Derived artifact lineage
+verification does not prove entailment or truth. A synthesis claim or agreement
+that the model labels inferred or insufficient, and a ledger claim that it
+labels unverified or conflicting, becomes an evidence gap instead of support,
+even when its quotes were found. Derived artifact lineage
 records upstream artifact payload fingerprints and the member revision.
 Updating, deleting, or superseding an upstream artifact recursively marks
 dependent artifacts stale; source changes invalidate every project sharing that

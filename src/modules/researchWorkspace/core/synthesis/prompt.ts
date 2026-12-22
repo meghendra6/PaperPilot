@@ -27,6 +27,8 @@ export function buildProjectSynthesisPrompt(params: {
     "from the supplied source. Never invent a locator.",
     "If verified evidence is insufficient, narrow the answer and label the",
     "affected statement inferred or insufficient.",
+    "Use verified only when the quoted passages themselves state it, inferred",
+    "when you conclude it from them, and insufficient when they do not settle it.",
     sourceBlock("project-question", params.question),
     sourceBlock("local-coverage", JSON.stringify(params.coverage)),
     sourceBlock("bounded-papers", JSON.stringify(params.papers)),

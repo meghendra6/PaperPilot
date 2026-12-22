@@ -1120,8 +1120,8 @@ async function runResearchWorkspaceProjectSynthesisOnce(params: {
     operation: "project-synthesis",
     question,
     operationVersion: "project-synthesis-v1",
-    promptVersion: "project-synthesis-prompt-v1",
-    parserVersion: "project-synthesis-parser-v1",
+    promptVersion: "project-synthesis-prompt-v2",
+    parserVersion: "project-synthesis-parser-v2",
   };
   const projectWorkspace = buildResearchWorkspaceProjectWorkspace({
     details,
@@ -1145,6 +1145,8 @@ async function runResearchWorkspaceProjectSynthesisOnce(params: {
     papers: params.papers,
     operation: descriptor.operation,
     operationVersion: descriptor.operationVersion,
+    promptVersion: descriptor.promptVersion,
+    parserVersion: descriptor.parserVersion,
     artifactType: "synthesis",
     artifactTitle: "Project Synthesis",
     providerMode: executionSettings.mode,

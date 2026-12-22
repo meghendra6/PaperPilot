@@ -2,7 +2,11 @@ import * as assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { normalizeQuoteText } from "../src/modules/autoHighlight/pdfMatch";
-import { renderResearchWorkspaceArtifactValue } from "../src/modules/researchWorkspace/artifactRenderer";
+import {
+  createResearchWorkspaceArtifactView,
+  createResearchWorkspaceClaimLedgerMarkdown,
+  renderResearchWorkspaceArtifactValue,
+} from "../src/modules/researchWorkspace/artifactRenderer";
 import { createResearchWorkspaceState } from "../src/modules/researchWorkspace/core/researchWorkspace/state";
 import type { ResearchWorkspacePaper } from "../src/modules/researchWorkspace/paperSource";
 import { ResearchWorkspaceService } from "../src/modules/researchWorkspace/service";
@@ -298,5 +302,211 @@ test("the graph prompt states the direction rule and the one-kind rule", async (
   assert.match(
     run.prompts[0],
     /at most one edge for each ordered source and target pair/,
+  );
+});
+
+function statement(text: string, support: string, quotes: unknown[]) {
+  return {
+    statement: text,
+    sourceIDs: [A.sourceID],
+    evidence: quotes,
+    support,
+    uncertainty: null,
+  };
+}
+
+test("a found quote does not raise the synthesis model's own support label", async () => {
+  const run = service({
+    answer: "Paper A reports a gain. The cost question stays open.",
+    claims: [
+      statement("Paper A gains 2.1 points.", "verified", [BUILDS_ON]),
+      statement("Paper A is cheaper to train.", "insufficient", [COMPARES]),
+      statement("Paper A would scale to video.", "inferred", [
+        COMPARES,
+        PARAPHRASED,
+      ]),
+      statement("Paper A gains 21 points.", "verified", [PARAPHRASED]),
+    ],
+    agreements: [],
+    contradictions: [],
+    unresolvedUncertainty: [],
+    freshnessWarnings: [],
+  });
+  const synthesis = await run.value.createProjectSynthesis([A, B], "Cost?", {});
+  assert.deepEqual(
+    synthesis.claims.map((entry: any) => [
+      entry.support,
+      entry.quoteVerified,
+      entry.paperSupported,
+    ]),
+    [
+      ["verified", true, true],
+      ["insufficient", true, false],
+      ["inferred", true, false],
+      ["inferred", false, false],
+    ],
+  );
+
+  const view = rendered(synthesis, "synthesis");
+  assert.deepEqual(
+    view.cards.map((card) => view.badges(card).slice(0, 2)),
+    [
+      ["Support: verified", "1 of 1 quote found in the PDF"],
+      ["Support: insufficient", "1 of 1 quote found in the PDF"],
+      ["Support: inferred", "1 of 2 quotes found in the PDF"],
+      ["Support: inferred", "0 of 1 quote found in the PDF"],
+    ],
+  );
+  assert.deepEqual(
+    view.cards.map((card) =>
+      Boolean(
+        card
+          .querySelector(".pprw-render-badge")
+          ?.classList.contains("pprw-render-badge--success"),
+      ),
+    ),
+    [true, false, false, false],
+  );
+});
+
+test("a synthesis saved by 1.0.3 does not present its label as the model's judgment", () => {
+  const saved = {
+    answer: "Saved answer.",
+    question: "Cost?",
+    claims: [
+      {
+        ...statement("Paper A is cheaper to train.", "verified", [
+          { ...COMPARES, verification: { status: "verified" } },
+        ]),
+        paperSupported: true,
+      },
+      {
+        ...statement("Paper A would scale to video.", "insufficient", []),
+        paperSupported: false,
+      },
+    ],
+    agreements: [],
+    contradictions: [],
+    unresolvedUncertainty: [],
+    freshnessWarnings: [],
+    coverage: {},
+  };
+  const view = rendered(saved, "synthesis");
+  assert.deepEqual(
+    view.cards.map((card) => view.badges(card).slice(0, 2)),
+    [
+      ["Support: not recorded", "1 of 1 quote found in the PDF"],
+      ["Support: insufficient", "No quote"],
+    ],
+  );
+});
+
+test("a found quote does not raise the claim ledger model's own status", async () => {
+  const claim = (
+    id: string,
+    verificationStatus: string | undefined,
+    support: unknown[] = [BUILDS_ON],
+  ) => ({
+    id,
+    text: `Claim ${id}`,
+    kind: "author_claim",
+    confidence: 0.9,
+    support,
+    contradictions: [],
+    ...(verificationStatus ? { verificationStatus } : {}),
+  });
+  const run = service({
+    claims: [
+      claim("verified", "verified"),
+      claim("low-confidence", "verified", [{ ...BUILDS_ON, confidence: 0.6 }]),
+      claim("omitted", undefined, [{ ...BUILDS_ON, confidence: 0.6 }]),
+      claim("partial", "partially_verified"),
+      claim("partial-quotes", "partially_verified", [BUILDS_ON, PARAPHRASED]),
+      claim("unverified", "unverified"),
+      claim("conflicting", "conflicting"),
+      claim("no-quote", "verified", [PARAPHRASED]),
+    ],
+  });
+  run.state.papers[A.paperKey] = {} as never;
+  const ledger = await run.value.extractClaims(A);
+  assert.deepEqual(
+    ledger.claims.map((entry: any) => [
+      entry.id,
+      entry.modelStatus,
+      entry.verificationStatus,
+    ]),
+    [
+      ["verified", "verified", "verified"],
+      ["low-confidence", "verified", "verified"],
+      ["omitted", undefined, "verified"],
+      ["partial", "partially_verified", "partially_verified"],
+      ["partial-quotes", "partially_verified", "partially_verified"],
+      ["unverified", "unverified", "unverified"],
+      ["conflicting", "conflicting", "conflicting"],
+      ["no-quote", "verified", "unverified"],
+    ],
+  );
+
+  const view = createResearchWorkspaceArtifactView(ledger, "claim-ledger");
+  assert.equal(view.kind, "claim-ledger");
+  if (view.kind !== "claim-ledger") return;
+  assert.deepEqual(
+    view.claims.map((entry) => [entry.reviewStatus, entry.modelDoubt]),
+    [
+      ["ready", undefined],
+      ["ready", undefined],
+      ["ready", undefined],
+      ["needs-review", "partially_verified"],
+      ["needs-review", "partially_verified"],
+      ["needs-review", "unverified"],
+      ["needs-review", "conflicting"],
+      ["needs-review", undefined],
+    ],
+  );
+  assert.equal(view.summary.readyToCite, 3);
+  assert.match(
+    rendered(ledger, "claim-ledger").text,
+    /The quote is in the PDF, but the model judged that it does not establish this claim\./,
+  );
+  assert.match(
+    createResearchWorkspaceClaimLedgerMarkdown(ledger) ?? "",
+    /the model judged that it supports only part of this claim/,
+  );
+  // The prompt defines the labels, since they now decide what is ready to cite.
+  assert.match(
+    run.prompts[0],
+    /unverified when the support does not establish/,
+  );
+});
+
+test("a claim ledger saved by 1.0.3 keeps its review status", () => {
+  const found = { ...BUILDS_ON, verification: { status: "verified" } };
+  const missing = { ...PARAPHRASED, verification: { status: "not-found" } };
+  const view = createResearchWorkspaceArtifactView(
+    {
+      claims: [
+        ["verified", [found]],
+        ["partially_verified", [found, missing]],
+        ["unverified", [missing]],
+      ].map(([verificationStatus, support], index) => ({
+        id: `c${index}`,
+        text: `Claim ${index}`,
+        kind: "author_claim",
+        support,
+        contradictions: [],
+        verificationStatus,
+      })),
+    },
+    "claim-ledger",
+  );
+  assert.equal(view.kind, "claim-ledger");
+  if (view.kind !== "claim-ledger") return;
+  assert.deepEqual(
+    view.claims.map((entry) => [entry.reviewStatus, entry.modelDoubt]),
+    [
+      ["ready", undefined],
+      ["ready", undefined],
+      ["needs-review", undefined],
+    ],
   );
 });

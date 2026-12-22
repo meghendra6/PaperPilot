@@ -44,11 +44,30 @@ function inferLocalEvidenceVerificationStatus(
   }
   return "partially_verified";
 }
+/**
+ * A found quote proves the passage, not the claim. When the quotes were found,
+ * the model's own doubt about the claim therefore stays.
+ */
+function reconcileClaimStatus(claim: {
+  support: EvidenceReference[];
+  contradictions: EvidenceReference[];
+  modelStatus?: string;
+}) {
+  const local = inferLocalEvidenceVerificationStatus(
+    claim.support,
+    claim.contradictions,
+  );
+  const quotesFound = local === "verified" || local === "partially_verified";
+  return quotesFound && claim.modelStatus && claim.modelStatus !== "verified"
+    ? claim.modelStatus
+    : local;
+}
 function reconcileClaimLedgerEvidenceStatus<
   T extends {
     claims: {
       support: EvidenceReference[];
       contradictions: EvidenceReference[];
+      modelStatus?: string;
     }[];
   },
 >(ledger: T, now = new Date().toISOString()) {
@@ -56,10 +75,7 @@ function reconcileClaimLedgerEvidenceStatus<
     ...ledger,
     claims: ledger.claims.map((claim) => ({
       ...claim,
-      verificationStatus: inferLocalEvidenceVerificationStatus(
-        claim.support,
-        claim.contradictions,
-      ),
+      verificationStatus: reconcileClaimStatus(claim),
       updatedAt: now,
     })),
     updatedAt: now,
@@ -204,6 +220,9 @@ function addClaim(
             normalized.verificationStatus !== "conflicting"
           ? "unverified"
           : normalized.verificationStatus,
+    ...(input.verificationStatus
+      ? { modelStatus: input.verificationStatus }
+      : {}),
     updatedAt: input.updatedAt || now,
   };
   const index = ledger.claims.findIndex((claim) => claim.id === incoming.id);

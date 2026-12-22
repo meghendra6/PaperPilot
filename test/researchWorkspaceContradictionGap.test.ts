@@ -333,6 +333,89 @@ test("dashboard admits only current, exact, individually verified evidence", () 
   );
 });
 
+test("a found quote does not turn a statement the model doubts into support", () => {
+  const details = fixture();
+  const [one, , three] = details.sources;
+  const synthesis = details.artifacts.find(
+    (entry) => entry.artifactID === "artifact-synthesis",
+  )!;
+  const ledger = details.artifacts.find(
+    (entry) => entry.artifactID === "artifact-ledger",
+  )!;
+  const quotes = [evidence(one), evidence(three)];
+  synthesis.payload = {
+    claims: [
+      {
+        statement: "Stated finding",
+        support: "verified",
+        quoteVerified: true,
+        evidence: quotes,
+      },
+      {
+        statement: "Unsettled finding",
+        support: "insufficient",
+        quoteVerified: true,
+        evidence: quotes,
+      },
+      // 1.0.3 saved no separate result of the quote check.
+      { statement: "Older finding", support: "verified", evidence: quotes },
+    ],
+    agreements: [
+      {
+        statement: "Concluded agreement",
+        support: "inferred",
+        quoteVerified: true,
+        evidence: quotes,
+      },
+    ],
+    contradictions: [
+      {
+        statement: "Concluded contrast",
+        support: "inferred",
+        quoteVerified: true,
+        evidence: quotes,
+      },
+    ],
+  };
+  ledger.payload = {
+    claims: ["verified", "unverified", "conflicting"].map((modelStatus) => ({
+      text: `Claim called ${modelStatus}`,
+      modelStatus,
+      verificationStatus: modelStatus,
+      support: [evidence(one)],
+      contradictions: [],
+    })),
+  };
+  const dashboard = buildContradictionGapDashboard({
+    details,
+    generatedAt: NOW,
+  });
+  const statements = dashboard.atoms.map((entry) => entry.statement).join("\n");
+  for (const supported of [
+    "Stated finding",
+    "Older finding",
+    "Concluded contrast",
+    "Claim called verified",
+  ])
+    assert.ok(statements.includes(supported), supported);
+  for (const doubted of [
+    "Unsettled finding",
+    "Concluded agreement",
+    "Claim called unverified",
+    "Claim called conflicting",
+  ]) {
+    assert.ok(!statements.includes(doubted), doubted);
+    assert.ok(
+      dashboard.gaps.some(
+        (entry) =>
+          entry.kind === "missing-verified-evidence" &&
+          entry.statement.includes(doubted),
+      ),
+      doubted,
+    );
+  }
+});
+
 test("a matrix from the punctuation-insensitive verifier cannot establish contradictions", () => {
   const details = fixture();
   const matrix = details.artifacts.find(

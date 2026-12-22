@@ -244,6 +244,7 @@ test("project synthesis rejects foreign sources and closes unsupported claims", 
     claims: [
       {
         ...parsed.claims[0],
+        support: "verified",
         evidence: [{ verification: { status: "verified" } }],
       },
     ],
