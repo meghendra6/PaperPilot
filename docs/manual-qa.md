@@ -816,6 +816,7 @@ and the same fail-closed outcome.
 - [ ] Confirm Step 3 runs the same verified discovery with the same lanes and Step 4 checks assumptions, data, controls, baselines, metrics, statistics, reproducibility, and validity threats
 - [ ] Confirm Step 5 captures an independent results-based conclusion before Step 6 reveals and compares the authors' conclusion; public review insight must not leak into either step
 - [ ] Revise Step 4 after completing later steps; confirm replacement requires confirmation, its final synthesis is invalidated, and unrelated Steps 5-7 inputs/outputs remain intact
+- [ ] Complete Critical Read with a prior-work search, revise Step 3 in Claude Code mode and continue without a search; confirm the report says that an earlier search result was discarded, not that prior work was not searched
 - [ ] Complete Step 7 with alternatives and discriminating evidence/experiments, save the final child note, and confirm reader input, paper claims, agent inference, and external discovery evidence are visibly separated
 - [ ] Reopen the session and restart Zotero during an incomplete Critical Read; confirm state resumes without silently starting another model run
 - [ ] Handoff from the completed Critical Read to Paper Mastery and confirm the active paper/session remains scoped correctly

@@ -1,6 +1,7 @@
 import type {
   CriticalReadAgentOutput,
   CriticalReadPriorWorkGap,
+  CriticalReadPriorWorkStatement,
   CriticalReadState,
   CriticalReadStepID,
   CriticalReadStepState,
@@ -114,13 +115,13 @@ export function getCriticalReadStep(
 /** Why a completed Step 3 has no verified prior work, if so. */
 export function getCriticalReadPriorWorkGap(
   state: CriticalReadState,
-): CriticalReadPriorWorkGap | undefined {
+): CriticalReadPriorWorkStatement | undefined {
   const step = getCriticalReadStep(state, 3);
   if (step?.status !== "complete") return undefined;
-  if (!step.discovery) return step.priorWorkGap;
-  return hasVerifiedDiscoveryPaper(step.discovery)
-    ? undefined
-    : "no_verified_result";
+  if (step.discovery && hasVerifiedDiscoveryPaper(step.discovery))
+    return undefined;
+  const gap = step.discovery ? "no_verified_result" : step.priorWorkGap;
+  return gap && step.priorWorkDiscarded ? "result_discarded" : gap;
 }
 
 /**
@@ -130,11 +131,12 @@ export function getCriticalReadPriorWorkGap(
 export function getCriticalReadPriorWorkGapForRun(
   state: CriticalReadState,
   stepID: CriticalReadStepID,
-) {
+): CriticalReadPriorWorkStatement | undefined {
   const step = getCriticalReadStep(state, 3);
   if (stepID <= 3 || !step) return undefined;
-  return step.status === "complete"
-    ? getCriticalReadPriorWorkGap(state)
+  if (step.status === "complete") return getCriticalReadPriorWorkGap(state);
+  return step.priorWorkDiscarded
+    ? "result_discarded"
     : (step.priorWorkGap ?? "not_searched");
 }
 
@@ -361,6 +363,13 @@ export function reviseCriticalReadStep(
           // A new research question needs its own search. Reopening Step 3
           // itself leaves the reader's earlier way forward in place.
           priorWorkGap: stepID === 3 ? step.priorWorkGap : undefined,
+          ...(step.id === 3
+            ? {
+                priorWorkDiscarded: Boolean(
+                  step.discovery || step.priorWorkDiscarded,
+                ),
+              }
+            : {}),
           completedAt: undefined,
         };
       }

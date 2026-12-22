@@ -920,3 +920,26 @@ test("a revised Step 4 shows that prior work is missing while Step 3 is open aga
     /Prior work was not searched/,
   );
 });
+
+test("the pane states a discarded search result after the reader continues", () => {
+  let state: CriticalReadState = completeCriticalReadStep({
+    state: markCriticalReadStepRunning(stepThreeState()),
+    discovery: verifiedDiscovery([["Found Paper", "verified_main"]]),
+  });
+  while (state.phase !== "complete") {
+    state = completeCriticalReadStep({
+      state: markCriticalReadStepRunning(state, "My assessment"),
+      output: output({}),
+    });
+  }
+  const view = renderedSection(
+    continueWithoutPriorWork(reviseCriticalReadStep(state, 3)),
+  );
+  assert.match(
+    view.cards[2],
+    /search result was discarded, and no verified result replaced it\. Steps completed before that may still refer to it\./,
+  );
+  assert.match(view.cards[3], /Limits and uncertainty\n(?:.*\n)*?.*discarded/);
+  assert.match(view.activeStep, /search result was discarded/);
+  assert.doesNotMatch(view.text, /Prior work was not searched/);
+});

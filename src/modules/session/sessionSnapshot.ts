@@ -317,6 +317,32 @@ function hasCriticalReadState(value: unknown) {
   );
 }
 
+/** Whether Steps 4 to 6 may refer to a search result that Step 3 lost. */
+function isPriorWorkDiscarded(
+  savedSteps: unknown[],
+  restored: CriticalReadState["steps"][number],
+) {
+  const saved = savedSteps.find(
+    (entry) => isPlainObject(entry) && entry.id === 3,
+  );
+  if (!isPlainObject(saved)) return false;
+  if (saved.priorWorkDiscarded === true) return true;
+  if (isPlainObject(saved.discovery)) return !restored.discovery;
+  // Version 1.0.3 kept no record when a revision removed the result. There, a
+  // later step could be complete only after a search.
+  return (
+    restored.status !== "complete" &&
+    saved.priorWorkDiscarded === undefined &&
+    saved.priorWorkGap === undefined &&
+    savedSteps.some(
+      (entry) =>
+        isPlainObject(entry) &&
+        Number(entry.id) > 3 &&
+        entry.status === "complete",
+    )
+  );
+}
+
 function migrateCriticalReadState(
   value: unknown,
 ): CriticalReadState | undefined {
@@ -437,7 +463,7 @@ function migrateCriticalReadState(
   ) {
     invalidSteps.add(7);
   }
-  const migratedSteps = steps.map((step) =>
+  const validatedSteps = steps.map((step) =>
     invalidSteps.has(step.id)
       ? {
           ...step,
@@ -449,6 +475,11 @@ function migrateCriticalReadState(
           completedAt: undefined,
           staleReason: "Restored output requires fresh validation.",
         }
+      : step,
+  );
+  const migratedSteps = validatedSteps.map((step) =>
+    step.id === 3
+      ? { ...step, priorWorkDiscarded: isPriorWorkDiscarded(sourceSteps, step) }
       : step,
   );
   const firstIncomplete =

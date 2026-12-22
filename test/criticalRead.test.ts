@@ -987,3 +987,119 @@ test("a search that found only papers with unverified publication leaves the pri
     assert.doesNotMatch(report, /\[Other peer-reviewed\] Claimed Paper/);
   }
 });
+
+test("the report states a discarded search result that Steps 4 to 6 may still use", () => {
+  const search = (
+    state: ReturnType<typeof atPriorWorkStep>,
+    found: "verified_main" | "unverified" = "verified_main",
+  ) =>
+    completeCriticalReadStep({
+      state: markCriticalReadStepRunning(state),
+      discovery: verifiedDiscovery([["Found Paper", found]]),
+    });
+  const searched = finishAfterPriorWork(search(atPriorWorkStep()));
+  const reopened = reviseCriticalReadStep(searched, 3);
+  const questionRevised = completeCriticalReadStep({
+    state: markCriticalReadStepRunning(
+      reviseCriticalReadStep(searched, 2),
+      "New question",
+    ),
+    output,
+  });
+  assert.equal(questionRevised.currentStep, 3);
+
+  for (const [name, continued] of [
+    ["Step 3 revised", continueWithoutPriorWork(reopened)],
+    ["Step 2 revised", continueWithoutPriorWork(questionRevised)],
+    [
+      "new search failed",
+      continueWithoutPriorWork(
+        failCriticalReadPriorWorkSearch(reopened, "Failed."),
+      ),
+    ],
+    [
+      "new search found no verified publication",
+      search(reopened, "unverified"),
+    ],
+    [
+      "Step 3 revised twice",
+      continueWithoutPriorWork(
+        reviseCriticalReadStep(continueWithoutPriorWork(reopened), 3),
+      ),
+    ],
+  ] as const) {
+    assert.equal(continued.currentStep, 7, name);
+    assert.equal(
+      getCriticalReadPriorWorkGap(continued),
+      "result_discarded",
+      name,
+    );
+    const prompt = buildCriticalReadStepPrompt({ state: continued, stepID: 7 });
+    assert.match(
+      prompt,
+      /^An earlier prior-work search result in this Critical Read was discarded/m,
+    );
+    assert.match(prompt, /Never state or imply that prior work, novelty/);
+    assert.doesNotMatch(prompt, /Prior work was not searched/);
+
+    const complete = finishAfterPriorWork(continued);
+    for (const [responseLanguage, statement, consequence, wrong] of [
+      [
+        "English",
+        "An earlier prior-work search result was discarded, and no verified result replaced it.",
+        "Steps completed before that may still refer to it.",
+        "Prior work was not searched.",
+      ],
+      [
+        "Korean",
+        "이전 선행 연구 검색 결과는 폐기되었고, 이를 대신할 검증된 결과가 없습니다.",
+        "그 전에 완료한 단계에는 폐기된 결과를 언급한 내용이 남아 있을 수 있습니다.",
+        "선행 연구를 검색하지 않았습니다.",
+      ],
+      [
+        "Chinese",
+        "较早的先前研究搜索结果已弃用，之后没有得到已验证的结果。",
+        "在此之前完成的步骤可能仍会提到该结果。",
+        "未搜索先前研究。",
+      ],
+    ]) {
+      const report = buildCriticalReadReportMarkdown({
+        paperTitle: "Paper",
+        state: complete,
+        responseLanguage,
+      });
+      const [preface, ...sections] = report.split(/^## /m);
+      assert.ok(preface.includes(`**${statement}** ${consequence}`), preface);
+      assert.ok(sections[2].includes(`${statement} ${consequence}`), name);
+      for (const index of [3, 4, 5, 6])
+        assert.ok(sections[index].includes(`- ${statement}`), sections[index]);
+      assert.ok(!report.includes(wrong), `${name}: ${responseLanguage}`);
+    }
+  }
+
+  // A new verified search ends the gap.
+  const again = finishAfterPriorWork(search(reopened));
+  assert.equal(getCriticalReadPriorWorkGap(again), undefined);
+  assert.doesNotMatch(
+    buildCriticalReadReportMarkdown({ paperTitle: "Paper", state: again }),
+    /was discarded/,
+  );
+  // Without an earlier result nothing was discarded.
+  const skipped = finishAfterPriorWork(
+    continueWithoutPriorWork(atPriorWorkStep()),
+  );
+  assert.equal(
+    getCriticalReadPriorWorkGap(
+      continueWithoutPriorWork(reviseCriticalReadStep(skipped, 3)),
+    ),
+    "not_searched",
+  );
+  // Step 4 can run again before Step 3 does.
+  assert.match(
+    buildCriticalReadStepPrompt({
+      state: reviseCriticalReadStep(reopened, 4),
+      stepID: 4,
+    }),
+    /^An earlier prior-work search result in this Critical Read was discarded/m,
+  );
+});
