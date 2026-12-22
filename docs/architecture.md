@@ -1008,6 +1008,12 @@ Timeouts and cancellation remain active through body consumption, and one
 absolute discovery deadline covers provider search, the agent run, and live
 evidence recheck. Raw pages and review text are not persisted.
 
+`discovery/lanes.ts` turns a stored result into the lanes that every surface
+shows: the Related papers panel, the saved notes, Critical Read and restored
+sessions. The stored `otherPeerReviewed` list also holds papers whose
+publication could not be verified. Do not label that list directly; the display
+lanes show those papers under `Publication not verified`.
+
 The Gecko DNS service is mandatory for production official-evidence requests;
 an unavailable resolver or an empty answer fails closed. The connected-remote
 address is observable only after the request begins, so a DNS-rebinding peer
@@ -1140,7 +1146,7 @@ the original session. Clearing the only card in a saved session updates the
 snapshot and index while retaining its title. Blank new drafts stay unsaved.
 
 Snapshots also retain the inferred discovery scope, optional user concern,
-three result lanes, evidence links, and Critical Read step/report state. A live
+result lists, evidence links, and Critical Read step/report state. A live
 Critical Read run is serialized as resumable, non-running state so reopening
 Zotero never starts a second model process implicitly. Public review text is not
 stored; only generated insight summaries and their public source links may be
@@ -1149,7 +1155,9 @@ evidence to survive a restart; legacy or model-authored claims without that
 marker reopen for verification. The marker is generation-specific, so verifier
 hardening invalidates older reconstructed evidence. A Critical Read Step 3 that
 the reader completed without a search has no such evidence; its `priorWorkGap`
-record keeps it complete across a restart. Critical Read step outputs are parsed again on
+record keeps it complete across a restart. `priorWorkDiscarded` records that a
+revision removed an earlier search result. Version 1.0.3 ignores both fields and
+reopens Step 3. Critical Read step outputs are parsed again on
 migration, and reports are rebuilt from that validated state rather than shown
 from serialized Markdown.
 

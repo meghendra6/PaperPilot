@@ -150,13 +150,14 @@ PDF 旁的独立窗口会显示解释，其中可包含排版后的公式和示�
 
 ### 4. 代理主导的验证型先行研究发现
 
-点击 **Find verified prior work**，只在需要时填写研究问题。发现功能需要开启 **Allow web search when needed** 的 Codex CLI；其他配置下入口保持禁用并显示原因。当前代理会自行推断主要领域、相邻领域、顶级会议和查询组合，用户无需选择会议。结果分为三个分区：
+点击 **Find verified prior work**，只在需要时填写研究问题。发现功能需要开启 **Allow web search when needed** 的 Codex CLI；其他配置下入口保持禁用并显示原因。当前代理会自行推断主要领域、相邻领域、顶级会议和查询组合，用户无需选择会议。结果分为以下分区：
 
 - **Verified main-conference papers** — 以论文级官方来源高置信确认属于领先会议 main track 的论文
 - **Other peer-reviewed work** — 期刊、workshop、Findings、其他 track，或 main-track 状态未确定的已发表工作
 - **Frontier / novelty radar** — 用于快速检查最新趋势或想法重合的近期 preprint 与 submission
+- **Publication not verified** — 学术索引中有记录、但代理声称的发表情况无法确认的论文。只有存在此类论文时才显示。会议或期刊名称会标明仅为声称，且不会保存到 Zotero
 
-搜索采用标准化学术来源和可复现的工作区工件，但会议判断是开放式的，并非固定 allowlist。ACL、EMNLP、CVPR、NeurIPS、ICLR、ISCA、MICRO、HPCA、ASPLOS、USENIX 系列以及其他领域的适当会议，都可以由代理根据证据选择。你可以打开官方证据和公开评审、请求 review insight、连同证据元数据加入 collection，或将完整三分区结果保存为 Zotero note。
+搜索采用标准化学术来源和可复现的工作区工件，但会议判断是开放式的，并非固定 allowlist。ACL、EMNLP、CVPR、NeurIPS、ICLR、ISCA、MICRO、HPCA、ASPLOS、USENIX 系列以及其他领域的适当会议，都可以由代理根据证据选择。你可以打开官方证据和公开评审、请求 review insight、连同证据元数据加入 collection，或将完整结果保存为 Zotero note。
 
 ### Critical Read
 

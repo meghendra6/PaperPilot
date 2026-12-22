@@ -800,21 +800,23 @@ and the same fail-closed outcome.
 - [ ] Enter an optional research concern, then run discovery from the main section, selected-PDF `Find prior work` action, a limitation card, and a follow-up card; confirm each source is carried into the saved scope
 - [ ] In AI, computer architecture, and a third field, confirm an appropriate leading venue absent from any built-in source shortcut can still be selected and justified
 - [ ] Confirm progress advances through understanding the question, selecting fields/venues, searching, publication verification, relevance/novelty analysis, and result preparation
-- [ ] Confirm results render in three distinct lanes: Verified main-conference papers, Other peer-reviewed work, and Frontier / novelty radar
-- [ ] Confirm the primary lane starts expanded, other lanes start collapsed, an empty primary lane says no main-track paper was verified, and `Show more` never exceeds 12 main papers, 18 main and other peer-reviewed papers together, and 6 radar papers
+- [ ] Confirm results render in three distinct lanes: Verified main-conference papers, Other peer-reviewed work, and Frontier / novelty radar; a fourth lane, Publication not verified, appears only when it has papers
+- [ ] For a paper in `Publication not verified`, confirm the details line says `claimed venue`, and that **Add to collection** leaves the Publication field empty and does not name the venue in Extra
+- [ ] Confirm the primary lane starts expanded, other lanes start collapsed, an empty primary lane says no main-track paper was verified, and `Show more` never exceeds 12 main papers, 18 main, other peer-reviewed and publication-not-verified papers together, and 6 radar papers
 - [ ] Check an ACL/CVPR/NeurIPS-style official proceeding, an ACM/IEEE architecture proceeding, and an unseen venue; confirm primary rows show an official paper-level evidence link, observed main track, and high evidence confidence
 - [ ] Run discovery for a topic with papers in Nature, AAAI, ACM or IEEE; confirm papers whose official page cannot be read appear under `Other peer-reviewed work` as `Published · not officially verified`, and that papers without any record are named under `Search scope and limitations`
 - [ ] Feed a workshop, Findings, demo, industry, shared task, tutorial/abstract, track-unknown record, arXiv-only paper, and rejected/withdrawn submission; confirm none enters the primary lane
 - [ ] Confirm a preprint and accepted version of the same paper merge, duplicates are removed, and the row never shows a fabricated relevance percentage
 - [ ] Disconnect one scholarly provider or official source; confirm partial limitations are visible and a failed refresh leaves the previous successful result in place
 - [ ] Open official evidence and public reviews; request `Review insight` and confirm strengths, concerns, priorities, disagreement, response/decision context, and limitations are separated without claiming private review access
-- [ ] Save discovery to a child note and add a paper to a collection; confirm the optional concern, three lanes, publication class, official evidence URL, and search context survive while raw public-review text does not
+- [ ] Save discovery to a child note and add a paper to a collection; confirm the optional concern, every lane, publication class, official evidence URL, and search context survive while raw public-review text does not
 - [ ] Confirm Compare chooses at most three verified-main peers; when that lane is empty it falls back to other peer-reviewed work and never silently chooses novelty-radar items
 - [ ] Start Critical Read and complete all seven ordered steps; confirm only one step is active and Steps 1, 2, 4, 5, and 7 require reader input before analysis
 - [ ] Confirm Step 1 shows abstract/caption/table orientation and says `not visually inspected` when only extracted text is available
-- [ ] Confirm Step 3 runs the same three-lane verified discovery and Step 4 checks assumptions, data, controls, baselines, metrics, statistics, reproducibility, and validity threats
+- [ ] Confirm Step 3 runs the same verified discovery with the same lanes and Step 4 checks assumptions, data, controls, baselines, metrics, statistics, reproducibility, and validity threats
 - [ ] Confirm Step 5 captures an independent results-based conclusion before Step 6 reveals and compares the authors' conclusion; public review insight must not leak into either step
 - [ ] Revise Step 4 after completing later steps; confirm replacement requires confirmation, its final synthesis is invalidated, and unrelated Steps 5-7 inputs/outputs remain intact
+- [ ] Complete Critical Read with a prior-work search, revise Step 3 in Claude Code mode and continue without a search; confirm the report says that an earlier search result was discarded, not that prior work was not searched
 - [ ] Complete Step 7 with alternatives and discriminating evidence/experiments, save the final child note, and confirm reader input, paper claims, agent inference, and external discovery evidence are visibly separated
 - [ ] Reopen the session and restart Zotero during an incomplete Critical Read; confirm state resumes without silently starting another model run
 - [ ] Handoff from the completed Critical Read to Paper Mastery and confirm the active paper/session remains scoped correctly

@@ -2,6 +2,7 @@ import {
   buildRecommendationMetadataLine,
   type RecommendedPaper,
 } from "../relatedRecommendations";
+import { isPublicationUnverified } from "../discovery/lanes";
 import { isPublicReviewURL } from "../discovery/normalize";
 
 export interface DiscoveryRowActions {
@@ -190,7 +191,7 @@ export function buildDiscoveryRow(params: {
   const venue = doc.createElement("span");
   venue.className = "pp-chip";
   venue.textContent = paper.leadingVenueAssessment
-    ? `Leading venue · agent-assessed (${paper.leadingVenueAssessment.confidence})`
+    ? `${isPublicationUnverified(paper) ? "Claimed venue" : "Leading venue"} · agent-assessed (${paper.leadingVenueAssessment.confidence})`
     : "Venue standing · not assessed";
   const confidence = doc.createElement("span");
   confidence.className = "pp-chip";

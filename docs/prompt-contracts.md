@@ -81,6 +81,7 @@ language; existing Zotero notes and verbatim source material remain unchanged.
   - oral, poster and spotlight count as main track only in an official OpenReview decision
   - live verification reconstructs identity, venue, track, decision, and review support from the inspected page; agent-supplied evidence claims are never retained on their own
   - when no official page confirms a claimed publication, the verifier compares it with the provider candidates and with one OpenAlex title search; a record with the same title, compatible year and a shared author, at the claimed venue, keeps the paper as `published_track_unknown` with low confidence, and a record at another venue keeps it as `unverified`; both stay in `otherPeerReviewed` and never reach `verifiedMain`
+  - `otherPeerReviewed` is a stored list, not a label. Every surface reads the display lanes of `src/modules/discovery/lanes.ts`, which move `unverified` papers to `Publication not verified`; that lane appears only when it has papers. The row calls the venue of such a paper a `claimed venue`, and **Add to collection** does not write it to Zotero
   - papers that neither an official page nor an index confirms are named in `limitations`
   - OpenReview decision, track, and review availability come only from official OpenReview API notes (v2 with legacy v1 fallback) for the final inspected forum id; forum prose never supplies status, a bare acceptance without an official main-program marker stays track-unknown, and an official decision binds only to the API-reported venue surface
   - workshop, Findings, demo, industry, shared-task, tutorial/abstract, rejected/withdrawn, track-unknown, and preprint-only records cannot enter `verifiedMain`
@@ -116,15 +117,18 @@ language; existing Zotero notes and verbatim source material remain unchanged.
   - exactly one step is active and later steps remain locked
   - caption and section hints and all seven steps share the PDF bound at workflow start, including on resume
   - Steps 1, 2, 4, 5, and 7 require reader input before agent analysis
-  - Step 3 invokes the same verified three-lane discovery workflow
+  - Step 3 invokes the same verified discovery workflow and display lanes
   - when the search is unavailable on the current engine, or after a search failed or found nothing, the reader can complete Step 3 without it. `priorWorkGap` then records `not_searched` or `no_verified_result`. The prompts for Steps 4 to 7 state the gap and forbid implying that prior work, novelty, or a comparison with other papers was checked
+  - a search that found only papers with unverified publication completes Step 3 and lists them, but counts as `no_verified_result`. This gap is derived from the saved lanes and is not stored
+  - a revised Step 4, 5 or 6 can run while Step 3 is open again; its prompt and card then state the missing prior work in the same way
+  - revising Step 2 or 3 removes a stored search result but keeps Steps 4 to 6, whose text may refer to it. Step 3 records this as `priorWorkDiscarded`. While no later search gives a verified result, the prompts, cards and report say that an earlier result was discarded, not that prior work was not searched
   - Paper Pilot itself, not the model, states a recorded gap: in the cards for Steps 3 to 7, and, in the selected response language, at the top and in Steps 3 to 7 of the report and saved note. A cancelled search records nothing; revising Step 3 allows a later search and invalidates Step 7
   - Step 5 uses results/figures/tables before the authors' discussion or conclusion; Step 6 then compares reader and author conclusions
   - Step 4 covers assumptions, data, controls, baselines, metrics, statistics, reproducibility, and validity threats using supported/concern/unclear/not-applicable judgments
   - Step 7 considers alternatives and discriminating evidence or experiments
   - revising an earlier step invalidates all dependent downstream outputs and the report
   - caption/source-location orientation is used when available; degraded extraction is stated as “not visually inspected” rather than implying image understanding
-  - the final report distinguishes reader input, paper claims, agent inference, and discovery evidence, including all three prior-work lanes, evidence links, and extraction orientation/limitations
+  - the final report distinguishes reader input, paper claims, agent inference, and discovery evidence, including every prior-work lane, evidence links, and extraction orientation/limitations
   - a permitted public-review insight appears only as a separate reviewer-perspective section with public source links; it never rewrites the seven reader-first steps
   - serialized reports are rebuilt from validated step state on reopen instead of being displayed as authority after migration
   - each step requests only its own response fields rather than the union of all seven step shapes

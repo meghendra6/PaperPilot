@@ -1,6 +1,9 @@
 import { normalizeResponseLanguage } from "../translation/responseLanguage";
 import { CRITICAL_READ_STEP_DEFINITIONS } from "./workflow";
-import type { CriticalReadPriorWorkGap, CriticalReadStepID } from "./types";
+import type {
+  CriticalReadPriorWorkStatement,
+  CriticalReadStepID,
+} from "./types";
 
 // Presentation-only copy. Never apply this dictionary to paper text, reader
 // input, or generated prose; stored workflow IDs and output enums stay stable.
@@ -241,6 +244,16 @@ const translations: Record<string, readonly [string, string]> = {
       "이 비판적 읽기에서는 논문의 신규성이나 기존 연구와의 비교를 확인하지 않았습니다.",
       "本次批判性阅读未核查论文的新颖性，也未核查其与已有研究的比较。",
     ],
+  "An earlier prior-work search result was discarded, and no verified result replaced it.":
+    [
+      "이전 선행 연구 검색 결과는 폐기되었고, 이를 대신할 검증된 결과가 없습니다.",
+      "较早的先前研究搜索结果已弃用，之后没有得到已验证的结果。",
+    ],
+  "Steps completed before that may still refer to it. Treat what this Critical Read says about novelty and earlier work as unchecked.":
+    [
+      "그 전에 완료한 단계에는 폐기된 결과를 언급한 내용이 남아 있을 수 있습니다. 이 비판적 읽기에서 신규성과 기존 연구에 관한 내용은 확인되지 않은 것으로 보세요.",
+      "在此之前完成的步骤可能仍会提到该结果。请将本次批判性阅读中关于新颖性和已有研究的内容视为未核查。",
+    ],
   "Publication class": ["출판 유형", "出版类型"],
   confidence: ["확신 수준", "置信程度"],
   Evidence: ["근거", "证据"],
@@ -253,6 +266,7 @@ const translations: Record<string, readonly [string, string]> = {
   "Verified main": ["검증된 주요 학회 논문", "已验证的主会论文"],
   "Other peer-reviewed": ["기타 동료 심사 연구", "其他同行评审研究"],
   "Novelty radar": ["새로운 연구 동향", "新颖性动态"],
+  "Publication not verified": ["출판 상태 미검증", "出版状态未验证"],
   Limitation: ["한계", "局限"],
   "Reviewer perspective (public sources)": [
     "심사자 관점 (공개 자료)",
@@ -505,10 +519,19 @@ export function createCriticalReadLocalizer(responseLanguage?: unknown) {
 
 /** States the missing prior-work evidence, and what was therefore unchecked. */
 export function describePriorWorkGap(
-  gap: CriticalReadPriorWorkGap,
+  gap: CriticalReadPriorWorkStatement,
   responseLanguage?: unknown,
 ) {
   const t = createCriticalReadLocalizer(responseLanguage);
+  if (gap === "result_discarded")
+    return {
+      statement: t(
+        "An earlier prior-work search result was discarded, and no verified result replaced it.",
+      ),
+      consequence: t(
+        "Steps completed before that may still refer to it. Treat what this Critical Read says about novelty and earlier work as unchecked.",
+      ),
+    };
   return {
     statement: t(
       gap === "not_searched"

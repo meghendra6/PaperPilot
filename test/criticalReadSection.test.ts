@@ -19,6 +19,7 @@ import type {
 import { describeDiscoveryAvailability } from "../src/modules/discovery/capabilities";
 import { AgyCliProvider } from "../src/modules/ai/providers/agyCliProvider";
 import { ClaudeCodeProvider } from "../src/modules/ai/providers/claudeCodeProvider";
+import { verifiedDiscovery } from "./helpers/discoveryResult";
 
 interface FakeElement {
   tagName: string;
@@ -862,4 +863,83 @@ test("Steps 3 to 7 keep the missing prior work visible after the reader continue
   const report = renderedSection(state);
   assert.match(report.text, /Prior work was not searched\./);
   assert.ok(report.button("Save report to note"));
+});
+
+test("the Step 3 card counts papers with unverified publication on their own", () => {
+  const view = (papers: Parameters<typeof verifiedDiscovery>[0]) =>
+    renderedSection(
+      completeCriticalReadStep({
+        state: markCriticalReadStepRunning(stepThreeState()),
+        discovery: verifiedDiscovery(papers),
+      }),
+    );
+  const claimedOnly = view([["Claimed Paper", "unverified"]]);
+  assert.match(
+    claimedOnly.cards[2],
+    /0 verified main · 0 other peer-reviewed · 0 novelty signals · 1 publication not verified/,
+  );
+  assert.match(
+    claimedOnly.cards[2],
+    /A prior-work search was tried but gave no verified result\..*\nTo search again, choose Revise from here/,
+  );
+  assert.match(claimedOnly.activeStep, /gave no verified result\./);
+
+  const mixed = view([
+    ["Claimed Paper", "unverified"],
+    ["Journal Paper", "verified_journal"],
+  ]);
+  assert.match(
+    mixed.cards[2],
+    /0 verified main · 1 other peer-reviewed · 0 novelty signals · 1 publication not verified/,
+  );
+  assert.doesNotMatch(mixed.text, /gave no verified result/);
+
+  const verified = view([["Journal Paper", "verified_journal"]]);
+  assert.match(
+    verified.cards[2],
+    /1 other peer-reviewed · 0 novelty signals(?! ·)/,
+  );
+});
+
+test("a revised Step 4 shows that prior work is missing while Step 3 is open again", () => {
+  let state: CriticalReadState = continueWithoutPriorWork(stepThreeState());
+  while (state.phase !== "complete") {
+    state = completeCriticalReadStep({
+      state: markCriticalReadStepRunning(state, "My assessment"),
+      output: output({}),
+    });
+  }
+  const revised = reviseCriticalReadStep(reviseCriticalReadStep(state, 3), 4);
+  assert.equal(revised.steps[2].status, "ready");
+  assert.match(
+    renderedSection(revised).activeStep,
+    /Prior work was not searched\. This Critical Read has not checked/,
+  );
+  assert.doesNotMatch(
+    renderedSection(reviseCriticalReadStep(state, 2)).activeStep,
+    /Prior work was not searched/,
+  );
+});
+
+test("the pane states a discarded search result after the reader continues", () => {
+  let state: CriticalReadState = completeCriticalReadStep({
+    state: markCriticalReadStepRunning(stepThreeState()),
+    discovery: verifiedDiscovery([["Found Paper", "verified_main"]]),
+  });
+  while (state.phase !== "complete") {
+    state = completeCriticalReadStep({
+      state: markCriticalReadStepRunning(state, "My assessment"),
+      output: output({}),
+    });
+  }
+  const view = renderedSection(
+    continueWithoutPriorWork(reviseCriticalReadStep(state, 3)),
+  );
+  assert.match(
+    view.cards[2],
+    /search result was discarded, and no verified result replaced it\. Steps completed before that may still refer to it\./,
+  );
+  assert.match(view.cards[3], /Limits and uncertainty\n(?:.*\n)*?.*discarded/);
+  assert.match(view.activeStep, /search result was discarded/);
+  assert.doesNotMatch(view.text, /Prior work was not searched/);
 });

@@ -1,11 +1,13 @@
 import type {
   CriticalReadAgentOutput,
   CriticalReadPriorWorkGap,
+  CriticalReadPriorWorkStatement,
   CriticalReadState,
   CriticalReadStepID,
   CriticalReadStepState,
 } from "./types";
 import type { DiscoveredPaper, PublicReviewInsight } from "../discovery/types";
+import { hasVerifiedDiscoveryPaper } from "../discovery/lanes";
 import { areLikelySamePaper } from "../discovery/normalize";
 import type { RecommendedPaper } from "../relatedRecommendations";
 
@@ -110,10 +112,32 @@ export function getCriticalReadStep(
   return state.steps.find((step) => step.id === stepID);
 }
 
-/** Why a completed Step 3 has no verified prior work, if the reader chose so. */
-export function getCriticalReadPriorWorkGap(state: CriticalReadState) {
+/** Why a completed Step 3 has no verified prior work, if so. */
+export function getCriticalReadPriorWorkGap(
+  state: CriticalReadState,
+): CriticalReadPriorWorkStatement | undefined {
   const step = getCriticalReadStep(state, 3);
-  return step?.status === "complete" ? step.priorWorkGap : undefined;
+  if (step?.status !== "complete") return undefined;
+  if (step.discovery && hasVerifiedDiscoveryPaper(step.discovery))
+    return undefined;
+  const gap = step.discovery ? "no_verified_result" : step.priorWorkGap;
+  return gap && step.priorWorkDiscarded ? "result_discarded" : gap;
+}
+
+/**
+ * The gap that a step after Step 3 has when it runs. Revising such a step can
+ * run it while Step 3 is open again and holds no prior work.
+ */
+export function getCriticalReadPriorWorkGapForRun(
+  state: CriticalReadState,
+  stepID: CriticalReadStepID,
+): CriticalReadPriorWorkStatement | undefined {
+  const step = getCriticalReadStep(state, 3);
+  if (stepID <= 3 || !step) return undefined;
+  if (step.status === "complete") return getCriticalReadPriorWorkGap(state);
+  return step.priorWorkDiscarded
+    ? "result_discarded"
+    : (step.priorWorkGap ?? "not_searched");
 }
 
 export function canRunCriticalReadStep(
@@ -339,6 +363,13 @@ export function reviseCriticalReadStep(
           // A new research question needs its own search. Reopening Step 3
           // itself leaves the reader's earlier way forward in place.
           priorWorkGap: stepID === 3 ? step.priorWorkGap : undefined,
+          ...(step.id === 3
+            ? {
+                priorWorkDiscarded: Boolean(
+                  step.discovery || step.priorWorkDiscarded,
+                ),
+              }
+            : {}),
           completedAt: undefined,
         };
       }

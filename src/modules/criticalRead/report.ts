@@ -5,6 +5,7 @@ import {
 } from "./localization";
 import { getCriticalReadPriorWorkGap } from "./workflow";
 import type { CriticalReadState } from "./types";
+import { getDiscoveryDisplayLanes } from "../discovery/lanes";
 import type { DiscoveredPaper } from "../discovery/types";
 
 function formatBullets(values: string[], empty = "Not recorded") {
@@ -47,19 +48,14 @@ export function buildCriticalReadReportMarkdown(params: {
             `    - ${t("Evidence")} (${entry.supports.map((support) => t(support)).join(", ")}): ${entry.url}`,
         ),
       ].join("\n");
+    const lanes = discovery ? getDiscoveryDisplayLanes(discovery) : [];
     const discovered = discovery
       ? [
-          `- ${t("Verified main-conference papers")}: ${discovery.verifiedMain.length}`,
-          `- ${t("Other peer-reviewed work")}: ${discovery.otherPeerReviewed.length}`,
-          `- ${t("Frontier / novelty radar")}: ${discovery.noveltyRadar.length}`,
-          ...discovery.verifiedMain.map((paper) =>
-            discoveryPaper(t("Verified main"), paper),
+          ...lanes.map(
+            ({ label, papers }) => `- ${t(label)}: ${papers.length}`,
           ),
-          ...discovery.otherPeerReviewed.map((paper) =>
-            discoveryPaper(t("Other peer-reviewed"), paper),
-          ),
-          ...discovery.noveltyRadar.map((paper) =>
-            discoveryPaper(t("Novelty radar"), paper),
+          ...lanes.flatMap(({ paperLabel, papers }) =>
+            papers.map((paper) => discoveryPaper(t(paperLabel), paper)),
           ),
           ...discovery.limitations.map(
             (limitation) => `  - ${t("Limitation")}: ${limitation}`,
