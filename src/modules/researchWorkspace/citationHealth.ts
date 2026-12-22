@@ -1,3 +1,4 @@
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 import { splitSentences } from "./sentenceSplit";
 import { isResearchWorkspaceMemberExcluded } from "./memberState";
 import { researchWorkspaceArtifactPayloadFingerprint } from "./artifactFingerprint";
@@ -610,7 +611,12 @@ function artifactAdmissionReason(
     );
     if (!source || !lineage) return "missing-source-lineage";
     if (source.availability !== "ready") return `source-${source.availability}`;
-    if (lineage.contentFingerprint !== sourceFingerprint(source)) {
+    if (
+      !matchesRequestContentFingerprint(
+        sourceFingerprint(source),
+        lineage.contentFingerprint,
+      )
+    ) {
       return "source-fingerprint-mismatch";
     }
   }

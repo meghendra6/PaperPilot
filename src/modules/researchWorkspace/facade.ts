@@ -34,6 +34,7 @@ import {
 } from "./citationHealth";
 import {
   applyResearchWorkspaceContextPlan,
+  contextProjectionFingerprint,
   planResearchWorkspaceContext,
 } from "./contextPlanner";
 import {
@@ -941,6 +942,19 @@ async function runResearchWorkspaceMultiOperationOnce(params: {
       providerMode: executionSettings.mode,
       executionSettings,
       contextProjectionFingerprints: projectionFingerprints,
+      projectionFingerprintFor: (input) => {
+        const projection = contextPlan.projections.find(
+          (entry) => entry.sourceID === input.sourceID,
+        );
+        return (
+          projection &&
+          contextProjectionFingerprint(
+            contextPlan.operation,
+            projection,
+            input.contentFingerprint,
+          )
+        );
+      },
       admission: projectWorkspace.admission,
       initialPayload,
       units,

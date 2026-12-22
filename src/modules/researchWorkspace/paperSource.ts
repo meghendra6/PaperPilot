@@ -1,4 +1,5 @@
 import { isPdfFileAttachment } from "../../utils/pdfAttachment";
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 import { throwIfPDFReadAborted } from "../tools/pdfReadDeadline";
 import {
   paperWorkspaceContentCache,
@@ -35,7 +36,12 @@ export async function assertResearchWorkspacePaperCurrent(
   if (path && io?.exists && !(await io.exists(path)))
     throw new Error("The admitted PDF file is missing.");
   const fingerprint = await buildPaperContentFingerprint(attachment, path);
-  if (fingerprint.value !== paper.contentFingerprint.value)
+  if (
+    !matchesRequestContentFingerprint(
+      fingerprint.value,
+      paper.contentFingerprint.value,
+    )
+  )
     throw new Error("The admitted PDF content changed.");
 }
 

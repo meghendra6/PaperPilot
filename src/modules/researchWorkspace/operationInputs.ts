@@ -1,3 +1,4 @@
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 import { researchWorkspaceArtifactPayloadFingerprint } from "./artifactFingerprint";
 import { isResearchWorkspaceMemberExcluded } from "./memberState";
 import type { ResearchWorkspacePaper } from "./paperSource";
@@ -114,6 +115,15 @@ export function admittedProjectArtifacts(
   const byID = new Map(
     details.artifacts.map((artifact) => [artifact.artifactID, artifact]),
   );
+  const usesCurrentPDF = (
+    input: ResearchWorkspaceArtifactLineage["inputs"][number],
+  ) => {
+    const fingerprint = fingerprints.get(input.sourceID);
+    return (
+      fingerprint !== undefined &&
+      matchesRequestContentFingerprint(fingerprint, input.contentFingerprint)
+    );
+  };
   const current = (
     artifact: ResearchWorkspaceArtifact,
     visited = new Set<string>(),
@@ -136,16 +146,9 @@ export function admittedProjectArtifacts(
       artifact.sourceIDs.every(
         (sourceID) =>
           fingerprints.has(sourceID) &&
-          artifact.lineage.inputs.some(
-            (input) =>
-              input.sourceID === sourceID &&
-              input.contentFingerprint === fingerprints.get(sourceID),
-          ),
+          artifact.lineage.inputs.some((input) => input.sourceID === sourceID),
       ) &&
-      artifact.lineage.inputs.every(
-        (input) =>
-          fingerprints.get(input.sourceID) === input.contentFingerprint,
-      ) &&
+      artifact.lineage.inputs.every(usesCurrentPDF) &&
       (artifact.lineage.artifactInputs ?? []).every((input) => {
         const upstream = byID.get(input.artifactID);
         return (

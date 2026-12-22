@@ -516,10 +516,13 @@ In Zotero, local quote extraction imports the native PDF.js resource through a
 chrome Window and creates a dedicated worker and document from the exact file
 bytes. It does not borrow the open Reader's cached document or shared worker.
 All owned PDF resources are released after extraction, including failures. The
-Node fixture path remains separate. Request validation accepts version-only drift
+Node fixture path remains separate. Opening a PDF makes Zotero save the attachment,
+and the next sync raises its item version although the file is unchanged.
+Request validation and every Research Workspace comparison therefore accept
+version-only drift through `matchesRequestContentFingerprint`, but
 only when both v1 fingerprints have valid numeric version, size and mtime fields,
 a known SQL dateModified, and identical size, mtime and dateModified. This does
-not change provider-binding or project-reuse comparisons. Metadata equality is
+not change provider-binding comparisons. Metadata equality is
 not byte equality: replacement bytes preserving those fields cannot be detected
 by this fingerprint. Previously failed citations are not automatically promoted.
 See [manual QA](./manual-qa.md#native-chat-regression-checks) for runtime coverage.
@@ -578,7 +581,8 @@ coalesced scan of active projects; notifier item IDs are not trusted as the
 source set. Stable library and attachment keys resolve each source, PDF
 version/mtime/size and annotation key/version/date metadata produce snapshots,
 and the first scan is baselined without false alerts. A member added after that
-baseline becomes an explicit `project-source-added` inbox event. PDF changes
+baseline becomes an explicit `project-source-added` inbox event. A changed
+attachment item version alone is not a PDF change. PDF changes
 and unavailable sources invalidate dependent artifacts in
 every project sharing the source, while annotation-only changes remain visible
 without invalidation because artifact lineage does not yet admit annotation

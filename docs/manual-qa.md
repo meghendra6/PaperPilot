@@ -896,6 +896,7 @@ and the same fail-closed outcome.
 - [ ] Confirm missing experiment, dataset, population, and replication coverage is described only as a gap in the current project snapshot
 - [ ] Confirm, reclassify with a reason, and dismiss with a reason; reopen Zotero and verify the append-only review history and deterministic rule result are both preserved
 - [ ] Replace an upstream artifact or change a paper's screening status and confirm the previous dashboard becomes stale without being deleted
+- [ ] With results saved in a project, open one of its PDFs in the reader, sync My Library, and run Check now; confirm the attachment's item version rose, no result became stale, and no "pdf content changed" entry appeared. Repeat for a PDF that was analyzed before its first sync. Then replace the PDF file and confirm the entry and the stale results do appear
 - [ ] Open Living Review and run Check now; confirm the first scan creates a baseline with no change alert and does not start PDF extraction, a CLI/model process, or a network request
 - [ ] After that baseline, add another paper to the project and confirm one `project-source-added` inbox event appears without fabricating a PDF or annotation change
 - [ ] Add, edit, and delete a Zotero annotation; confirm one metadata-only annotation change appears, can be marked reviewed or dismissed, and does not stale artifacts that have no annotation lineage
