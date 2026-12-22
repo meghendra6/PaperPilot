@@ -452,18 +452,24 @@ test("matchQuoteInPages returns the exact locally matched span text", () => {
 
 /** Text runs as PDF.js returns them: one run per printed line or symbol. */
 async function pagesFromRuns(
-  runs: Array<{ str: string; y: number; x?: number; width?: number }>,
+  runs: Array<{
+    str: string;
+    y: number;
+    x?: number;
+    width?: number;
+    height?: number;
+  }>,
 ) {
   return extractPdfTextPagesFromPdfDocument({
     numPages: 1,
     getPage: async () => ({
       getTextContent: async () => ({
-        items: runs.map(({ str, y, x = 72, width = 218 }) => ({
+        items: runs.map(({ str, y, x = 72, width = 218, height = 10 }) => ({
           str,
           dir: "ltr",
           width,
-          height: 10,
-          transform: [10, 0, 0, 10, x, y],
+          height,
+          transform: [height, 0, 0, height, x, y],
           fontName: "g_d0_f1",
           hasEOL: false,
         })),
@@ -525,6 +531,19 @@ test("evidence quotes keep hyphens that carry meaning at a line end", async () =
   // A lone dash away from the text before it is a table value.
   assert.equal(matches("Baseline score - Another baseline of"), true);
   assert.equal(matches("Baseline score Another baseline of"), false);
+});
+
+test("a raised charge sign inside a line is not a line-end hyphen", async () => {
+  const pages = await pagesFromRuns([
+    { str: "The electrolyte contained SO4", y: 500, width: 120 },
+    { str: "2-", y: 503.6, x: 192, width: 6, height: 7 },
+    { str: " ions at a high concentration.", y: 500, x: 198, width: 120 },
+  ]);
+  const matches = (quote: string) =>
+    Boolean(matchQuoteInPages(quote, pages, "evidence"));
+  const quote = "The electrolyte contained SO42- ions at a high concentration.";
+  assert.equal(matches(quote), true);
+  assert.equal(matches(quote.replace("42-", "42")), false);
 });
 
 test("a quote that crosses a line-end hyphen twice in the PDF stays ambiguous", async () => {

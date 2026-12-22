@@ -153,7 +153,11 @@ function tableText(rows: unknown[], continued: TableHeading | undefined) {
   const grid = rows.map(() => Array.from({ length: columns }, () => ""));
   for (const cell of cells) {
     // Long merged text is a note, and a cell across the whole table is a title.
-    const isLabel = cell.text.length <= 200;
+    // Copies of a label over a large area, as in a drawn diagram that was read
+    // as a table, would push real paragraphs out of the text limit.
+    const isLabel =
+      cell.text.length <= 200 &&
+      cell.text.length * cell.rowSpan * cell.columnSpan <= 2_000;
     const height = isLabel ? cell.rowSpan : 1;
     const width = isLabel && cell.columnSpan < columns ? cell.columnSpan : 1;
     for (let row = cell.row; row < cell.row + height; row += 1)

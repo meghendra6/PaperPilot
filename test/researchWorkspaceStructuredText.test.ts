@@ -225,6 +225,24 @@ test("citation contexts read a bibliography that the extractor stores as a list"
     ]),
     // The heading alone is not a reference; read the Markdown instead.
     structuredPaper([...body, heading(5, 9, "References")], markdown),
+    // A checklist after the references keeps their section path.
+    structuredPaper([
+      ...body,
+      heading(5, 9, "References"),
+      list(
+        9,
+        references.map((entry) => item(9, entry)),
+        6,
+      ),
+      list(
+        10,
+        [
+          item(10, "1. Do the claims reflect the contributions of the paper?"),
+          item(10, "2. Did you describe the limitations of your work?"),
+        ],
+        7,
+      ),
+    ]),
   ]) {
     const result = extractResearchWorkspaceCitationContexts({
       papers: [paper],
@@ -241,4 +259,27 @@ test("citation contexts read a bibliography that the extractor stores as a list"
       ],
     );
   }
+});
+
+test("labels that cover a large area of a table do not fill the text limit", () => {
+  const label = "Encoder block with multi-head attention and normalisation";
+  const text = modelText(
+    structuredPaper([
+      table(
+        1,
+        3,
+        40,
+        Array.from({ length: 40 }, (_, row) =>
+          Array.from({ length: 21 }, (_, column) =>
+            row % 20 || column % 20
+              ? undefined
+              : { text: label, rows: 19, columns: 19 },
+          ),
+        ),
+      ),
+      paragraph(4, "The body text of the paper.", 2),
+    ]),
+  );
+  assert.equal(text.split(label).length - 1, 4);
+  assert.match(text, /The body text of the paper\./);
 });

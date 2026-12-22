@@ -774,6 +774,14 @@ function endsWithLineEndHyphen(spans: PDFTextSpan[], spanIndex: number) {
   const next = spans[spanIndex + 1];
   if (!next || !TRAILING_HYPHEN.test(span.text)) return false;
   const height = span.rect[3] - span.rect[1];
+  // Text that goes on to the right at an overlapping height is the same line.
+  // The hyphen is then a raised charge sign or similar.
+  if (
+    next.rect[0] >= span.rect[2] - 1 &&
+    next.rect[1] < span.rect[3] &&
+    next.rect[3] > span.rect[1]
+  )
+    return false;
   if (
     !/^\s*\p{L}/u.test(next.text) ||
     Math.abs(next.rect[1] - span.rect[1]) <= height / 2
