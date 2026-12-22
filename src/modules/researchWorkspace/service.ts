@@ -1,4 +1,5 @@
 import type { StructuredOutputSchema } from "../ai/structuredOutput";
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 import type { CitationContextExtractionResult } from "./citationContextExtraction";
 import * as engine_3 from "./core/citationStance/engine";
 import * as parser_7 from "./core/citationStance/parser";
@@ -43,6 +44,7 @@ import { stableHash } from "./identity";
 import {
   buildCrossPaperMasterySourceSnapshot,
   isCrossPaperMasterySubmissionReplay,
+  sameCrossPaperMasterySources,
 } from "./masteryPersistence";
 import { researchWorkspaceOutputSchemaForPurpose } from "./outputSchemas";
 import type { ResearchWorkspacePaper } from "./paperSource";
@@ -169,8 +171,10 @@ class ResearchWorkspaceService {
       const previous = state.papers[paper.paperKey];
       const sourceChanged = Boolean(
         contentFingerprintValue(previous?.contentFingerprint) &&
-          contentFingerprintValue(previous.contentFingerprint) !==
+          !matchesRequestContentFingerprint(
             contentFingerprintValue(paper.contentFingerprint),
+            contentFingerprintValue(previous.contentFingerprint),
+          ),
       );
       state.papers[paper.paperKey] = {
         sourceID: paper.sourceID,
@@ -582,17 +586,8 @@ class ResearchWorkspaceService {
     const snapshot = buildCrossPaperMasterySourceSnapshot(papers);
     let session = priorSession;
     if (session) {
-      const previous = [...(session.sourceSnapshot ?? [])].sort((left, right) =>
-        String(left.sourceID).localeCompare(String(right.sourceID)),
-      );
-      const matches =
-        previous.length === snapshot.length &&
-        snapshot.every(
-          (entry, index) =>
-            previous[index]?.sourceID === entry.sourceID &&
-            previous[index]?.contentFingerprint === entry.contentFingerprint,
-        );
-      if (!matches) session = undefined;
+      if (!sameCrossPaperMasterySources(session.sourceSnapshot ?? [], snapshot))
+        session = undefined;
     }
     const concept = session?.concepts?.[0] ?? {
       id: id("cross-concept"),

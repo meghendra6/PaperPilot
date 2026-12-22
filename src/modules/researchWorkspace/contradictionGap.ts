@@ -10,6 +10,7 @@ import type {
 import type { ResearchWorkspaceProjectDetails } from "./projectController";
 import { researchWorkspaceArtifactPayloadFingerprint } from "./artifactFingerprint";
 import { stableHash } from "./identity";
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 
 export { researchWorkspaceArtifactPayloadFingerprint };
 
@@ -278,7 +279,12 @@ function artifactAdmissionReason(
     if (source.availability !== "ready") {
       return `source-${source.availability}`;
     }
-    if (input.contentFingerprint !== sourceFingerprint(source)) {
+    if (
+      !matchesRequestContentFingerprint(
+        sourceFingerprint(source),
+        input.contentFingerprint,
+      )
+    ) {
       return "source-fingerprint-mismatch";
     }
   }

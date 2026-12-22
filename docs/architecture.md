@@ -497,7 +497,14 @@ cancellation, timeout, and workspace-cleanup contracts. Paper loading reuses
 Zotero attachment-text fallback. When a child attachment row is selected,
 extraction is bound to that exact attachment rather than the parent item's first
 PDF. A canonical `zotero:<libraryID>:<itemKey>:<attachmentKey>` source ID
-prevents personal- and group-library collisions. The extraction cache is keyed
+prevents personal- and group-library collisions.
+`paperSource.ts` turns the extractor JSON into chunks for paper search, citation
+contexts and multi-paper runs. It reads list entries from `list items` and
+renders the `rows` and `cells` of a table as table text. Merged cells are
+repeated, and each part of a long table starts with the heading rows, so a value
+keeps its row and column labels. A changed chunk text changes the context
+projection fingerprint, so an incremental run analyzes that paper again. The
+extraction cache is keyed
 by that source ID plus an attachment version/mtime/size fingerprint; a changed
 fingerprint marks persisted paper outputs stale without deleting them. There is
 no second manifest, bootstrap, provider configuration, subprocess adapter, or
@@ -508,7 +515,11 @@ is persisted, `researchWorkspace/evidenceVerification.ts` resolves only its
 admitted library-scoped source and reuses the auto-highlight PDF matcher for an
 exact local quote match. Evidence matching uses Unicode NFC and ignores spacing
 and soft hyphens. It preserves punctuation, inequality signs, exponents and
-unit case, including symbols extracted as individual PDF spans. The verifier
+unit case, including symbols extracted as individual PDF spans. When the
+literal text has no match, a second pass lets the quote omit a hyphen or em dash
+that ends a printed line, follows a letter or digit and precedes a letter,
+because the text extractors delete it. The stored quote is joined the way the
+candidate reads. A sign before a digit is never optional. The verifier
 marker is `paperpilot-evidence-v3`. Earlier results remain in history, but
 older partial rows cannot supply a new checkpoint and contradiction dashboards
 require inputs verified by the current generation. Page geometry comes from
@@ -525,10 +536,13 @@ In Zotero, local quote extraction imports the native PDF.js resource through a
 chrome Window and creates a dedicated worker and document from the exact file
 bytes. It does not borrow the open Reader's cached document or shared worker.
 All owned PDF resources are released after extraction, including failures. The
-Node fixture path remains separate. Request validation accepts version-only drift
+Node fixture path remains separate. Opening a PDF makes Zotero save the attachment,
+and the next sync raises its item version although the file is unchanged.
+Request validation and every Research Workspace comparison therefore accept
+version-only drift through `matchesRequestContentFingerprint`, but
 only when both v1 fingerprints have valid numeric version, size and mtime fields,
 a known SQL dateModified, and identical size, mtime and dateModified. This does
-not change provider-binding or project-reuse comparisons. Metadata equality is
+not change provider-binding comparisons. Metadata equality is
 not byte equality: replacement bytes preserving those fields cannot be detected
 by this fingerprint. Previously failed citations are not automatically promoted.
 See [manual QA](./manual-qa.md#native-chat-regression-checks) for runtime coverage.
@@ -587,7 +601,8 @@ coalesced scan of active projects; notifier item IDs are not trusted as the
 source set. Stable library and attachment keys resolve each source, PDF
 version/mtime/size and annotation key/version/date metadata produce snapshots,
 and the first scan is baselined without false alerts. A member added after that
-baseline becomes an explicit `project-source-added` inbox event. PDF changes
+baseline becomes an explicit `project-source-added` inbox event. A changed
+attachment item version alone is not a PDF change. PDF changes
 and unavailable sources invalidate dependent artifacts in
 every project sharing the source, while annotation-only changes remain visible
 without invalidation because artifact lineage does not yet admit annotation

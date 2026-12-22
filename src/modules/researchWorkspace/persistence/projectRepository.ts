@@ -8,6 +8,7 @@ import {
 } from "../operationInputs";
 import type { MasterySession } from "../core/comprehensionCheck/v2/types";
 import { stableHash } from "../identity";
+import { matchesRequestContentFingerprint } from "../../context/requestContext";
 import {
   assertResearchWorkspaceID,
   assertResearchWorkspaceMember,
@@ -1764,7 +1765,11 @@ export class ResearchWorkspaceProjectRepository {
           (entry) => entry.sourceID === params.sourceID,
         );
         return Boolean(
-          input && input.contentFingerprint !== params.contentFingerprint,
+          input &&
+            !matchesRequestContentFingerprint(
+              params.contentFingerprint,
+              input.contentFingerprint,
+            ),
         );
       },
     });

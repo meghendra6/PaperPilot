@@ -174,6 +174,30 @@ function chooseChunks(
   };
 }
 
+/**
+ * The content fingerprint contains Zotero's sync version, so compare a saved
+ * projection under the content fingerprint it was saved with.
+ */
+export function contextProjectionFingerprint(
+  operation: string,
+  projection: Pick<
+    ResearchWorkspaceContextProjection,
+    "sourceID" | "includedChunkIDs" | "includedText"
+  >,
+  contentFingerprint: string,
+) {
+  return stableFingerprint(
+    [
+      RESEARCH_WORKSPACE_CONTEXT_PLANNER_VERSION,
+      operation,
+      projection.sourceID,
+      contentFingerprint,
+      projection.includedChunkIDs.join("\n"),
+      projection.includedText,
+    ].join("\u0000"),
+  );
+}
+
 export function planResearchWorkspaceContext(params: {
   papers: readonly ResearchWorkspacePaper[];
   operation: string;
@@ -276,15 +300,10 @@ export function planResearchWorkspaceContext(params: {
         chosen.availableCharacters > 0
           ? chosen.includedSourceCharacters / chosen.availableCharacters
           : 0,
-      fingerprint: stableFingerprint(
-        [
-          RESEARCH_WORKSPACE_CONTEXT_PLANNER_VERSION,
-          params.operation,
-          paper.sourceID,
-          paper.contentFingerprint.value,
-          chosen.includedChunkIDs.join("\n"),
-          chosen.includedText,
-        ].join("\u0000"),
+      fingerprint: contextProjectionFingerprint(
+        params.operation,
+        { sourceID: paper.sourceID, ...chosen },
+        paper.contentFingerprint.value,
       ),
       insufficient:
         chosen.includedCharacters < Math.min(base, chosen.availableCharacters),

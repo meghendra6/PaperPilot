@@ -8,6 +8,7 @@ import {
   type ProjectOperationAdmission,
 } from "./operationInputs";
 import type { ExecutionSettings } from "../ai/executionSettings";
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 import { researchWorkspaceArtifactPayloadFingerprint } from "./artifactFingerprint";
 import { stableHash } from "./identity";
 import type { ResearchWorkspacePaper } from "./paperSource";
@@ -122,6 +123,10 @@ export interface RunResearchWorkspaceIncrementalOperation<
   reusableUnit: (payload: TPayload, unit: TUnit) => TUnitResult | undefined;
   validateReusableUnit?: (unit: TUnit, result: TUnitResult) => boolean;
   contextProjectionFingerprints?: ReadonlyMap<string, string>;
+  /** This run's projection, fingerprinted for an earlier result's lineage. */
+  projectionFingerprintFor?: (
+    input: ResearchWorkspaceArtifactLineage["inputs"][number],
+  ) => string | undefined;
   signal?: AbortSignal;
   onStatus?: (status: string) => void;
   sourcesPrepared?: boolean;
@@ -211,8 +216,10 @@ export class ResearchWorkspaceOperationCoordinator {
         ) ||
         !current ||
         current.source.availability !== "ready" ||
-        current.source.contentFingerprint?.value !==
-          paper.contentFingerprint.value ||
+        !matchesRequestContentFingerprint(
+          current.source.contentFingerprint?.value ?? "",
+          paper.contentFingerprint.value,
+        ) ||
         current.source.identity.libraryID !== paper.libraryID ||
         current.source.identity.itemKey !== paper.itemKey ||
         current.source.identity.attachmentKey !== paper.attachmentKey
@@ -273,7 +280,10 @@ export class ResearchWorkspaceOperationCoordinator {
         current.source.contentFingerprint?.value ??
         "source-content-unavailable";
       if (
-        currentFingerprint !== expectedFingerprint ||
+        !matchesRequestContentFingerprint(
+          currentFingerprint,
+          expectedFingerprint,
+        ) ||
         current.source.availability !== source.availability ||
         current.source.identity.libraryID !== source.identity.libraryID ||
         current.source.identity.itemKey !== source.identity.itemKey ||
@@ -320,8 +330,10 @@ export class ResearchWorkspaceOperationCoordinator {
           );
           return (
             !source ||
-            lineageInput.contentFingerprint !==
-              (source.contentFingerprint?.value ?? "source-content-unavailable")
+            !matchesRequestContentFingerprint(
+              source.contentFingerprint?.value ?? "source-content-unavailable",
+              lineageInput.contentFingerprint,
+            )
           );
         })
       ) {
@@ -842,8 +854,11 @@ export class ResearchWorkspaceOperationCoordinator {
           );
           if (
             !currentPaper ||
-            previousInput?.contentFingerprint !==
-              currentPaper.contentFingerprint.value ||
+            !previousInput ||
+            !matchesRequestContentFingerprint(
+              currentPaper.contentFingerprint.value,
+              previousInput.contentFingerprint,
+            ) ||
             (params.executionSettings &&
               (previous.lineage.providerMode !==
                 params.executionSettings.mode ||
@@ -853,7 +868,8 @@ export class ResearchWorkspaceOperationCoordinator {
                 previous.lineage.responseLanguage !==
                   params.executionSettings.responseLanguage)) ||
             previousInput.contextProjectionFingerprint !==
-              (params.contextProjectionFingerprints?.get(unit.sourceID) ??
+              (params.projectionFingerprintFor?.(previousInput) ??
+                params.contextProjectionFingerprints?.get(unit.sourceID) ??
                 fingerprint(currentPaper.context))
           ) {
             continue;

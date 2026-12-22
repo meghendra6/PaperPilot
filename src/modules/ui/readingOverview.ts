@@ -1,5 +1,8 @@
 import type { RequestContextSnapshot } from "../context/requestContext";
-import { assertRequestContextCurrent } from "../context/requestContext";
+import {
+  assertRequestContextCurrent,
+  matchesRequestContentFingerprint,
+} from "../context/requestContext";
 import type { PaperArtifactCard } from "../paperArtifacts";
 import { buildPaperArtifactCardElement } from "./readerWorkbench";
 
@@ -96,7 +99,10 @@ export function createReadingOverview(params: {
         if (
           !force &&
           recent?.context.sourceID === context.sourceID &&
-          recent.context.contentFingerprint === context.contentFingerprint
+          matchesRequestContentFingerprint(
+            context.contentFingerprint,
+            recent.context.contentFingerprint,
+          )
         ) {
           bound = recent;
           recent.render = render;

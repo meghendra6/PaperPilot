@@ -137,6 +137,56 @@ test("citation activation rechecks current source and opens only its exact libra
   assert.deepEqual(opened, [2]);
 });
 
+test("a citation that crosses a hyphenated line end is verified, shown joined and opened", async () => {
+  const lines = [
+    "BERT stands for Bidirectional Encoder Repre-",
+    "sentations from Transformers.",
+  ];
+  const deps: ChatCitationDependencies = {
+    ...dependencies(),
+    extractPages: async () => [
+      {
+        pageIndex: 0,
+        pageLabel: "1",
+        spans: lines.map((text, index) => ({
+          pageIndex: 0,
+          pageLabel: "1",
+          text,
+          normalizedText: normalizeQuoteText(text),
+          rect: [72, 500 - index * 13, 290, 511 - index * 13],
+        })),
+      },
+    ],
+  };
+  const extracted =
+    "BERT stands for Bidirectional Encoder Representations from Transformers.";
+  const [citation] = await verifyChatCitations(
+    [{ id: "a", sourceID: snapshot.sourceID, quote: extracted }],
+    snapshot,
+    deps,
+  );
+  assert.equal(citation.status, "verified");
+  assert.equal(citation.quote, extracted);
+  assert.equal(describeCitationChip("0", citation).unavailable, false);
+
+  const opened: number[][][] = [];
+  await openChatCitation(citation, snapshot, {
+    ...deps,
+    navigation: {
+      getByLibraryAndKey: () => ({ id: 2, libraryID: 1, key: "PDF" }),
+      openReader: (_id, options) => {
+        opened.push(options.position.rects);
+      },
+    },
+  });
+  assert.deepEqual(opened, [
+    [
+      [72, 500, 290, 511],
+      [72, 487, 290, 498],
+    ],
+  ]);
+});
+
 test("verification preserves scientific notation, standalone operators, and the page found locally", async () => {
   const parts = [
     "The prespecified primary analysis yielded p",

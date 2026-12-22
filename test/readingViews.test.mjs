@@ -175,13 +175,18 @@ test("overview only accepts the brief bound to its current PDF, even during a pe
 });
 test("same-PDF overview is re-openable in place without firing another provider request", async (t) => {
   const { mount, input } = ui(t);
+  // Reading the PDF and syncing Zotero raises only its item version.
   let runs = 0,
+    version = 100,
     done;
   const overview = createReadingOverview({
     mount,
     input,
     itemID: 9,
-    getContext: async () => context,
+    getContext: async () => ({
+      ...context,
+      contentFingerprint: `${version++}:1048576:1760000000000:2026-10-01 09:00:00`,
+    }),
     run: async (c, finish) => {
       runs++;
       done = finish;

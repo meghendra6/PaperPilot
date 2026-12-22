@@ -1,3 +1,4 @@
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 import type { ResearchWorkspacePaper } from "./paperSource";
 
 export interface CrossPaperMasterySourceSnapshotEntry {
@@ -132,15 +133,24 @@ export function crossPaperMasterySnapshotMatches(
 ) {
   if (session.projectID && session.projectID !== projectID) return false;
   const expected = buildCrossPaperMasterySourceSnapshot(papers);
-  const actual = [...session.sourceSnapshot].sort((left, right) =>
-    left.sourceID.localeCompare(right.sourceID),
-  );
+  return sameCrossPaperMasterySources(session.sourceSnapshot, expected);
+}
+
+export function sameCrossPaperMasterySources(
+  saved: readonly CrossPaperMasterySourceSnapshotEntry[],
+  current: readonly CrossPaperMasterySourceSnapshotEntry[],
+) {
   return (
-    actual.length === expected.length &&
-    expected.every(
-      (entry, index) =>
-        actual[index]?.sourceID === entry.sourceID &&
-        actual[index]?.contentFingerprint === entry.contentFingerprint,
+    saved.length === current.length &&
+    current.every((entry) =>
+      saved.some(
+        (previous) =>
+          previous.sourceID === entry.sourceID &&
+          matchesRequestContentFingerprint(
+            entry.contentFingerprint,
+            previous.contentFingerprint,
+          ),
+      ),
     )
   );
 }

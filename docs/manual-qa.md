@@ -872,6 +872,7 @@ and the same fail-closed outcome.
 - [ ] Attach two different PDFs to one Zotero parent item, select the second attachment row, and confirm Research Workspace extracts and cites only that exact PDF rather than the first attachment
 - [ ] Use equivalent item and attachment keys in a personal library and a group library; confirm their Research Workspace records remain distinct through reload
 - [ ] Replace or modify an indexed PDF, reopen Research Workspace, and confirm the changed fingerprint marks prior outputs stale while preserving them for review
+- [ ] With Java available, add a paper with a results table and a bulleted list to a project. Search the paper for a value that occurs only in the table and run **Evidence Matrix**; confirm the search hit shows the value with its row and column labels, and the matrix can use it
 - [ ] Run an evidence-producing action with one exact quote and one deliberately unmatched quote; confirm only the locally matched quote has a `Verified` Open in PDF button
 - [ ] Confirm a verified evidence button resolves only `libraryID + attachmentKey`, while the same attachment key in another library is never opened as a substitute
 - [ ] Remove or move the source PDF and reopen a historical result; confirm it is labelled `source-unavailable` and has no misleading navigation action
@@ -896,6 +897,7 @@ and the same fail-closed outcome.
 - [ ] Confirm missing experiment, dataset, population, and replication coverage is described only as a gap in the current project snapshot
 - [ ] Confirm, reclassify with a reason, and dismiss with a reason; reopen Zotero and verify the append-only review history and deterministic rule result are both preserved
 - [ ] Replace an upstream artifact or change a paper's screening status and confirm the previous dashboard becomes stale without being deleted
+- [ ] With results saved in a project, open one of its PDFs in the reader, sync My Library, and run Check now; confirm the attachment's item version rose, no result became stale, and no "pdf content changed" entry appeared. Repeat for a PDF that was analyzed before its first sync. Then replace the PDF file and confirm the entry and the stale results do appear
 - [ ] Open Living Review and run Check now; confirm the first scan creates a baseline with no change alert and does not start PDF extraction, a CLI/model process, or a network request
 - [ ] After that baseline, add another paper to the project and confirm one `project-source-added` inbox event appears without fabricating a PDF or annotation change
 - [ ] Add, edit, and delete a Zotero annotation; confirm one metadata-only annotation change appears, can be marked reviewed or dismissed, and does not stale artifacts that have no annotation lineage
@@ -1227,6 +1229,7 @@ Use disposable documents and a test library for these checks.
 
 - [ ] Ask each provider for an answer containing LaTeX commands and verify rendered equations and saved/reopened text. Supply an unrecoverable chat envelope through a disposable response fixture; confirm a failed turn with Retry guidance, no empty completed answer, and invalidated native resume state.
 - [ ] Match a new answer's exact quote and click its citation. Confirm the correct page opens and normal Reader navigation still works after extraction cleanup.
+- [ ] In a two-column paper, ask for a quote whose sentence contains a word hyphenated at a line end. Confirm the citation is matched, shows the word joined, and highlights both lines when opened.
 - [ ] Verify exact-file extraction with no PDF reader open and with a different PDF visible. Never use the live Reader's cached text as evidence for another file.
 - [ ] Save an older answer after version-only attachment drift with identical file size, mtime and dateModified. Changed or unavailable PDF metadata and rebound identities must still reject the snapshot.
 - [ ] Search wrapped Korean and long unbroken text in a narrow pane. Confirm result buttons grow, remain separated, scroll, and can be activated using the keyboard.

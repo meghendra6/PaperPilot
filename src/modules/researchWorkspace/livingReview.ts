@@ -9,6 +9,7 @@ import {
   type ResearchWorkspaceSourceAvailability,
 } from "./persistence/contracts";
 import { stableHash } from "./identity";
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 
 /**
  * The inbox is deliberately bounded so repeated local Zotero notifications
@@ -204,7 +205,10 @@ function transitionKinds(
   if (
     before.contentFingerprint &&
     after.contentFingerprint &&
-    before.contentFingerprint !== after.contentFingerprint
+    !matchesRequestContentFingerprint(
+      after.contentFingerprint,
+      before.contentFingerprint,
+    )
   ) {
     kinds.push("pdf-content-changed");
   }

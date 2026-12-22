@@ -1,4 +1,5 @@
 import { isPdfFileAttachment } from "../../utils/pdfAttachment";
+import { matchesRequestContentFingerprint } from "../context/requestContext";
 import { throwIfPDFReadAborted } from "../tools/pdfReadDeadline";
 import {
   paperWorkspaceContentCache,
@@ -35,7 +36,12 @@ export async function assertResearchWorkspacePaperCurrent(
   if (path && io?.exists && !(await io.exists(path)))
     throw new Error("The admitted PDF file is missing.");
   const fingerprint = await buildPaperContentFingerprint(attachment, path);
-  if (fingerprint.value !== paper.contentFingerprint.value)
+  if (
+    !matchesRequestContentFingerprint(
+      fingerprint.value,
+      paper.contentFingerprint.value,
+    )
+  )
     throw new Error("The admitted PDF content changed.");
 }
 
@@ -89,6 +95,119 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+// Paper search shows at most this many characters of a hit.
+const TABLE_CHUNK_CHARACTERS = 900;
+
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/** All text inside a table cell, which can hold paragraphs, lists or tables. */
+function nodeText(value: unknown): string {
+  const node = record(value);
+  if (!node) return "";
+  return [
+    typeof node.content === "string" ? node.content : "",
+    ...[node.kids, node["list items"], node.rows, node.cells]
+      .flatMap(list)
+      .map(nodeText),
+  ]
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+interface TableHeading {
+  text: string;
+  columns: number;
+}
+
+/**
+ * Renders extractor rows as table text. A merged cell is repeated in every row
+ * and column it covers, and a table that needs several chunks repeats its
+ * heading rows, so a value never loses its labels.
+ */
+function tableText(rows: unknown[], continued: TableHeading | undefined) {
+  const cells = rows.flatMap((row, rowIndex) =>
+    list(record(row)?.cells).map((value, position) => {
+      const cell = record(value) ?? {};
+      const count = (key: string, fallback: number) => {
+        const number = Number(cell[key]);
+        return Number.isInteger(number) && number > 0
+          ? Math.min(number, 1_000)
+          : fallback;
+      };
+      return {
+        text: nodeText(cell),
+        row: rowIndex,
+        column: count("column number", position + 1) - 1,
+        rowSpan: Math.min(count("row span", 1), rows.length - rowIndex),
+        columnSpan: count("column span", 1),
+      };
+    }),
+  );
+  if (!cells.some((cell) => cell.text)) return undefined;
+  const columns = Math.max(
+    ...cells.map((cell) => cell.column + cell.columnSpan),
+  );
+  const grid = rows.map(() => Array.from({ length: columns }, () => ""));
+  for (const cell of cells) {
+    // Long merged text is a note, and a cell across the whole table is a title.
+    const isLabel = cell.text.length <= 200;
+    const height = isLabel ? cell.rowSpan : 1;
+    const width = isLabel && cell.columnSpan < columns ? cell.columnSpan : 1;
+    for (let row = cell.row; row < cell.row + height; row += 1)
+      grid[row].fill(cell.text, cell.column, cell.column + width);
+  }
+  const line = (values: string[]) =>
+    columns === 1
+      ? values[0]
+      : `| ${values.map((value) => value.replace(/\|/g, "\\|")).join(" | ")} |`;
+
+  const first = cells.filter((cell) => cell.row === 0);
+  let headingRows =
+    columns === 1
+      ? 0
+      : Math.min(
+          rows.length,
+          3,
+          Math.max(
+            first.some((cell) => cell.columnSpan > 1) ? 2 : 1,
+            ...first.map((cell) => cell.rowSpan),
+          ),
+        );
+  let heading = grid.slice(0, headingRows).map(line);
+  if (headingRows)
+    heading.splice(1, 0, line(Array.from({ length: columns }, () => "---")));
+  // The next page of a long table often has no heading rows of its own.
+  if (
+    continued?.columns === columns &&
+    !continued.text.startsWith(line(grid[0]))
+  ) {
+    heading = [continued.text];
+    headingRows = 0;
+  }
+  const headingText = heading.join("\n");
+
+  const chunks: string[] = [];
+  let chunk = headingText;
+  let chunkRows = 0;
+  for (const values of grid.slice(headingRows)) {
+    if (!values.some(Boolean)) continue;
+    const text = line(values);
+    if (chunkRows && chunk.length + text.length > TABLE_CHUNK_CHARACTERS) {
+      chunks.push(chunk);
+      chunk =
+        headingText.length <= TABLE_CHUNK_CHARACTERS / 2 ? headingText : "";
+      chunkRows = 0;
+    }
+    chunk = chunk ? `${chunk}\n${text}` : text;
+    chunkRows += 1;
+  }
+  chunks.push(chunk);
+  return { chunks, heading: { text: headingText, columns } };
+}
+
 export function buildOpenDataLoaderHybridChunks(params: {
   paperKey: string;
   attachmentKey: string;
@@ -96,7 +215,47 @@ export function buildOpenDataLoaderHybridChunks(params: {
 }) {
   const chunks: ResearchWorkspaceStructuredChunk[] = [];
   const sectionPath: string[] = [];
+  const chunkIDs = new Set<string>();
+  const tableHeadings = new Map<unknown, TableHeading>();
   let ordinal = 0;
+
+  const add = (
+    node: Record<string, unknown>,
+    text: string,
+    elementType: string | undefined,
+  ) => {
+    const pageNumber = Number(node["page number"]);
+    const elementId =
+      typeof node.id === "string" || typeof node.id === "number"
+        ? String(node.id)
+        : undefined;
+    // The extractor numbers only top-level elements, not list items or the
+    // parts of a long table.
+    let id = `${params.paperKey}:${params.attachmentKey}:${elementId ? `element-${elementId}` : `part-${ordinal}`}`;
+    if (chunkIDs.has(id)) id = `${id}-${ordinal}`;
+    chunkIDs.add(id);
+    chunks.push({
+      id,
+      ...(sectionPath.length
+        ? {
+            title: sectionPath[sectionPath.length - 1],
+            sectionPath: [...sectionPath],
+          }
+        : {}),
+      text,
+      attachmentKey: params.attachmentKey,
+      ...(Number.isInteger(pageNumber) && pageNumber > 0
+        ? { pageIndex: pageNumber - 1 }
+        : {}),
+      metadata: {
+        paperKey: params.paperKey,
+        ...(elementId ? { elementId } : {}),
+        ...(elementType ? { elementType } : {}),
+        ...(node["bounding box"] ? { boundingBox: node["bounding box"] } : {}),
+      },
+    });
+    ordinal += 1;
+  };
 
   const visit = (value: unknown) => {
     if (Array.isArray(value)) {
@@ -116,36 +275,20 @@ export function buildOpenDataLoaderHybridChunks(params: {
       sectionPath.splice(index);
       sectionPath[index] = content;
     }
-    if (content) {
-      const pageNumber = Number(node["page number"]);
-      const elementId =
-        typeof node.id === "string" || typeof node.id === "number"
-          ? String(node.id)
-          : undefined;
-      chunks.push({
-        id: `${params.paperKey}:${params.attachmentKey}:element-${elementId || ordinal}`,
-        ...(sectionPath.length
-          ? {
-              title: sectionPath[sectionPath.length - 1],
-              sectionPath: [...sectionPath],
-            }
-          : {}),
-        text: content,
-        attachmentKey: params.attachmentKey,
-        ...(Number.isInteger(pageNumber) && pageNumber > 0
-          ? { pageIndex: pageNumber - 1 }
-          : {}),
-        metadata: {
-          paperKey: params.paperKey,
-          ...(elementId ? { elementId } : {}),
-          ...(elementType ? { elementType } : {}),
-          ...(node["bounding box"]
-            ? { boundingBox: node["bounding box"] }
-            : {}),
-        },
-      });
-      ordinal += 1;
+    if (content) add(node, content, elementType);
+    // OpenDataLoader stores list entries and table rows outside `kids`.
+    if (Array.isArray(node.rows)) {
+      const table = tableText(
+        node.rows,
+        tableHeadings.get(node["previous table id"]),
+      );
+      if (table) {
+        if (node.id !== undefined) tableHeadings.set(node.id, table.heading);
+        for (const text of table.chunks) add(node, text, elementType);
+      }
+      return;
     }
+    if (Array.isArray(node["list items"])) visit(node["list items"]);
     if (Array.isArray(node.kids)) visit(node.kids);
   };
 
