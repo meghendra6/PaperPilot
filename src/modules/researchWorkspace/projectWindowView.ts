@@ -45,9 +45,11 @@ import {
   generations,
   isCurrent,
   labeledField,
+  lastingMessage,
   loadSelectionPapers,
   logProjectError,
   releaseOperations,
+  releaseTypedText,
   selectionWithPapers,
   setMessage,
   surfaceSelections,
@@ -140,6 +142,8 @@ function restoreSavedDraft(
   if (!text.value.trim()) {
     text.value = draft.text;
     name.value = draft.name ?? "";
+    // The next redraw keeps these fields only when they count as unsaved.
+    text.dataset.dirty = name.dataset.dirty = "true";
   }
   const title = draft.name ? `the draft “${draft.name}”` : "a draft";
   if (text.value !== draft.text)
@@ -147,6 +151,68 @@ function restoreSavedDraft(
   if (draft.truncated)
     return `This checklist was built with ${title}, and only the first ${draft.text.length.toLocaleString("en-US")} of ${draft.sourceCharacters.toLocaleString("en-US")} characters were saved. They are in the draft field. Import the full draft again or keep them, then choose ${buttonLabel}.`;
   return undefined;
+}
+
+/**
+ * Reads the papers of a saved result for a rerun. A paper that cannot be read
+ * stops the rerun, because a run without it replaces the result of another
+ * set of papers. A paper that the reader excluded since then is left out.
+ * Returns undefined when the reader keeps the current result of the rest.
+ */
+async function rerunSources(
+  root: HTMLElement,
+  projectID: string,
+  artifact: ResearchWorkspaceArtifact,
+  plan: Extract<ResearchWorkspaceArtifactRerunPlan, { kind: "operation" }>,
+) {
+  const refusal = `“${artifact.title}” was not run again, and nothing was replaced.`;
+  // The page can be older than a decision made in another window.
+  const { members, sources, artifacts } =
+    await loadResearchWorkspaceProject(projectID);
+  const excludedIDs = new Set(
+    members
+      .filter(isResearchWorkspaceMemberExcluded)
+      .map((member) => member.sourceID),
+  );
+  const included = plan.sourceIDs.filter(
+    (sourceID) => !excludedIDs.has(sourceID),
+  );
+  const excluded = plan.sourceIDs
+    .filter((sourceID) => excludedIDs.has(sourceID))
+    .map(
+      (sourceID) =>
+        sources.find((source) => source.sourceID === sourceID)?.title ??
+        sourceID,
+    );
+  if (included.length < plan.minSources)
+    throw new Error(
+      `${refusal} It needs ${papersLabel(plan.minSources)}.${excluded.length ? ` You excluded ${excluded.join(", ")}. Change that on the Papers tab first.` : ""}`,
+    );
+  if (excluded.length) {
+    const current = artifacts.some(
+      (entry) =>
+        entry.status === "complete" &&
+        entry.lineage.operation === artifact.lineage.operation &&
+        entry.sourceIDs.length === included.length &&
+        included.every((sourceID) => entry.sourceIDs.includes(sourceID)),
+    );
+    if (
+      current &&
+      !root.ownerDocument.defaultView?.confirm(
+        `You excluded ${excluded.join(", ")}, so “${artifact.title}” runs with ${papersLabel(included.length)}. The project has a current result for ${included.length === 1 ? "that paper" : "those papers"}, and this run replaces it. Continue?`,
+      )
+    ) {
+      setMessage(root, refusal);
+      return undefined;
+    }
+  }
+  const loaded = await loadResearchWorkspaceProjectPapers(projectID, included);
+  const missing = included.length - loaded.papers.length;
+  if (missing)
+    throw new Error(
+      `${refusal} ${missing === 1 ? "A paper" : papersLabel(missing)} could not be read${loaded.skipped.length ? `: ${loaded.skipped.join("; ").replace(/\.$/, "")}` : ""}. Check the PDF in Zotero and try again${loaded.papers.length < plan.minSources ? "" : ", or exclude the paper on the Papers tab to run without it"}.`,
+    );
+  return { loaded, excluded };
 }
 
 function archiveNotice(
@@ -194,9 +260,10 @@ function renderProjectHeader(
 ) {
   const header = element(doc, "div", "pprw-project-header");
   const toolbar = element(doc, "div", "pprw-project-toolbar");
-  const back = button(doc, "← All projects", () =>
-    renderResearchWorkspaceProjectSurface(root, { capturedPapers }),
-  );
+  const back = button(doc, "← All projects", async () => {
+    if (releaseTypedText(root, "Opening all projects"))
+      await renderResearchWorkspaceProjectSurface(root, { capturedPapers });
+  });
   back.setAttribute("aria-label", "All projects");
   const title = element(doc, "h2", "", details.project.name);
   title.title = details.project.name;
@@ -560,7 +627,10 @@ async function renderProject(
       throw new Error(
         "No readable non-excluded PDF is available in this scope.",
       );
-    if (!releaseOperations(root, "Preparing a new analysis scope"))
+    if (
+      !releaseTypedText(root, "Opening the analysis tools again") ||
+      !releaseOperations(root, "Preparing a new analysis scope")
+    )
       return false;
     selectProjectTab(root, "analyze");
     activeOperationRoots.set(root, operations);
@@ -626,13 +696,9 @@ async function renderProject(
         "Finish or cancel the active project analysis before rerunning an artifact.",
       );
     setMessage(root, `Preparing the sources of “${artifact.title}”…`);
-    const loaded = await loadResearchWorkspaceProjectPapers(projectID, [
-      ...plan.sourceIDs,
-    ]);
-    if (loaded.papers.length < plan.minSources)
-      throw new Error(
-        `Rerunning “${artifact.title}” needs ${plan.minSources} readable source${plan.minSources === 1 ? "" : "s"}; ${loaded.papers.length} loaded.${loaded.skipped.length ? ` Omitted: ${loaded.skipped.join("; ")}` : ""}`,
-      );
+    const sources = await rerunSources(root, projectID, artifact, plan);
+    if (!sources) return;
+    const { loaded, excluded } = sources;
     if (
       !(await activate(
         loaded.papers,
@@ -649,7 +715,7 @@ async function renderProject(
     setMessage(
       root,
       started
-        ? `Rerunning “${artifact.title}” with ${loaded.papers.length} source${loaded.papers.length === 1 ? "" : "s"}.${plan.note ? ` ${plan.note}` : ""}`
+        ? `Rerunning “${artifact.title}” with ${loaded.papers.length} source${loaded.papers.length === 1 ? "" : "s"}.${excluded.length ? ` Left out, because you excluded ${excluded.length === 1 ? "it" : "them"}: ${excluded.join(", ")}. The earlier result is kept.` : ""}${plan.note ? ` ${plan.note}` : ""}`
         : `Sources are ready. Choose ${plan.buttonLabel} in the analysis panel.`,
       started ? "info" : "warning",
     );
@@ -679,13 +745,13 @@ async function renderProject(
           !isResearchWorkspaceMemberExcluded(member),
       ),
     );
-    await activate(papers, SELECTION_SCOPE_LABEL);
+    const opened = await activate(papers, SELECTION_SCOPE_LABEL);
     // New members change the revisions and the member lists. The
     // re-render keeps the analysis area for the same project.
     await refreshResearchWorkspaceProject(root);
     setMessage(
       root,
-      `${addedPapersMessage("Added", loaded.papers.length, loaded.unread)} The analysis tools below use them.`,
+      `${addedPapersMessage("Added", loaded.papers.length, loaded.unread)} The analysis tools ${opened ? "below use them" : "still use the earlier papers"}.`,
       loaded.unread ? "warning" : "success",
     );
   };
@@ -797,6 +863,8 @@ async function renderProject(
   }
   analyze.insertBefore(scope.section, analyze.firstChild);
   if (operations.parentElement !== analyze) analyze.append(operations);
+  const lasting = options.keepMessage ? lastingMessage(root) : undefined;
+  if (lasting) message.replaceWith(lasting.cloneNode(true));
   for (const child of Array.from(root.children)) {
     if (child !== analyze) child.remove();
   }
@@ -1076,7 +1144,10 @@ export function getResearchWorkspaceSurfaceProject(
     : undefined;
 }
 
-/** Re-renders the open project in place, keeping the analysis area. */
+/**
+ * Re-renders the open project in place, keeping the analysis area and what
+ * the status line still has to say.
+ */
 export async function refreshResearchWorkspaceProject(root: HTMLElement) {
   const context = projectContexts.get(root);
   if (!context) return;
@@ -1085,6 +1156,7 @@ export async function refreshResearchWorkspaceProject(root: HTMLElement) {
     context.projectID,
     context.capturedPapers,
     generations.get(root) ?? Symbol("project-refresh"),
+    { keepMessage: true },
   );
 }
 

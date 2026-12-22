@@ -173,6 +173,7 @@ import {
   addResearchWorkspaceComparisonQuestion,
   addResearchWorkspaceCandidate,
 } from "./researchWorkspace/facade";
+import { isResearchWorkspaceOwnerActive } from "./researchWorkspace/projectRunAdmission";
 import { createCriticalReadLocalizer } from "./criticalRead/localization";
 import { parseCriticalReadOutput } from "./criticalRead/parser";
 import {
@@ -3225,7 +3226,7 @@ export function registerPaperPilotPaneSection() {
                 fields: [select, question],
                 confirmLabel: "Add question",
                 onConfirm: async () => {
-                  await addResearchWorkspaceComparisonQuestion({
+                  return sendComparisonQuestionToProject({
                     projectID: select.value,
                     question: question.value,
                     provenance: {
@@ -3236,7 +3237,6 @@ export function registerPaperPilotPaneSection() {
                         message.request?.requestContext?.sourceID,
                     },
                   });
-                  return "Question added to the project.";
                 },
               });
             },
@@ -6662,6 +6662,22 @@ async function runPaperCompareRequest(params: {
       },
     },
   );
+}
+
+/**
+ * Returns the line for the panel. A running analysis of the project read the
+ * earlier questions, so its result is rejected when it ends.
+ */
+export async function sendComparisonQuestionToProject(
+  params: Parameters<typeof addResearchWorkspaceComparisonQuestion>[0],
+) {
+  await addResearchWorkspaceComparisonQuestion(params);
+  return isResearchWorkspaceOwnerActive({
+    kind: "project",
+    projectID: params.projectID,
+  })
+    ? "Question added to the project. The analysis that is running there uses the earlier questions and will not complete. Run it again."
+    : "Question added to the project.";
 }
 
 export async function handleUserInput(

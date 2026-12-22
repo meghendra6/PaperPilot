@@ -1066,6 +1066,8 @@ These need real Zotero. Run them in Zotero 7 and 10 where the item says so.
 - [ ] Corrupt `change-inbox.json` for a project; confirm the project still opens and only Living Review shows a warning
 - [ ] Save reading progress, then record a screening decision without reopening the project; confirm the decision saves
 - [ ] Start **Extract claims**, then record a decision for another paper and save the screening protocol on **Papers**; both save, and the protocol save says that the running analysis will not complete. Cancel a run and record another decision without reopening the project
+- [ ] During a run, choose **Exclude** without a reason and press **Record decision**, open **Screening protocol** and one saved result, and leave the text cursor in the middle of a screening reason. Cancel the run. The refusal stays in the status line, the sections stay open, and the cursor does not move
+- [ ] Exclude paper C, build **Contradictions & Evidence Gaps** for A and B, and start **Relationship Graph** for them. Include C, confirm a comparison, or link a candidate PDF during the run; each says that the analysis may not complete. Send a comparison question from chat during another run; the chat panel says that the analysis will not complete
 - [ ] Add the same paper concurrently from two project surfaces, then save its reading progress and understanding before the second add retries; confirm both reading fields survive the retry
 - [ ] Save an active Mastery session with a future concept review date, then reopen the project home after that date without saving another analysis; confirm the review count updates and repeated grades for one paper count only once
 - [ ] Run Evidence Matrix while the first paper chats in the reader; confirm the other rows still run and the progress line names each paper
@@ -1123,10 +1125,19 @@ narrow width.
   question, replace one source PDF, and type another question into the box.
   **Rerun** from **Results** names and answers the saved question, the new
   result shows it, and the typed text stays in the box.
+- Make a synthesis of three papers stale and move one of its PDFs away. **Rerun**
+  names that paper, starts nothing, and replaces nothing. Exclude the paper on
+  **Papers** and choose **Rerun** again: it runs with the other two and names the
+  paper it left out. When a current result of those two papers exists, it asks
+  before it replaces that result.
+- Type a cross-paper answer and a stance correction reason, then choose
+  **Rerun**, **Open analysis tools**, and **← All projects**. Each asks before
+  it discards the text, and **Cancel** keeps the text.
 - Build a Citation & Reference Health checklist with an imported draft, make it
   stale, reopen the project, and choose **Rerun**. The new checklist names the
   same draft. With a draft longer than 16,000 characters, the status line asks
-  to import it again instead.
+  to import it again instead. Run an analysis before you choose Build: the
+  restored part, or a draft imported from a file, is still in its field.
 - In a multi-paper analysis, change **Paper for single-paper tools**; the
   single-paper section and search name the chosen paper. The chooser is
   disabled while a tool runs.

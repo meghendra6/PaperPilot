@@ -1,6 +1,7 @@
 /**
- * Keeps unsaved panel choices and keyboard focus across a project rebuild.
- * Controls are matched by a stable key, never by position alone.
+ * Keeps unsaved panel choices, open sections, and keyboard focus across a
+ * project rebuild. Controls are matched by a stable key, never by position
+ * alone.
  */
 const dirtyTrackedRoots = new WeakSet<HTMLElement>();
 
@@ -60,7 +61,9 @@ function keyedControls(root: HTMLElement, operations: HTMLElement) {
         : node.textContent?.trim()) ||
       "";
     if (!label) continue;
+    // Saved results repeat the same labels, so each one is its own scope.
     const heading =
+      node.closest<HTMLElement>("[data-restore-scope]")?.dataset.restoreScope ??
       node.closest("section")?.querySelector("h3, h2")?.textContent?.trim() ??
       "";
     const key = `${heading}|${node.tagName}|${label}`;
@@ -78,11 +81,25 @@ export function captureSurfaceState(
   const active = root.ownerDocument.activeElement;
   const controls = keyedControls(root, operations);
   const focused = controls.find((entry) => entry.node === active);
+  const field = focused?.node as HTMLInputElement | undefined;
   return {
-    focused: focused && { key: focused.key, index: focused.index },
+    focused: focused && {
+      key: focused.key,
+      index: focused.index,
+      // Null for a control without a text cursor, such as a checkbox.
+      selectionStart: field?.selectionStart ?? null,
+      selectionEnd: field?.selectionEnd ?? null,
+    },
     focusWasInPanels: Boolean(
       active && root.contains(active) && !operations.contains(active),
     ),
+    sections: controls
+      .filter((entry) => entry.node.tagName === "SUMMARY")
+      .map((entry) => ({
+        key: entry.key,
+        index: entry.index,
+        open: (entry.node.parentElement as HTMLDetailsElement).open,
+      })),
     dirty: controls
       .filter(
         (entry) =>
@@ -113,6 +130,11 @@ export function restoreSurfaceState(
   const controls = keyedControls(root, operations);
   const find = (key: string, index: number) =>
     controls.find((entry) => entry.key === key && entry.index === index)?.node;
+  for (const section of state.sections) {
+    const summary = find(section.key, section.index);
+    if (summary)
+      (summary.parentElement as HTMLDetailsElement).open = section.open;
+  }
   // Values are restored without events, so no change handler (such as an
   // autosave) runs for a choice the reader has not confirmed. A value equal
   // to the fresh render was saved; it stays clean so it neither holds the
@@ -153,12 +175,18 @@ export function restoreSurfaceState(
   if (!state.focusWasInPanels) return;
   const target = state.focused
     ? (find(state.focused.key, state.focused.index) as
-        | HTMLButtonElement
+        | HTMLInputElement
         | undefined)
     : undefined;
   if (target && !target.disabled) {
     openEnclosingDetails(target);
     target.focus();
+    // Focus alone puts the cursor at the end of restored text.
+    if (state.focused && state.focused.selectionStart !== null)
+      target.setSelectionRange(
+        state.focused.selectionStart,
+        state.focused.selectionEnd,
+      );
     return;
   }
   // The control is gone (a row was resolved), so focus the status line.

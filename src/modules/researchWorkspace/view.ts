@@ -848,6 +848,7 @@ export async function renderResearchWorkspaceView(
     "No cross-paper question yet.",
   );
   const crossAnswer = textarea(doc, "Cross-paper answer", 5);
+  crossAnswer.dataset.typedText = "your cross-paper answer";
   const crossConfidence = element(doc, "input", "pprw-range");
   crossConfidence.type = "range";
   crossConfidence.min = "0";
@@ -875,6 +876,9 @@ export async function renderResearchWorkspaceView(
     options.projectQuestion ??
     "";
   synthesisQuestion.dataset.prefilled = options.projectQuestion ?? "";
+  // Text kept from the earlier render is still unsaved.
+  if (synthesisQuestion.value !== synthesisQuestion.dataset.prefilled)
+    synthesisQuestion.dataset.dirty = "true";
   const runMulti = (
     operation: ResearchWorkspaceMultiOperation,
     label: string,
@@ -1092,6 +1096,7 @@ export async function renderResearchWorkspaceView(
   if (options.keep) {
     crossQuestion.textContent = options.keep.crossQuestion;
     crossAnswer.value = options.keep.crossAnswer;
+    if (crossAnswer.value) crossAnswer.dataset.dirty = "true";
     crossConfidence.value = options.keep.crossConfidence;
     crossConfidenceLabel.textContent = `Confidence before grading: ${Math.round(Number(crossConfidence.value) * 100)}%`;
     quiz.open = options.keep.quizOpen;
@@ -1136,6 +1141,7 @@ export async function renderResearchWorkspaceView(
   ]);
   correctionStance.setAttribute("aria-label", "Corrected stance");
   const correctionReason = input(doc, "Why should this stance change?");
+  correctionReason.dataset.typedText = "your reason for a stance correction";
   const analyzeCitationsButton = button(doc, "Analyze approved snippets", () =>
     guarded(
       root,
@@ -1357,6 +1363,10 @@ export async function renderResearchWorkspaceView(
     );
     const current = runtime.get(root);
     if (!chosen || !current || current.busy) return;
+    if (!confirmTypedTextLoss(root, "Choosing another paper", crossAnswer)) {
+      paperChooser.value = paper.sourceID;
+      return;
+    }
     // Only the single-paper sections follow the chosen paper. Multi-paper
     // drafts, the quiz session, and the last result stay as they are.
     void renderResearchWorkspaceView(root, item, {
@@ -1486,6 +1496,31 @@ export function typedSynthesisQuestion(root: HTMLElement): string | undefined {
   return field?.value.trim() && field.value !== field.dataset.prefilled
     ? field.value
     : undefined;
+}
+
+/**
+ * Asks before a new render drops an answer or a reason that the reader typed.
+ * The synthesis question is not listed. A new analysis of the same project
+ * keeps it, and a saved synthesis records it.
+ */
+export function confirmTypedTextLoss(
+  root: HTMLElement,
+  action: string,
+  kept?: HTMLElement,
+): boolean {
+  const lost = (
+    Array.from(root.querySelectorAll("[data-typed-text]")) as Array<
+      HTMLInputElement | HTMLTextAreaElement
+    >
+  )
+    .filter((field) => field !== kept && field.value.trim())
+    .map((field) => field.dataset.typedText);
+  if (!lost.length) return true;
+  return (
+    root.ownerDocument.defaultView?.confirm(
+      `${action} discards what you typed but did not submit: ${lost.join(" and ")}. Continue?`,
+    ) ?? false
+  );
 }
 
 /**

@@ -7,6 +7,7 @@ import { confirmCancelRunningAnalysis } from "./runGuard";
 import { runResearchWorkspaceSurfaceAction } from "./surfaceAction";
 import type { ResearchWorkspaceSurfaceSelection } from "./surfaceSelection";
 import {
+  confirmTypedTextLoss,
   disposeResearchWorkspaceView,
   isResearchWorkspaceViewRunning,
 } from "./view";
@@ -69,6 +70,20 @@ export function addedPapersMessage(
       ? ` ${unread} PDF${unread === 1 ? "" : "s"} could not be read and ${unread === 1 ? "was" : "were"} left out.`
       : ""
   }`;
+}
+
+/**
+ * Asks before an action drops an answer or a reason typed in the analysis
+ * area. Returns false when the reader keeps it; the caller must then stop.
+ */
+export function releaseTypedText(root: HTMLElement, action: string): boolean {
+  const operations = activeOperationRoots.get(root);
+  if (!operations || confirmTypedTextLoss(operations, action)) return true;
+  setMessage(
+    root,
+    "Nothing was changed. Your text is still in the Analyze tab.",
+  );
+  return false;
 }
 
 export function disposeOperations(root: HTMLElement) {
@@ -209,6 +224,7 @@ export function setMessage(root: HTMLElement, message: string, kind = "info") {
   node.setAttribute("aria-live", kind === "error" ? "assertive" : "polite");
   node.textContent = message;
   node.dataset.kind = kind;
+  delete node.dataset.runWarning;
   if (kind === "error") logProjectError(new Error(message));
 }
 
@@ -257,8 +273,23 @@ export function warnRunningAnalysis(
   projectID: string,
   message: string,
 ) {
-  if (isResearchWorkspaceOwnerActive({ kind: "project", projectID }))
-    setMessage(root, message, "warning");
+  if (!isResearchWorkspaceOwnerActive({ kind: "project", projectID })) return;
+  setMessage(root, message, "warning");
+  // It is about this run only, so the page drops it when the run ends.
+  const node = root.querySelector<HTMLElement>("[data-project-message]");
+  if (node) node.dataset.runWarning = "true";
+}
+
+/**
+ * The status line, when it holds something the reader still has to know after
+ * a redraw that no action asked for: an error, or a warning about a save.
+ */
+export function lastingMessage(root: HTMLElement) {
+  const node = root.querySelector<HTMLElement>("[data-project-message]");
+  const { kind, runWarning } = node?.dataset ?? {};
+  return node && !runWarning && (kind === "error" || kind === "warning")
+    ? node
+    : undefined;
 }
 
 export function isCurrent(root: HTMLElement, generation: symbol) {
@@ -288,6 +319,8 @@ export function markTemplateRecommendation(
   );
 }
 export interface ProjectOpenOptions {
+  /** A redraw that no action asked for keeps an error or a warning. */
+  keepMessage?: boolean;
   /** Papers that are already read; the analysis tools open with them. */
   analyze?: {
     papers: readonly ResearchWorkspacePaper[];
