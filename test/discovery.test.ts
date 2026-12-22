@@ -4410,3 +4410,127 @@ test("a track label in a program's title keeps the paper out of the main lane", 
     assert.equal(verified.verifiedMain[0]?.title, title);
   }
 });
+
+/** An OpenReview submission that OpenAlex lists as a paper of the conference. */
+async function verifyOpenReviewSubmission(params: {
+  venue: string;
+  venueID: string;
+  decision?: string;
+  fullName?: boolean;
+}) {
+  const forum = "https://openreview.net/forum?id=submission";
+  const venue = params.fullName
+    ? {
+        venueName: "Conference on Neural Information Processing Systems",
+        venueAcronym: "NeurIPS",
+      }
+    : { venueName: "NeurIPS" };
+  return verifyDiscoveryEvidenceLive({
+    discovery: parseDiscoveryResult(
+      result([
+        paper({
+          year: 2023,
+          urls: [forum],
+          ...venue,
+          leadingVenueAssessment: {
+            ...venue,
+            fields: ["machine learning"],
+            judgment: "leading",
+            confidence: "high",
+            basis: "Flagship archival venue of the field.",
+          },
+          publicationEvidence: [
+            {
+              type: "official_decision",
+              sourceName: "OpenReview",
+              url: forum,
+              observedTitle: "Verified Paper",
+              observedVenue: venue.venueName,
+              observedTrack: "Main Conference",
+              observedDecision: "Accept",
+              supports: ["identity", "published", "accepted", "main_track"],
+            },
+          ],
+        }),
+      ]),
+    ),
+    providerCandidates: [
+      {
+        provider: "openalex",
+        providerID: "W1",
+        title: "Verified Paper",
+        authors: ["A. Author"],
+        year: 2023,
+        venueName: "Neural Information Processing Systems",
+        urls: ["https://openalex.org/W1"],
+      },
+    ],
+    fetch: openReviewFetch({
+      forumID: "submission",
+      page: `<title>Verified Paper | OpenReview</title><main>Verified Paper — A. Author — Published: 2023 — ${params.venue}</main>`,
+      invitationPrefix: params.venueID,
+      ...params,
+    }),
+  });
+}
+
+test("a separate OpenReview track is published, but not at the main conference", async () => {
+  for (const [venue, venueID] of [
+    [
+      "NeurIPS 2023 Datasets and Benchmarks Poster",
+      "NeurIPS.cc/2023/Track/Datasets_and_Benchmarks",
+    ],
+    ["NeurIPS 2023 Position Paper Track", "NeurIPS.cc/2023/Position_Paper"],
+  ]) {
+    for (const fullName of [false, true]) {
+      const verified = await verifyOpenReviewSubmission({
+        venue,
+        venueID,
+        fullName,
+        decision: "Accept (Poster)",
+      });
+      assert.deepEqual(verified.verifiedMain, [], venue);
+      assert.equal(
+        verified.otherPeerReviewed[0].publicationClass,
+        "published_track_unknown",
+        venue,
+      );
+    }
+  }
+  const main = await verifyOpenReviewSubmission({
+    venue: "NeurIPS 2023 poster",
+    venueID: "NeurIPS.cc/2023/Conference",
+    decision: "Accept (poster)",
+  });
+  assert.equal(main.verifiedMain[0]?.publicationClass, "verified_main");
+});
+
+test("an index cannot overrule what OpenReview says about its submission", async () => {
+  for (const [venue, venueID, decision] of [
+    [
+      "NeurIPS 2023 Workshop MATH-AI Poster",
+      "NeurIPS.cc/2023/Workshop/MATH-AI",
+      "Accept (poster)",
+    ],
+    ["Submitted to NeurIPS 2023", "NeurIPS.cc/2023/Conference", "Reject"],
+    [
+      "Submitted to NeurIPS 2023",
+      "NeurIPS.cc/2023/Conference/Rejected_Submission",
+    ],
+    [
+      "NeurIPS 2023 Conference Desk Rejected Submission",
+      "NeurIPS.cc/2023/Conference/Desk_Rejected_Submission",
+    ],
+    [
+      "NeurIPS 2023 Conference Withdrawn Submission",
+      "NeurIPS.cc/2023/Conference/Withdrawn_Submission",
+    ],
+    ["NeurIPS 2023 Submission", "NeurIPS.cc/2023/Conference/Submission"],
+  ]) {
+    await assert.rejects(
+      verifyOpenReviewSubmission({ venue, venueID, decision, fullName: true }),
+      /usable papers/i,
+      venueID,
+    );
+  }
+});

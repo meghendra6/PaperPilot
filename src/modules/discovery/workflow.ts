@@ -417,6 +417,8 @@ function inferDecision(page: string) {
 export interface OpenReviewOfficialStatus {
   decision?: { label: string; accepted: boolean };
   track?: { label: string; main: boolean };
+  /** The venue ID says that the submission has no decision yet. */
+  pending: boolean;
   reviewsAvailable: boolean;
   officialVenueText: string;
   officialVenueFieldText: string;
@@ -743,6 +745,25 @@ function noteContentValue(note: unknown, key: string) {
   return undefined;
 }
 
+const SEPARATE_TRACK = "Separate track";
+
+/**
+ * A track beside the main one, named in the venue or in its ID, such as
+ * "NeurIPS.cc/2024/Datasets_and_Benchmarks_Track". It has posters of its own.
+ */
+function hasSeparateTrack(surface: string) {
+  const words = surface.replace(/_/g, " ");
+  return (
+    /\bdatasets? (?:and|&) benchmarks?\b/i.test(words) ||
+    /\btracks?\b/i.test(
+      words.replace(
+        /\b(?:main|research|technical)(?: conference)? track\b/gi,
+        " ",
+      ),
+    )
+  );
+}
+
 // Forum text is writable by any OpenReview user, so decision and track are
 // derived only from API notes whose invitation names OpenReview itself
 // controls, never from prose on the rendered page.
@@ -776,12 +797,15 @@ export function deriveOpenReviewOfficialStatus(
   const venueIDText = noteContentValue(submission, "venueid") || "";
   const venueText = [venueFieldText, venueIDText].filter(Boolean).join(" ");
   const rejected =
-    /reject|withdraw/i.test(decisionText) || /withdraw/i.test(venueText);
+    /reject|withdraw/i.test(decisionText) ||
+    /rejected|withdraw|retracted/i.test(venueText);
   const accepted = !rejected && /accept/i.test(decisionText);
   const trackSurface = `${decisionText} ${venueText}`;
-  const nonMain = NON_MAIN_TRACKS.find(([pattern]) =>
-    pattern.test(trackSurface),
-  );
+  const nonMain =
+    nonMainTrack(trackSurface) ||
+    (hasSeparateTrack(trackSurface)
+      ? { label: SEPARATE_TRACK, main: false }
+      : undefined);
   const trackLabel = trackSurface.match(
     /\b(oral|poster|spotlight|main(?: conference| track)?)\b/i,
   )?.[1];
@@ -794,11 +818,15 @@ export function deriveOpenReviewOfficialStatus(
     // A bare acceptance without an explicit main-program marker stays
     // track-unknown; only an official oral/poster/spotlight/main label may
     // claim the main track.
-    track: nonMain
-      ? { label: nonMain[1], main: false }
-      : accepted && trackLabel
-        ? { label: trackLabel, main: true }
-        : undefined,
+    track:
+      nonMain ||
+      (accepted && trackLabel ? { label: trackLabel, main: true } : undefined),
+    pending:
+      !rejected &&
+      !accepted &&
+      /\/(?:submission|submitted|under_review|decision_pending)$/i.test(
+        venueIDText,
+      ),
     reviewsAvailable: forumNotes.some((note) =>
       noteInvitations(note).some((invitation) =>
         /\/-\/official_review$/i.test(invitation),
@@ -1518,14 +1546,21 @@ export async function verifyDiscoveryEvidenceLive(params: {
       return [];
     }
   };
-  // An index can still list a submission under the venue that rejected it.
-  const rejectedIDs = new Set(
+  // OpenReview knows its own submissions best. An index can still list one under
+  // the venue that rejected it, or a workshop paper under the conference. Papers
+  // of a separate track do belong to the conference.
+  const contradictedIDs = new Set(
     allPapers
       .filter((paper) =>
-        paper.publicationEvidence.some(
-          ({ url }) =>
-            openReviewStatuses.get(url)?.decision?.accepted === false,
-        ),
+        paper.publicationEvidence.some(({ url }) => {
+          const status = openReviewStatuses.get(url);
+          return (
+            status?.decision?.accepted === false ||
+            (status?.track?.main === false &&
+              status.track.label !== SEPARATE_TRACK) ||
+            status?.pending
+          );
+        }),
       )
       .map((paper) => paper.candidateID),
   );
@@ -1533,7 +1568,7 @@ export async function verifyDiscoveryEvidenceLive(params: {
     papersWithLiveEvidence,
     async (paper) => {
       if (
-        rejectedIDs.has(paper.candidateID) ||
+        contradictedIDs.has(paper.candidateID) ||
         paper.publicationEvidence.some(
           ({ supports }) =>
             supports.includes("published") || supports.includes("accepted"),
