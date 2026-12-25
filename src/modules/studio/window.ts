@@ -1,5 +1,4 @@
 import { DialogHelper } from "zotero-plugin-toolkit";
-import { config } from "../../../package.json";
 import { loadResearchWorkspaceProject } from "../researchWorkspace/facade";
 import {
   createResearchWorkspaceStorage,
@@ -94,7 +93,7 @@ async function openStudioWindow(projectID: string) {
         frame.title = "Paper Pilot project documents";
         frame.setAttribute("sandbox", "allow-scripts allow-downloads");
         const channel = win.crypto.randomUUID();
-        const frameURL = `chrome://${config.addonRef}-studio/content/index.html#${channel}`;
+        const frameURL = `${studioRootURI}index.html#${channel}`;
         let port: MessagePort | undefined;
         let connectionTimer: number | undefined;
         let dirty = false;
@@ -186,7 +185,7 @@ async function openStudioWindow(projectID: string) {
                   result = (
                     await Zotero.HTTP.request(
                       "GET",
-                      `chrome://${config.addonRef}-studio/content/pdf-worker.js`,
+                      `${studioRootURI}pdf-worker.js`,
                     )
                   ).responseText;
                   break;

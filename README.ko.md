@@ -1,12 +1,12 @@
-# Paper Pilot for Zotero 7-10
+# Paper Pilot for Zotero 7-11
 
 > Languages: [English](./README.md) | [한국어](./README.ko.md) | [简体中文](./README.zh-CN.md) | [繁體中文](./README.zh-TW.md)
 
-**Paper Pilot는 Zotero 7-10 PDF 리더를 AI 기반 논문 워크벤치로 바꿔줍니다.**
+**Paper Pilot는 Zotero 7-11 PDF 리더를 AI 기반 논문 워크벤치로 바꿔줍니다.**
 
-Paper Pilot는 Zotero 7-10 PDF 리더를 위한 AI 읽기 워크벤치입니다. Zotero 안에서 논문별 채팅 패널, 구조화된 논문 도구, 에이전트 주도 검증형 선행연구 탐색, 로컬 CLI 기반 AI 실행 기능을 제공합니다.
+Paper Pilot는 Zotero 7-11 PDF 리더를 위한 AI 읽기 워크벤치입니다. Zotero 안에서 논문별 채팅 패널, 구조화된 논문 도구, 에이전트 주도 검증형 선행연구 탐색, 로컬 CLI 기반 AI 실행 기능을 제공합니다.
 
-![Zotero 7-10](https://img.shields.io/badge/Zotero-7--10-cc2936) ![Node 22.18+](https://img.shields.io/badge/Node-22.18%2B-339933) ![Java 11+](https://img.shields.io/badge/Java-11%2B-007396) ![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue) ![Engines](https://img.shields.io/badge/Engines-Codex%20CLI%20%7C%20Claude%20Code%20%7C%20Antigravity%20CLI-6f42c1)
+![Zotero 7-11](https://img.shields.io/badge/Zotero-7--11-cc2936) ![Node 22.18+](https://img.shields.io/badge/Node-22.18%2B-339933) ![Java 11+](https://img.shields.io/badge/Java-11%2B-007396) ![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue) ![Engines](https://img.shields.io/badge/Engines-Codex%20CLI%20%7C%20Claude%20Code%20%7C%20Antigravity%20CLI-6f42c1)
 
 ## Research Studio
 
@@ -77,7 +77,7 @@ AI가 그린 그림과 예시 수치는 논문 원문과 대조하세요. 그림
 - **Critical Read** — 독자 판단을 우선하는 7단계 비판적 논문 읽기와 최종 리포트
 - auto-highlight 및 저장되는 논문 단위 세션 기록 지원
 - **Paper Mastery** — 다회차 소크라테스식 이해도 점검 후 Markdown 학습 리포트 생성
-- 자동 검증과 Zotero 9·10 런타임 스모크를 기록했으며, 더 넓은 Zotero 7-10·크로스엔진 매트릭스는 수동 QA로 유지
+- 자동 테스트와 Zotero 7~11에서 확인한 주요 동작을 [수동 QA 문서](./docs/manual-qa.md)에 기록했습니다. 전체 버전과 엔진 조합은 추가 확인이 필요합니다.
 
 ## 통합 Research Workspace
 
@@ -109,7 +109,7 @@ Paper Pilot는 현재 활발히 개발 중입니다.
 
 아직 완전한 프로덕션 준비 상태라고 보기 전에 필요한 부분:
 
-- 실제 Zotero 7-10 런타임에서의 엔드투엔드 수동 QA
+- 실제 Zotero 7-11 런타임에서의 엔드투엔드 수동 QA
 - 실제 사용자 환경 전반에 대한 설치/환경 검증 확대
 
 현재 런타임 체크리스트는 [`docs/manual-qa.md`](./docs/manual-qa.md)를 참고하세요.
@@ -225,7 +225,7 @@ Java를 사용할 수 없으면 Paper Pilot는 폴백 사실을 `metadata.json`�
 
 ## 엔진 모드
 
-v1.0.5에서는 리더, Research Workspace, Research Studio 모두 세 가지 CLI를 지원합니다. 실제로 사용할 수 있는 모델은 설치된 CLI와 계정에 따라 달라집니다. Paper Pilot의 웹 검색과 검증형 선행연구 탐색은 Codex CLI에서만 지원합니다.
+리더, Research Workspace, Research Studio 모두 세 가지 CLI를 지원합니다. 실제로 사용할 수 있는 모델은 설치된 CLI와 계정에 따라 달라집니다. Paper Pilot의 웹 검색과 검증형 선행연구 탐색은 Codex CLI에서만 지원합니다.
 
 | 모드              | 적합한 용도                 | 현재 강점                                                                             |
 | ----------------- | --------------------------- | ------------------------------------------------------------------------------------- |
@@ -290,7 +290,7 @@ Claude Code는 로컬 `claude` CLI의 print 모드로 실행되며 리더 채팅
 
 ## 요구 사항
 
-- **Zotero 7, 8, 9, 10**
+- **Zotero 7, 8, 9, 10, 11**. Zotero 11은 Paper Pilot 1.0.6부터 지원합니다.
 - 개발용 **Node.js 22.18+**
 - 의존성/빌드용 **npm**
 - OpenDataLoader 구조화 PDF 추출을 위한 **Java 11+**; 첨부파일 텍스트 폴백을 사용하면 선택 사항
@@ -465,7 +465,7 @@ npm run build
 ## 알려진 제한 사항
 
 - 아직 완전한 프로덕션 준비 상태를 주장하지 않습니다.
-- Zotero 9·10 집중 런타임 QA는 `docs/manual-qa.md`에 기록했으며, 더 넓은 호환성·크로스엔진 매트릭스는 수동 QA로 남아 있습니다.
+- [실행 기록](./docs/manual-qa.md)에는 Zotero 7~11의 시작 및 설정 검사와 Zotero 11의 다중 창, 라이브러리 탭, 리더 동작 검증 결과가 있습니다. Zotero 11에서는 테스트용 로컬 CLI를 사용했습니다.
 
 ## 로드맵
 

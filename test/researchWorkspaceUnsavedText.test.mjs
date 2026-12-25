@@ -805,18 +805,15 @@ test("an action that outlives its window asks nothing", async (t) => {
       return load(snapshot);
     },
   );
-  void view.press("Create project with 1 paper").catch(() => undefined);
+  const created = view.press("Create project with 1 paper");
   view.type("Project description", "Typed in the other form");
   assert.equal(view.closeButton(), false);
   assert.equal(view.takePrompts().length, 1);
   view.win.dispatchEvent(new view.win.Event("unload"));
   read.resolve();
-  await view.until(
-    "project",
-    async () =>
-      (await facade.loadResearchWorkspaceHome()).projects.length === 2,
-  );
-  await delay(20);
+  // The catalog lists the new project before its paper has finished saving.
+  await created;
+  assert.equal((await facade.loadResearchWorkspaceHome()).projects.length, 2);
   assert.deepEqual(view.takePrompts(), []);
 });
 

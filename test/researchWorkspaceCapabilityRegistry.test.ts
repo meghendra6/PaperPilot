@@ -110,6 +110,35 @@ test("canonical Reader bridge opens the captured PDF before activating one workf
   assert.deepEqual(events, ["open:42", "activate:7:critical-read"]);
 });
 
+test("a restored PDF targets its own pane and cannot fall back to a different window", async () => {
+  const paper = { itemID: 7, attachmentID: 42, sourceID: "zotero:1:ITEM:PDF" };
+  const activated: Array<string | undefined> = [];
+  let restored: string | undefined = "restored-tab";
+  const tabs = {
+    getTabIDByItemID: (id: number) => (id === 42 ? restored : undefined),
+  };
+  const pane = {
+    ownerDocument: { defaultView: { Zotero_Tabs: tabs } },
+  } as unknown as HTMLElement;
+  const run = () =>
+    openCanonicalReaderCapability({
+      paper,
+      pane,
+      capability: "paper-mastery",
+      dependencies: {
+        openReader: async () => undefined,
+        activateCapability: (_item, _capability, tabID) => {
+          activated.push(tabID);
+          return true;
+        },
+      },
+    });
+  assert.equal((await run()).activated, true);
+  restored = undefined;
+  assert.equal((await run()).activated, false);
+  assert.deepEqual(activated, ["restored-tab"]);
+});
+
 test("legacy capability reads are side-effect free and preserve stored payloads", () => {
   const stored = {
     artifactID: "artifact-legacy",

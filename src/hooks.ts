@@ -126,6 +126,7 @@ async function registerPreferencePane() {
     id: PAPER_PILOT_PREF_PANE_ID,
     pluginID: config.addonID,
     src: `${rootURI}chrome/content/preferences.xhtml`,
+    scripts: [`${rootURI}chrome/content/preferences.js`],
     stylesheets: [`${rootURI}chrome/content/preferences.css`],
     label: getString("prefs-title"),
     image: `chrome://${config.addonRef}/content/icons/favicon.png`,
@@ -177,9 +178,14 @@ async function onShutdown(): Promise<void> {
   closeStudioWindows();
   clearResearchWorkspaceHybridIndexCache();
   ztoolkit.unregisterAll();
-  // Remove plugin stylesheet from all windows
+  // Remove our resources before Zotero unregisters the plugin's locales.
   for (const win of Zotero.getMainWindows()) {
     win.document.getElementById(`${config.addonRef}-stylesheet`)?.remove();
+    win.document
+      .querySelector(
+        `link[rel="localization"][href="${config.addonRef}-mainWindow.ftl"]`,
+      )
+      ?.remove();
   }
   // Remove addon object
   addon.data.alive = false;

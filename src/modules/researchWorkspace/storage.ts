@@ -1,4 +1,5 @@
 import { getZoteroProfilePath } from "../../utils/zoteroProfile";
+import { ensureZoteroDirectory } from "../../utils/zoteroDirectory";
 import { ResearchWorkspaceProjectRepository } from "./persistence/projectRepository";
 import { LegacyResearchWorkspaceImporter } from "./persistence/legacyMigration";
 import { ResearchWorkspaceLivingReviewService } from "./livingReviewService";
@@ -85,15 +86,7 @@ export function createResearchWorkspaceStorage() {
         },
       });
     },
-    async ensureDirectory(path: string) {
-      const zotero = getGlobalZotero();
-      if (!zotero?.File?.createDirectoryIfMissingAsync) {
-        throw new Error(
-          "Zotero file APIs are unavailable for Research Workspace storage.",
-        );
-      }
-      await zotero.File.createDirectoryIfMissingAsync(path);
-    },
+    ensureDirectory: ensureZoteroDirectory,
     async exists(path: string) {
       const ioUtils = getGlobalIOUtils();
       if (ioUtils?.exists) return Boolean(await ioUtils.exists(path));
@@ -118,10 +111,7 @@ export function createResearchWorkspaceStorage() {
     },
     async writeTextAtomic(path: string, contents: string) {
       const zotero = getGlobalZotero();
-      if (
-        !zotero?.File?.createDirectoryIfMissingAsync ||
-        !zotero?.File?.putContentsAsync
-      ) {
+      if (!zotero?.File?.putContentsAsync) {
         throw new Error(
           "Zotero file APIs are unavailable for Research Workspace storage.",
         );
@@ -135,7 +125,7 @@ export function createResearchWorkspaceStorage() {
           "Could not resolve the Research Workspace parent path.",
         );
       }
-      await zotero.File.createDirectoryIfMissingAsync(parent);
+      await ensureZoteroDirectory(parent);
       const ioUtils = getGlobalIOUtils();
       if (ioUtils?.writeUTF8) {
         const temporaryPath = `${path}.tmp-${Date.now()}-${Math.random()
@@ -245,15 +235,12 @@ export async function exportResearchWorkspaceTextFile(
       : getResearchWorkspaceProjectExportDirectory(root, projectID);
   const path = joinPath(directory, safeName);
   const zotero = getGlobalZotero();
-  if (
-    !zotero?.File?.createDirectoryIfMissingAsync ||
-    !zotero?.File?.putContentsAsync
-  ) {
+  if (!zotero?.File?.putContentsAsync) {
     throw new Error(
       "Zotero file APIs are unavailable for Research Workspace export.",
     );
   }
-  await zotero.File.createDirectoryIfMissingAsync(directory);
+  await ensureZoteroDirectory(directory);
   await zotero.File.putContentsAsync(path, contents, "utf-8");
   return path;
 }

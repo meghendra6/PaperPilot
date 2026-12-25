@@ -152,13 +152,21 @@ async function waitForWorkspaceText(params: {
   return responseText ?? "";
 }
 
-async function resolveOpenPDFAttachment(itemID: number) {
+async function resolveOpenPDFAttachment(
+  itemID: number,
+  paneReader?: _ZoteroTypes.ReaderInstance | null,
+) {
+  // Capture the reader before the item lookup can yield to a tab switch.
+  const reader =
+    paneReader === undefined ? await getActiveReader() : paneReader;
   const selected = await Zotero.Items.getAsync(itemID);
   if (!selected) {
     throw new Error("The requested paper is unavailable.");
   }
-  const reader = await getActiveReader();
   if (selected?.isPDFAttachment?.()) {
+    if (paneReader !== undefined && reader?.itemID !== selected.id) {
+      throw new Error("Reopen the intended PDF before highlighting.");
+    }
     return {
       attachment: selected as Zotero.Item,
       reader: reader?.itemID === selected.id ? reader : undefined,
@@ -179,8 +187,11 @@ async function resolveOpenPDFAttachment(itemID: number) {
     );
   const attachment =
     attachments.find((candidate) => candidate.id === reader?.itemID) ??
-    attachments[0];
+    (paneReader === undefined ? attachments[0] : undefined);
   if (!attachment) {
+    if (paneReader !== undefined) {
+      throw new Error("Reopen the intended PDF before highlighting.");
+    }
     throw new Error("The requested paper has no PDF attachment.");
   }
 
@@ -223,6 +234,8 @@ export async function rollBackCancelledHighlights(
 export async function runAutoHighlightWorkflow(params: {
   itemID: number;
   itemTitle: string;
+  /** A pane passes null if its reader is gone. Never pick a different PDF. */
+  reader?: _ZoteroTypes.ReaderInstance | null;
   onStatus?: (status: string) => void;
   signal?: AbortSignal;
   deadline?: number;
@@ -268,6 +281,7 @@ export async function runAutoHighlightWorkflow(params: {
   try {
     const { attachment, reader } = await resolveOpenPDFAttachment(
       params.itemID,
+      params.reader,
     );
 
     const rawResponse = await waitForWorkspaceText({

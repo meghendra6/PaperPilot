@@ -1,3 +1,4 @@
+import { ensureZoteroDirectory } from "../../utils/zoteroDirectory";
 import {
   prepareRunInput,
   type RequestContextSnapshot,
@@ -143,7 +144,7 @@ export async function startCodexRunForQuestion(params: {
   });
   await params.onWorkspaceAllocated?.(workspacePath);
   assertContinue();
-  await Zotero.File.createDirectoryIfMissingAsync(workspacePath);
+  await ensureZoteroDirectory(workspacePath);
   const prepared = await prepareRunInput({
     ...params,
     settings,
@@ -200,7 +201,7 @@ export async function startCodexRunForQuestion(params: {
   });
   await writeWorkspaceTextFile(workspacePath, "prompt.txt", codexPrompt);
   if (!params.prebuiltInput)
-    await Zotero.File.createDirectoryIfMissingAsync(`${workspacePath}/figures`);
+    await ensureZoteroDirectory(`${workspacePath}/figures`);
   // The manifest already owns this path, so cleanup removes the copy.
   const imagePath =
     params.imagePath && !params.prebuiltInput

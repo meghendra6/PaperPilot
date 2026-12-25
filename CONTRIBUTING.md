@@ -4,13 +4,13 @@ Thanks for contributing to Paper Pilot.
 
 ## Scope
 
-This repository contains a Zotero 7-10 plugin with a reader workbench, a persistent Research Workspace and Research Studio. Reader analysis uses Codex CLI or Claude Code. Studio also supports explicit loopback model endpoints; local document editing needs no model account.
+This repository contains a Zotero 7-11 plugin with a reader workbench, a persistent Research Workspace and Research Studio. Reader analysis uses Codex CLI or Claude Code. Studio also supports explicit loopback model endpoints; local document editing needs no model account.
 
 ## Development environment
 
 Recommended baseline:
 
-- Zotero 7, 8, 9, or 10
+- Zotero 7, 8, 9, 10, or 11
 - Node.js 22.18+
 - npm
 - Java 11+ if you want OpenDataLoader-backed structured PDF extraction instead of the text fallback

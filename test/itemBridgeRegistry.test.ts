@@ -1,6 +1,9 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
-import { registerItemBridge } from "../src/modules/ui/itemBridgeRegistry";
+import {
+  getItemBridge,
+  registerItemBridge,
+} from "../src/modules/ui/itemBridgeRegistry";
 import { pruneReaderPaneItemState } from "../src/modules/readerPane";
 
 test("closing the newest pane of a paper hands its bridge back to the older pane", () => {
@@ -24,6 +27,21 @@ test("closing an older pane keeps the newest pane's bridge", () => {
   registerItemBridge(bridges, 8, "second tab");
   unregisterFirst();
   assert.equal(bridges.get(8), "second tab");
+});
+
+test("a tab-bound action only reaches that paper's pane in the originating tab", () => {
+  const bridges = new Map<number, string>();
+  const close = registerItemBridge(bridges, 8, "reader only", "A");
+  registerItemBridge(bridges, 8, "library window", "B");
+  const rerender = registerItemBridge(bridges, 8, "new pane", "A");
+  assert.equal(getItemBridge(bridges, 8, "A"), "new pane");
+  assert.equal(getItemBridge(bridges, 8, "B"), "library window");
+  assert.equal(getItemBridge(bridges, 8, "loading"), undefined);
+  rerender();
+  assert.equal(getItemBridge(bridges, 8, "A"), "reader only");
+  close();
+  assert.equal(getItemBridge(bridges, 8, "A"), undefined);
+  assert.equal(getItemBridge(bridges, 8), "library window");
 });
 
 test("tab-close pruning keeps the paper's session-derived workflow state", () => {

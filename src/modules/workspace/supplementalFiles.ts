@@ -1,4 +1,5 @@
 import { WorkspacePreparationError } from "./preparationError";
+import { ensureZoteroDirectory } from "../../utils/zoteroDirectory";
 
 declare const Zotero: any;
 
@@ -142,9 +143,7 @@ export async function writeWorkspaceSupplementalFiles(
     const separator = absolutePath.lastIndexOf("/");
     await assertNoWorkspaceSymlink(workspacePath, relativePath);
     if (separator > workspacePath.length) {
-      await Zotero.File.createDirectoryIfMissingAsync(
-        absolutePath.slice(0, separator),
-      );
+      await ensureZoteroDirectory(absolutePath.slice(0, separator));
     }
     await Zotero.File.putContentsAsync(absolutePath, contents, "utf-8");
   }
@@ -250,7 +249,7 @@ export async function stageWorkspaceImageInput(
     throw new Error("The selected image is missing or too large to attach.");
   const destination = `${workspacePath}/${WORKSPACE_IMAGE_INPUT_PATH}`;
   await assertNoWorkspaceSymlink(workspacePath, WORKSPACE_IMAGE_INPUT_PATH);
-  await Zotero.File.createDirectoryIfMissingAsync(
+  await ensureZoteroDirectory(
     destination.slice(0, destination.lastIndexOf("/")),
   );
   await io.copy(sourcePath, destination);

@@ -7,6 +7,7 @@ import {
 import { getModeForItem } from "./ai/modeStore";
 import { clearReaderActionDraft, setReaderActionDraft } from "./readerPane";
 import { sessionStore } from "./session/sessionStore";
+import { getItemBridge } from "./ui/itemBridgeRegistry";
 import {
   buildSelectionPopup,
   ensureSelectionPopupStyles,
@@ -72,7 +73,7 @@ type DraftSource = "selection-popup" | "annotation-menu";
 
 type TextSelectionPopupEvent = {
   doc: Document;
-  reader?: { itemID?: number; _item?: { id?: number; parentItemID?: number } };
+  reader?: { tabID?: string; itemID?: number; _item?: ReaderAttachment };
   params: {
     annotation?: {
       text?: string;
@@ -91,7 +92,7 @@ type ReaderAttachment = {
 };
 
 type AnnotationContextMenuEvent = {
-  reader?: { itemID?: number; _item?: ReaderAttachment };
+  reader?: { tabID?: string; itemID?: number; _item?: ReaderAttachment };
   params: { ids?: string[] };
   append: (params: {
     label: string;
@@ -162,17 +163,20 @@ function queueReaderAction(
   itemID: number,
   question: string,
   autoSubmit: boolean,
+  tabID?: string,
 ) {
   addon.data.pendingReaderActions?.set(itemID, {
+    tabID,
     sessionId: ensureReaderActionSession(itemID),
     question,
     autoSubmit,
     updatedAt: new Date().toISOString(),
   });
-  void addon.data.applyReaderActionToPane?.get(itemID)?.();
+  void getItemBridge(addon.data.applyReaderActionToPane, itemID, tabID)?.();
 }
 
 function triggerAction(params: {
+  tabID?: string;
   source: DraftSource;
   action: ReaderActionName;
   text?: string;
@@ -194,28 +198,43 @@ function triggerAction(params: {
   if (blockReason) {
     // A blocked action used to do nothing. Say why in the paper's pane,
     // where its answer would have appeared.
-    addon.data.showReaderPaneNotice?.get(params.itemID)?.(blockReason);
+    getItemBridge(
+      addon.data.showReaderPaneNotice,
+      params.itemID,
+      params.tabID,
+    )?.(blockReason);
     return;
   }
 
   if (params.action === "find-prior-work" && params.text) {
     addon.data.pendingDiscoveryConcerns?.set(params.itemID, {
+      tabID: params.tabID,
       sessionId: ensureReaderActionSession(params.itemID),
       text: params.text,
       origin: "selection",
       updatedAt: new Date().toISOString(),
     });
-    void addon.data.applyReaderActionToPane?.get(params.itemID)?.();
+    void getItemBridge(
+      addon.data.applyReaderActionToPane,
+      params.itemID,
+      params.tabID,
+    )?.();
     return;
   }
 
   const prepared = buildReaderActionQuestion(params.action, params.text);
   saveDraft({ ...params, itemID: params.itemID }, !prepared.autoSubmit);
-  queueReaderAction(params.itemID, prepared.question, prepared.autoSubmit);
+  queueReaderAction(
+    params.itemID,
+    prepared.question,
+    prepared.autoSubmit,
+    params.tabID,
+  );
 }
 
 function buildSelectionActionButton(params: {
   doc: Document;
+  reader?: TextSelectionPopupEvent["reader"];
   label: string;
   action: ReaderActionName;
   text?: string;
@@ -238,6 +257,7 @@ function buildSelectionActionButton(params: {
   button.addEventListener("click", () => {
     triggerAction({
       source: "selection-popup",
+      tabID: params.reader?.tabID,
       action: params.action,
       text: params.text,
       itemID: params.itemID,
@@ -276,6 +296,7 @@ const renderTextSelectionPopup = (event: TextSelectionPopupEvent) => {
   const makeAction = (action: ReaderActionName) =>
     buildSelectionActionButton({
       doc: event.doc,
+      reader: event.reader,
       label: getString(`reader-action-${action}`),
       action,
       standaloneWindow,
@@ -313,6 +334,7 @@ const createAnnotationContextMenu = (event: AnnotationContextMenuEvent) => {
         if (standaloneWindow) return;
         triggerAction({
           source: "annotation-menu",
+          tabID: event.reader?.tabID,
           action: item.action,
           annotationIDs: event.params.ids,
           itemID: eventItemID(event),
@@ -343,6 +365,65 @@ const renderToolbar = (event: ToolbarEvent) => {
   );
 };
 
+// The reader only dispatches renderToolbar and renderSidebarAnnotationHeader
+// when those components mount. Enabling a plugin leaves open PDFs mounted.
+function syncOpenReaderActions(enabled: boolean) {
+  for (const reader of Zotero.Reader._readers ?? []) {
+    try {
+      const doc: Document | undefined = reader._iframeWindow?.document;
+      if (!doc || doc.defaultView?.closed) continue;
+      doc
+        .querySelectorAll<HTMLElement>(
+          ".pp-figure-tool, .pp-annotation-explain, .pp-selection-actions",
+        )
+        .forEach((control) => {
+          const section = control.parentElement;
+          control.remove();
+          if (section?.matches(".custom-sections > .section:empty"))
+            section.remove();
+        });
+      doc.getElementById("paperpilot-selection-style")?.remove();
+      doc.querySelector(".pp-figure-tool-hint")?.remove();
+      if (!enabled || reader._type !== "pdf") continue;
+
+      // Match the wrapper that the reader creates for each event.append().
+      const appendTo =
+        (slot: Element) =>
+        (...nodes: Array<Node | string>) => {
+          const section = doc.createElement("div");
+          section.className = "section";
+          section.append(...nodes);
+          slot.append(section);
+        };
+      const toolbar = doc.querySelector(".toolbar .custom-sections");
+      if (toolbar) renderToolbar({ doc, reader, append: appendTo(toolbar) });
+      const headers = doc.querySelectorAll<HTMLElement>(
+        "[data-sidebar-annotation-id] .custom-sections",
+      );
+      if (!headers.length) continue;
+      const images = new Set(
+        (reader._item?.getAnnotations?.() ?? [])
+          .filter((item: Zotero.Item) => item.annotationType === "image")
+          .map((item: Zotero.Item) => item.key),
+      );
+      headers.forEach((header) => {
+        const id = header.closest<HTMLElement>("[data-sidebar-annotation-id]")
+          ?.dataset.sidebarAnnotationId;
+        if (id && images.has(id))
+          renderSidebarAnnotationHeader({
+            doc,
+            reader,
+            params: { annotation: { id, type: "image" } },
+            append: appendTo(header),
+          });
+      });
+    } catch (error) {
+      // A closing reader must not prevent setup in other windows.
+      Zotero.logError?.(error);
+    }
+  }
+}
+
 export function registerReaderActionPlaceholders() {
   Zotero.Reader.registerEventListener(
     "renderTextSelectionPopup",
@@ -364,6 +445,7 @@ export function registerReaderActionPlaceholders() {
     renderToolbar,
     config.addonID,
   );
+  syncOpenReaderActions(true);
 }
 
 export function unregisterReaderActionPlaceholders() {
@@ -383,4 +465,5 @@ export function unregisterReaderActionPlaceholders() {
     renderSidebarAnnotationHeader,
   );
   Zotero.Reader.unregisterEventListener("renderToolbar", renderToolbar);
+  syncOpenReaderActions(false);
 }

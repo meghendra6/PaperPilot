@@ -8,6 +8,8 @@ import {
 } from "../paperArtifacts";
 import { sessionStore } from "../session/sessionStore";
 import { getWorkbenchActionBlock } from "./workbenchAvailability";
+import { readerTabID } from "../context/readerContext";
+import { getItemBridge } from "./itemBridgeRegistry";
 export function getPaperArtifactState(itemID: number) {
   return (
     addon.data.paperArtifactStates?.get(itemID) || {
@@ -260,7 +262,9 @@ export function buildPaperArtifactCardElement(
         if (reason) findPriorWork.title = reason;
         findPriorWork.addEventListener("click", () => {
           if (getWorkbenchBlockForItem(itemID).blocked) return;
+          const tabID = readerTabID(findPriorWork);
           addon.data.pendingDiscoveryConcerns?.set(itemID, {
+            tabID,
             sessionId: sessionStore.getOrCreate(itemID, getModeForItem(itemID))
               .sessionId,
             text: item,
@@ -268,7 +272,11 @@ export function buildPaperArtifactCardElement(
               card.kind === "extract-limitations" ? "limitation" : "follow_up",
             updatedAt: new Date().toISOString(),
           });
-          void addon.data.applyReaderActionToPane?.get(itemID)?.();
+          void getItemBridge(
+            addon.data.applyReaderActionToPane,
+            itemID,
+            tabID,
+          )?.();
         });
         bullet.appendChild(findPriorWork);
       }

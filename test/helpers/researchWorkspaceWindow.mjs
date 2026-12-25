@@ -170,7 +170,11 @@ function installRuntime(t, profile) {
           () => true,
           () => false,
         ),
-      writeUTF8: (path, text) => fs.writeFile(path, text),
+      async writeUTF8(path, text, { tmpPath } = {}) {
+        // A concurrent home refresh must see the old or the new catalog.
+        await fs.writeFile(tmpPath ?? path, text);
+        if (tmpPath) await fs.rename(tmpPath, path);
+      },
       remove: (path) => fs.rm(path, { force: true, recursive: true }),
       getChildren: async (path) =>
         (await fs.readdir(path)).map((name) => join(path, name)),

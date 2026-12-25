@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { build } from "esbuild";
+import { createGlobalStateRestorer } from "./helpers/globalState";
 
 import {
   SESSION_HISTORY_STORAGE_VERSION,
@@ -802,6 +803,52 @@ test("default file operations do not treat an index existence error as a missing
   } finally {
     Object.assign(runtime, previous);
   }
+});
+
+test("the first session in a clean Zotero 11 profile creates all missing directories", async (t) => {
+  t.after(createGlobalStateRestorer(["Zotero", "IOUtils"]));
+  const files = new MemoryFileOps();
+  const makeDirectory = t.mock.fn(async (path: string, options: unknown) => {
+    assert.deepEqual(options, { createAncestors: true, ignoreExisting: true });
+    await files.ensureDirectory(path);
+  });
+  Object.assign(globalThis, {
+    IOUtils: { makeDirectory, exists: files.exists.bind(files) },
+    Zotero: {
+      File: {
+        createDirectoryIfMissingAsync: () => {
+          throw new Error("Missing parent");
+        },
+        putContentsAsync: files.writeTextAtomic.bind(files),
+        getContentsAsync: files.readText.bind(files),
+        iterateDirectory: async () => {},
+      },
+    },
+  });
+  const repo = new SessionHistoryRepository({
+    rootDir: "/profile/paperpilot/session-history",
+  });
+  const input = {
+    paperItemID: 42,
+    paperTitle: "Paper",
+    snapshot: buildSnapshot(),
+  };
+  await repo.saveSessionSnapshot(input);
+  assert.deepEqual(
+    [...files.directories],
+    [
+      "/profile/paperpilot/session-history/papers/42",
+      "/profile/paperpilot/session-history/papers/42/sessions",
+    ],
+  );
+  assert.ok(files.files.has(repo.getPaperIndexPath(42)));
+  assert.ok(
+    files.files.has(repo.getSessionSnapshotPath(42, input.snapshot.sessionId)),
+  );
+  makeDirectory.mock.mockImplementation(async () => {
+    throw new Error("Permission denied");
+  });
+  await assert.rejects(repo.saveSessionSnapshot(input), /Permission denied/);
 });
 
 test("SessionHistoryRepository uses platform-safe path joining", () => {

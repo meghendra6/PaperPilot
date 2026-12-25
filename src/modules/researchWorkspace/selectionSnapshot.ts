@@ -106,6 +106,15 @@ function selectionMode(count: number): ResearchWorkspaceSelectionMode {
   return "multi";
 }
 
+/** Zotero 11 normally returns the reader's parent item while a PDF is open. */
+export function getSelectedLibraryItems(): readonly any[] {
+  const pane = Zotero.getActiveZoteroPane?.();
+  if (!pane) return [];
+  if (!("libraryView" in pane)) return pane.getSelectedItems?.() ?? [];
+  if (!pane.libraryView) return [];
+  return pane.getSelectedItems?.(false, { libraryTabOnly: true }) ?? [];
+}
+
 /**
  * Captures stable Zotero identifiers at launcher activation time. The returned
  * value contains no Zotero item or DOM references and is deeply immutable.
@@ -119,7 +128,10 @@ export async function captureResearchWorkspaceSelection(
   } = {},
 ): Promise<ResearchWorkspaceSelectionSnapshot> {
   const selected = Array.from(
-    params.items ?? Zotero.getActiveZoteroPane?.()?.getSelectedItems?.() ?? [],
+    params.items ??
+      (params.origin === "workspace-new-selection"
+        ? getSelectedLibraryItems()
+        : (Zotero.getActiveZoteroPane?.()?.getSelectedItems?.() ?? [])),
   );
   const limit = Math.max(
     1,

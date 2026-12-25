@@ -10,6 +10,10 @@ import {
 } from "./canonicalReaderCapability";
 import { calculateReproducibilityReadiness } from "./core/reproducibility/readiness";
 import { openVerifiedResearchWorkspaceEvidence } from "./evidenceNavigation";
+import {
+  openReaderFromPane,
+  readerPDFAttachment,
+} from "../context/readerContext";
 import type { EvidenceReferenceV2 } from "./evidenceVerification";
 import { validateLiteratureGraph } from "./core/literatureGraph/graph";
 import { describeRelationshipGraphAdjustments } from "./core/literatureGraph/provenance";
@@ -428,6 +432,7 @@ function renderOutput(
         try {
           await openVerifiedResearchWorkspaceEvidence(
             reference as unknown as EvidenceReferenceV2,
+            { openReader: openReaderFromPane(root) },
           );
         } catch (error) {
           // No generation check: a kept result can outlive the render that
@@ -789,7 +794,11 @@ export async function renderResearchWorkspaceView(
     title: string,
   ) =>
     guarded(root, `Opening ${title}`, async ({ generation }) => {
-      const opened = await openCanonicalReaderCapability({ paper, capability });
+      const opened = await openCanonicalReaderCapability({
+        paper,
+        capability,
+        pane: root,
+      });
       const message = opened.activated
         ? `${title} is open in the Paper Pilot pane of the Reader tab for “${paper.title}”.`
         : `The PDF for “${paper.title}” is open. Show the Paper Pilot pane in the Reader and choose ${title}.`;
@@ -1465,10 +1474,12 @@ export function registerResearchWorkspacePaneSection() {
     pluginID: config.addonID,
     header: {
       l10nID: getLocaleID("item-section-research-workspace-head-text"),
+      l10nArgs: "{}",
       icon: `chrome://${config.addonRef}/content/icons/favicon@0.5x.png`,
     },
     sidenav: {
       l10nID: getLocaleID("item-section-research-workspace-sidenav-tooltip"),
+      l10nArgs: "{}",
       icon: `chrome://${config.addonRef}/content/icons/favicon@0.5x.png`,
     },
     bodyXHTML:
@@ -1484,7 +1495,7 @@ export function registerResearchWorkspacePaneSection() {
       if (!item) return;
       // A reader tab shows its parent item; analyse the PDF that is open.
       const target =
-        (tabType === "reader" && readerTabAttachment(body)) || item;
+        (tabType === "reader" && readerPDFAttachment(body, item.id)) || item;
       await renderResearchWorkspaceView(body, target, {
         deferPaperLoad: true,
       });
@@ -1498,24 +1509,6 @@ export function registerResearchWorkspacePaneSection() {
   }
   registeredPaneKey = typeof key === "string" ? key : undefined;
   registered = true;
-}
-
-/** The PDF attachment open in the selected reader tab, if any. */
-function readerTabAttachment(body: HTMLElement) {
-  try {
-    const win = body.ownerDocument?.defaultView as
-      | { Zotero_Tabs?: { selectedID?: string } }
-      | null
-      | undefined;
-    const tabID = win?.Zotero_Tabs?.selectedID;
-    const reader = tabID ? Zotero.Reader?.getByTabID?.(tabID) : undefined;
-    const attachment = reader?.itemID
-      ? Zotero.Items?.get?.(reader.itemID)
-      : undefined;
-    return attachment?.isPDFAttachment?.() ? attachment : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 export function supportsResearchWorkspacePaneItem(item: any) {

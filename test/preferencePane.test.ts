@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
 
 import { config } from "../package.json";
 import { registerPrefsScripts } from "../src/modules/preferenceScript";
@@ -25,6 +26,57 @@ const fluent = readFileSync(
   join(process.cwd(), "addon", "locale", "en-US", "preferences.ftl"),
   "utf8",
 );
+
+test("the external preference script binds only its own pane once", () => {
+  assert.doesNotMatch(template, /\bonload\s*=/i);
+  const window = {};
+  const events: string[] = [];
+  let onLoad: ((event: { target: { id: string } }) => void) | undefined;
+  const script = readFileSync("addon/chrome/content/preferences.js", "utf8");
+  runInNewContext(script, {
+    window,
+    document: {
+      addEventListener(
+        type: string,
+        listener: typeof onLoad,
+        capture: boolean,
+      ) {
+        assert.equal(type, "load");
+        assert.equal(capture, true);
+        onLoad = listener;
+      },
+      removeEventListener(
+        type: string,
+        listener: typeof onLoad,
+        capture: boolean,
+      ) {
+        assert.equal(type, "load");
+        assert.equal(capture, true);
+        assert.equal(listener, onLoad);
+        onLoad = undefined;
+      },
+    },
+    Zotero: {
+      __addonInstance__: {
+        hooks: {
+          onPrefsEvent(type: string, pane: { window: unknown }) {
+            assert.equal(pane.window, window);
+            events.push(type);
+          },
+        },
+      },
+    },
+  });
+  for (const id of [
+    "other",
+    "zotero-prefpane-__addonRef__",
+    "zotero-prefpane-__addonRef__",
+  ]) {
+    onLoad?.({ target: { id } });
+  }
+  assert.deepEqual(events, ["load"]);
+  assert.equal(onLoad, undefined);
+});
 
 type Listener = () => void;
 

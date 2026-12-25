@@ -21,6 +21,10 @@ import {
   matchArmedArea,
   restorableTool,
 } from "../src/modules/figureExplain/explainMode";
+import {
+  armFigureMode,
+  disarmAllFigureModes,
+} from "../src/modules/ui/figureExplainTool";
 
 function span(text: string, rect: [number, number, number, number]) {
   return {
@@ -321,6 +325,64 @@ test("an armed reader completes only with an area annotation of its own PDF", ()
     matchArmedArea(armed, area, 1_000 + EXPLAIN_MODE_TIMEOUT_MS + 1),
     undefined,
   );
+});
+
+test("figure notifications belong to the reader that drew the area, even for the same PDF", () => {
+  const runtime = globalThis as any;
+  const previous = { addon: runtime.addon, Zotero: runtime.Zotero };
+  const opened: string[] = [];
+  let notify: _ZoteroTypes.Notifier.Notify = () =>
+    assert.fail("Missing figure observer");
+  let unregistered = false;
+  runtime.addon = { data: {} };
+  runtime.Zotero = {
+    Items: {
+      get: (id: number) => ({
+        isAnnotation: () => true,
+        key: "area-" + id,
+        annotationType: "image",
+        parentItemID: 8,
+      }),
+    },
+    Date: { sqlToDate: () => new Date() },
+    Notifier: {
+      registerObserver(observer: { notify: typeof notify }) {
+        notify = observer.notify;
+        return "observer";
+      },
+      unregisterObserver() {
+        unregistered = true;
+      },
+    },
+  };
+  try {
+    const arm = (id: string) =>
+      armFigureMode({ _instanceID: id, itemID: 8 }, ({ annotationKey }) =>
+        opened.push(id + "/" + annotationKey),
+      );
+    arm("first");
+    notify("add", "item", [1], { 1: { instanceID: "second" } });
+    assert.deepEqual(opened, []);
+
+    arm("second");
+    // No instance ID and two armed readers makes ownership ambiguous.
+    notify("add", "item", [2], {});
+    assert.deepEqual(opened, []);
+    notify("add", "item", [3, 4], {
+      3: { instanceID: "second" },
+      4: { instanceID: "second" },
+    });
+    assert.deepEqual(opened, ["second/area-3"]);
+    assert.equal(unregistered, false);
+
+    // Older notifications can still complete the only remaining reader.
+    notify("add", "item", [5], {});
+    assert.deepEqual(opened, ["second/area-3", "first/area-5"]);
+    assert.equal(unregistered, true);
+  } finally {
+    disarmAllFigureModes();
+    Object.assign(runtime, previous);
+  }
 });
 
 test("the mode restores the previous tool but never the area tool itself", () => {

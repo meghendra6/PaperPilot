@@ -107,7 +107,10 @@ function appendFallbackMenuItem(params: {
     : doc.createElement("menuitem");
   menuItem.id = params.itemID;
   menuItem.setAttribute("label", FALLBACK_LABEL);
-  menuItem.addEventListener("command", () => launch(undefined, params.origin));
+  menuItem.addEventListener("command", () => {
+    const pane = (params.win as _ZoteroTypes.MainWindow).ZoteroPane;
+    launch(pane?.getSelectedItems?.() ?? [], params.origin);
+  });
   popup.appendChild(menuItem);
 }
 
