@@ -1,3 +1,5 @@
+import { retrievalWords } from "../../../../context/retrievalWords";
+
 const STOPWORDS = new Set([
   "a",
   "an",
@@ -76,10 +78,7 @@ function eastAsianNgrams(word: string) {
 }
 function tokenizeHybridOccurrences(text: string) {
   const normalized = normalize(String(text || ""));
-  const raw =
-    normalized.match(
-      /\p{Script=Han}+|\p{Script=Hiragana}+|\p{Script=Katakana}+|[가-힣]+|[\p{L}\p{N}]+(?:[-_.][\p{L}\p{N}]+)*/gu,
-    ) ?? [];
+  const raw = retrievalWords(normalized, "identifiers");
   const tokens = [];
   for (const token of raw) {
     if (STOPWORDS.has(token)) continue;

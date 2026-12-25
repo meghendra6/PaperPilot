@@ -13,9 +13,12 @@ import {
   MATH_WALKTHROUGH,
 } from "../readerActionPrompt";
 import { studyContext, studyDraft } from "./draft";
-import { buildPaperMap } from "./map";
+import { buildPaperMap, MAX_TEXT, type MapEntry } from "./map";
+import { findMentions } from "./mentions";
+import { explainView } from "./explainView";
 import { studyControls, short } from "./controls";
 import { studyNotebook, type StudyAnchor, type StudyNote } from "./notes";
+import { practiceGlossary, type GlossaryTerm } from "./practice";
 
 export type StudyTab = "map" | StudyNote["kind"];
 
@@ -59,8 +62,21 @@ export function showStudyPanel(options: PanelOptions) {
   let latestAction = 0;
   let saving = false;
   let hasEdits = () => false;
+  async function readMap(snapshot: RequestContextSnapshot) {
+    const { content } = await readRequestPaperContent(snapshot);
+    // Retain only the text used by the map for lazy mention lookups. One
+    // extra character tells both callers when to show the partial-text cue.
+    const source = {
+      fullText: (content.markdownText || content.fullText).slice(
+        0,
+        MAX_TEXT + 1,
+      ),
+      extractionMethod: content.extractionMethod,
+    };
+    return { ...buildPaperMap(source), source };
+  }
   let mapRequest:
-    | { key: string; result: Promise<ReturnType<typeof buildPaperMap>> }
+    | { key: string; result: ReturnType<typeof readMap> }
     | undefined;
   function loadMap(snapshot: RequestContextSnapshot) {
     const key = JSON.stringify([
@@ -68,9 +84,7 @@ export function showStudyPanel(options: PanelOptions) {
       snapshot.contentFingerprint,
     ]);
     if (mapRequest?.key === key) return mapRequest.result;
-    const result = readRequestPaperContent(snapshot).then(({ content }) =>
-      buildPaperMap(content),
-    );
+    const result = readMap(snapshot);
     mapRequest = { key, result };
     void result.catch(() => {
       if (mapRequest?.result === result) mapRequest = undefined;
@@ -122,12 +136,11 @@ export function showStudyPanel(options: PanelOptions) {
     return node;
   }
 
+  const canLeave = () =>
+    !hasEdits() ||
+    mount.ownerDocument.defaultView?.confirm("Discard unsaved changes?");
   const close = () => {
-    if (
-      hasEdits() &&
-      !mount.ownerDocument.defaultView?.confirm("Discard unsaved changes?")
-    )
-      return;
+    if (!canLeave()) return;
     delete panel.dataset.editing;
     panel.remove();
     options.input.focus();
@@ -245,7 +258,7 @@ export function showStudyPanel(options: PanelOptions) {
           .join(" · ");
         details.append(element("summary", "", label));
         if (extra) details.append(extra);
-        if (anchor.excerpt)
+        if (anchor.excerpt && (tab !== "map" || label !== anchor.excerpt))
           details.append(element("div", "pp-study-preview", anchor.excerpt));
         const row = actions();
         if (tab !== "map" || anchor.pageIndex === undefined)
@@ -254,21 +267,133 @@ export function showStudyPanel(options: PanelOptions) {
         return { details, row };
       }
       if (tab === "map" || !notebook) {
-        const { entries, truncated } = await loadMap(snapshot);
+        const { entries, truncated, source } = await loadMap(snapshot);
         if (!current() || !(await livePDF())) return;
         status.textContent = "";
+        function explain(entry?: MapEntry) {
+          const start = button("Explain it yourself", (requested) =>
+            contextAction(requested, () => {
+              const original = Array.from(body.children);
+              const scroll = body.scrollTop;
+              panel.dataset.editing = "true";
+              panel.dataset.explaining = "true";
+              controls.forEach(({ control }) => (control.disabled = true));
+              hasEdits = explainView({
+                body,
+                paperTitle: snapshot.paperTitle,
+                entries,
+                entry,
+                button,
+                reference,
+                check: (question, stillRequested) =>
+                  contextAction(stillRequested, () =>
+                    options.onAsk(
+                      question,
+                      studyContext(snapshot, entry ?? { excerpt: "" }),
+                      stillRequested,
+                    ),
+                  ),
+                copy: async (text, stillRequested) => {
+                  const { copyTextToClipboard } = await import(
+                    "../components/ChatMessage"
+                  );
+                  await contextAction(stillRequested, () =>
+                    copyTextToClipboard(text, mount.ownerDocument),
+                  );
+                },
+                leave() {
+                  if (!canLeave()) return;
+                  delete panel.dataset.editing;
+                  delete panel.dataset.explaining;
+                  controls.forEach(({ control }) => (control.disabled = false));
+                  hasEdits = () => false;
+                  body.replaceChildren(...original);
+                  start.focus();
+                  body.scrollTop = scroll;
+                },
+              });
+            }),
+          );
+          start.title = entry
+            ? "Practice explaining this passage in your own words"
+            : "Practice explaining the whole paper in your own words";
+          if (!entry) start.className = "pp-btn pp-btn--secondary";
+          return start;
+        }
+        function mentions(entry: MapEntry, details: HTMLDetailsElement) {
+          const passages = element("div", "pp-study-mentions");
+          passages.hidden = true;
+          details.append(passages);
+          const toggle = button("Mentions", (requested) =>
+            contextAction(requested, () => {
+              if (!passages.childElementCount) {
+                const result = findMentions(source, entry);
+                if (!result.passages.length)
+                  passages.append(
+                    muted("No explicit mentions found in the extracted text."),
+                  );
+                else passages.append(muted("In the text · " + entry.title));
+                for (const passage of result.passages) {
+                  const links = actions();
+                  reference(links, passage);
+                  links.append(
+                    ask(
+                      "Explain",
+                      buildReaderActionQuestion("explain").question,
+                      passage,
+                    ),
+                  );
+                  passages.append(
+                    element("div", "pp-study-preview", passage.excerpt),
+                    links,
+                  );
+                }
+                if (result.truncated)
+                  passages.append(
+                    muted("Partial results. Check the PDF for more."),
+                  );
+              }
+              passages.hidden = !passages.hidden;
+              toggle.setAttribute("aria-expanded", String(!passages.hidden));
+            }),
+          );
+          toggle.setAttribute("aria-expanded", "false");
+          toggle.title = "Find passages that refer to " + entry.title;
+          return toggle;
+        }
         const traceArgument = ask(
           "Trace argument",
           "Trace the paper’s argument from the research question through the method and key equations to the results, figures and tables. What does the evidence support, under what conditions and with what limitations? Separate the authors’ claims from your interpretation. Cite exact PDF passages where possible and flag missing evidence.",
           { excerpt: "" },
         );
         traceArgument.title = "Ask AI about the whole PDF";
+        const paper = actions();
+        paper.append(explain(), traceArgument);
+        body.append(paper);
+        const selection = snapshot.selectedText?.trim();
+        let selectedCard: HTMLDetailsElement | undefined;
+        if (selection) {
+          const selected: MapEntry = {
+            kind: "section",
+            title: "Selected passage",
+            excerpt: selection,
+            pageIndex: snapshot.pageIndex,
+            pageLabel: snapshot.pageLabel,
+          };
+          const { details, row } = card(
+            "Selected passage · " + short(selection, 44),
+            selected,
+          );
+          if (selected.pageIndex !== undefined) reference(row, selected);
+          row.append(explain(selected));
+          selectedCard = details;
+        }
         if (!entries.length) {
+          if (selectedCard) body.append(selectedCard);
           body.append(
             muted(
               "No headings, captions or numbered equations found in the PDF text.",
             ),
-            traceArgument,
           );
           return;
         }
@@ -288,6 +413,7 @@ export function showStudyPanel(options: PanelOptions) {
             ),
           );
           list.replaceChildren();
+          if (!kind && selectedCard) list.append(selectedCard);
           for (const entry of entries) {
             if (kind && entry.kind !== kind) continue;
             const title =
@@ -306,6 +432,8 @@ export function showStudyPanel(options: PanelOptions) {
                     entry,
                   ),
             );
+            if (entry.kind !== "section") row.append(mentions(entry, details));
+            row.append(explain(entry));
             const link = element("div", "pp-study-map-row");
             link.append(details);
             if (entry.pageIndex !== undefined) reference(link, entry);
@@ -328,7 +456,6 @@ export function showStudyPanel(options: PanelOptions) {
               : "From extracted text. Some locations may be missing.",
           ),
           group,
-          traceArgument,
           list,
         );
         show("");
@@ -347,11 +474,34 @@ export function showStudyPanel(options: PanelOptions) {
       search.placeholder = "Search";
       search.setAttribute("aria-label", names[tab] + " " + search.placeholder);
       const list = element("div", "pp-study-list");
+      let terms: GlossaryTerm[] = [];
+      const practice = button("Practice", (stillRequested) =>
+        contextAction(stillRequested, () => {
+          if (!terms.length) return;
+          practiceGlossary({
+            body,
+            terms,
+            reference,
+            button: (label, action, primary) =>
+              button(
+                label,
+                (requested) => contextAction(requested, action),
+                primary,
+              ),
+            onBack: () => {
+              browse();
+              practice.focus();
+            },
+          });
+        }),
+      );
       search.addEventListener("input", () => {
         try {
           book.check();
           renderList();
         } catch (error) {
+          terms = [];
+          practice.disabled = true;
           list.replaceChildren();
           report(error);
         }
@@ -376,7 +526,10 @@ export function showStudyPanel(options: PanelOptions) {
         hasEdits = () => false;
         controls.forEach(({ control }) => (control.disabled = false));
         const header = actions();
-        header.append(add, search);
+        header.append(add);
+        if (tab === "glossary" && notes.some((n) => n.kind === "glossary"))
+          header.append(practice);
+        header.append(search);
         body.replaceChildren(header, list);
         if (!book.persistent) body.prepend(muted(privacy));
         renderList(focusId);
@@ -450,10 +603,14 @@ export function showStudyPanel(options: PanelOptions) {
             ),
           );
         const senses = new Map<string, number>();
+        terms = [];
         for (const note of matches) {
-          if (note.kind === "glossary")
+          if (note.kind === "glossary") {
             senses.set(note.term, (senses.get(note.term) ?? 0) + 1);
+            terms.push(note);
+          }
         }
+        practice.disabled = !terms.length;
         for (const note of matches) {
           const info = element("div");
           if (note.kind === "glossary") {

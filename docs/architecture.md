@@ -226,7 +226,7 @@ AI service/runner and kernel broker with Node I/O. Preview proof does not establ
 the privileged Zotero bridge, installed XPI behavior, or Word interoperability.
 
 The pane opens with a reading view. `ui/reading.ts` owns the Tools disclosure,
-the empty conversation actions, passage follow-ups and the Resume panel.
+the empty conversation actions, chat follow-ups and the Resume panel.
 Tools hides the section stack and its resize handle together while preserving
 the saved state of the three inner sections. `ui/readingOverview.ts` presents
 a Research brief in the transcript slot with a direct save-to-note action.
@@ -289,9 +289,20 @@ overflow disclosure. The selection draft keeps its attachment and page.
 exact Explain, Math, Trace concept and Show evidence questions in ordinary chat
 with selected text or annotation quotes. Chat bubbles show a short excerpt
 and page for these actions. The request snapshot retains the complete
-question and attached text for editing and retries. The latest explanation's follow-up
-buttons pass the stored request context with a separate question. These
-controls leave the composer's text and selection alone.
+question and attached text for editing and retries.
+
+Only the latest completed exchange offers **Follow up**. The question and
+answer must match by turn, item, attachment and PDF revision. The pane
+rechecks the source and session before submitting a new question with
+the stored context. The next draft and live selection remain independent.
+`readingStudy/chatFollowUp.ts` builds ordinary chat prompts and short labels
+for the transcript, search and review. Chained prompts reuse the original
+topic. Passage presets retain their specialized actions.
+
+`ui/chatTools.ts` puts Actions, Study and the options toggle in the composer
+beside Send. Opening **⋯** reveals response length, Search, Resume when available,
+context details and the passive PDF scope. Explicit scopes, live selections
+and warnings remain visible when options are closed.
 
 `ui/readingScope.ts` samples the active split view for the paper and shows
 the live selection above the composer. The displayed scope is captured on
@@ -332,6 +343,28 @@ markers or page breaks where present. Unpaged excerpts require an exact
 match before navigation. Opening the map has no provider cost. Trace argument
 explicitly starts a grounded whole-paper chat request.
 
+The map recognizes inline structured abstract labels and skips reference
+lists until an explicit appendix heading. `sectionGroups.ts` recognizes
+common section headings in English, Korean, Chinese and Japanese.
+`context/retrievalWords.ts` separates East Asian script runs from adjacent
+identifiers before chat and workspace search apply their own token rules.
+
+`readingStudy/mentions.ts` searches the map's extracted text only when the
+reader asks for references to a numbered caption or equation. It groups
+nearby mentions within a page and returns up to twelve passages. Bare
+numbers do not count as equation references. A mention is a reading aid
+and carries no verification status.
+
+`readingStudy/explainView.ts` holds a temporary four-step draft for the
+whole PDF, a passage selected when Map opened, or one map entry.
+`selfExplanation.ts` chooses questions by heading or item type. Hints and
+source links are local. Whole-paper steps suggest places to reread by
+heading. Copy notes writes to the clipboard on request. Only Check with AI
+submits answered steps to ordinary chat, with the original passage and page
+bound through `studyContext` or an empty selection for the whole paper.
+The editor can be reopened from Study while the chat is visible. The chat
+retains its normal history and retry semantics. No study score is inferred.
+
 `readingStudy/index.ts` shares the transcript slot with the overview. The
 glossary and question list use editable, explicitly saved entries. The reader
 can return to the page or a retained answer, trace a concept, or reopen a
@@ -341,6 +374,11 @@ chat transcripts. Full history with a known revision writes versioned JSON in
 attachment and PDF revision. Other modes and unavailable revision metadata
 use session memory only. Deleting a chat can make an answer link unavailable.
 Use Remove in the study panel to delete an entry.
+
+`readingStudy/practice.ts` presents the current glossary search results one
+sense at a time. The panel checks the active PDF and history settings before
+revealing a saved meaning. Only the current round retains self-assessments.
+Practice never grades a Mastery round or writes a review schedule.
 
 Resume reading uses the newest saved session with messages for this paper
 when history is enabled. It uses the same guarded transition as Past sessions.

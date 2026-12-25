@@ -5,6 +5,8 @@ import {
 import type { MessageRecord } from "../message/types";
 import { boundedSelectionIndex } from "../context/nearbyContext";
 import { hasReadableSelection, readingQuestionLabel } from "../ui/reading";
+import { explanationLabel } from "../readingStudy/selfExplanation";
+import { chatFollowUpLabel } from "../readingStudy/chatFollowUp";
 
 function pageSuffix(page: { pageIndex?: number; pageLabel?: string }) {
   const label =
@@ -19,6 +21,8 @@ export function readingQuestionText(
   snapshot?: RequestContextSnapshot,
   fullSelection = false,
 ) {
+  const explanation = chatFollowUpLabel(question) ?? explanationLabel(question);
+  if (explanation) question = explanation;
   if (!hasReadableSelection(snapshot)) return question;
   const selection = buildRequestSelection(snapshot);
   if (!selection.selectedText?.trim()) return question;

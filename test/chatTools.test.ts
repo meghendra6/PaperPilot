@@ -111,9 +111,10 @@ function setup(options: {
     searchDelayMs: 0,
   });
   const root = tools.root as unknown as TestElement;
-  const [bar, commands, search] = root.children;
+  const bar = tools.bar as unknown as TestElement;
+  const [optionsRow, commands, search] = root.children;
   const [query, scope, close, results] = search.children;
-  const searchButton = bar.children[2];
+  const searchButton = optionsRow.children[1];
   const enterQuery = (value: string) => {
     query.value = value;
     query.dispatchEvent(new Event("input"));

@@ -73,23 +73,18 @@ test("reader pane exposes adjustable workspace, section, and overall heights", (
   );
 });
 
-test("chat composer keeps the Send control inset without covering text", () => {
+test("chat composer gives text its own full-width row above controls and Send", () => {
   assert.match(
     paneStyleSource,
-    /#chat-input-shell \{[\s\S]*?position: relative;/,
+    /#chat-input-shell \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, 1fr\) auto;/,
   );
   assert.match(
     paneStyleSource,
-    /#chat-input \{[\s\S]*?padding: 10px 84px 10px 12px;/,
+    /#chat-input \{[^}]*grid-column: 1 \/ -1;[^}]*width: 100%;/,
   );
-  assert.match(
-    paneStyleSource,
-    /#chat-input\[data-send-action="stopping"\] \{\s*padding-right: 124px;/,
-  );
-  assert.match(
-    paneStyleSource,
-    /#chat-send \{[\s\S]*?position: absolute;[\s\S]*?right: 12px;[\s\S]*?bottom: 12px;/,
-  );
+  assert.match(readerPaneSource, /sendButton\.before\(chatTools\.bar\)/);
+  assert.match(paneStyleSource, /#chat-send \{[^}]*grid-column: 2;/);
+  assert.doesNotMatch(paneStyleSource, /#chat-send \{[^}]*position: absolute;/);
 });
 
 test("run events keep the live transcript while a run is active", () => {

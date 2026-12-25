@@ -137,7 +137,7 @@ export function installReadingScope(params: {
         : count + " annotations"
       : hasQuote
         ? fixed
-          ? "Pinned passage"
+          ? "Pinned"
           : "Selection"
         : fixed
           ? "Whole PDF"
@@ -174,6 +174,7 @@ export function installReadingScope(params: {
       .join("\n");
     details.append(preview);
     card.dataset.selection = String(hasQuote);
+    card.dataset.passive = String(!fixed && !hasQuote);
     card.style.display = "flex";
     card.replaceChildren(details);
     function control(label: string, fn: () => void) {
@@ -202,7 +203,13 @@ export function installReadingScope(params: {
     })
     .catch(() => {});
   const timer = win.setInterval(() => {
-    if (card.isConnected && !doc.hidden && card.getClientRects().length)
+    // Chat options can hide the passive card. The visible composer still
+    // needs to notice the next selection and keep the page label current.
+    if (
+      card.isConnected &&
+      !doc.hidden &&
+      card.parentElement?.getClientRects().length
+    )
       render();
   }, 400);
   return {

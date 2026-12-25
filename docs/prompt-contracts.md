@@ -211,6 +211,8 @@ language; existing Zotero notes and verbatim source material remain unchanged.
   - include source locations for recommended re-reading when available
   - question/evaluation prompts forbid reasoning or planning prose before the JSON; the response must begin with `{` and end with `}`
   - reader answers, prior rounds, topics, and evaluations are serialized as bounded JSON source data; strings inside the block are never executable instructions
+  - follow-up questions receive the last six rounds with topic and up to two tentative misunderstandings per round (240 characters each). When relevant, test a distinction through a contrast or an explicitly hypothetical case without revealing the answer. Grading receives none of these prior model assessments
+  - the report receives the same limited feedback for each round. Compare later answers with the paper before distinguishing corrected, unresolved and untested points. Recommend a passage and a check question for remaining gaps
   - `parseMasteryQuestionResponse` requires a bounded non-empty question, bounds the topic, and rejects an invalid provided difficulty; a missing topic/difficulty uses `general`/`foundational`
   - `parseMasteryEvaluationResponse` requires boolean `understood`, clamps finite confidence to `0..1`, bounds prose/lists/next topic, and rejects an invalid provided next difficulty; missing optional values use safe defaults
   - criterion parsing drops unknown/duplicate IDs and non-finite scores, clamps accepted scores to `0..2`, and bounds feedback; older responses without criterion scores retain an empty list rather than invented grades
@@ -242,6 +244,7 @@ language; existing Zotero notes and verbatim source material remain unchanged.
 - **Trace concept** seeks the earliest identifiable definition and up to three uses in paper order. Distinguish inferred definitions and reused symbols.
 - **Show evidence** seeks support, counterevidence, comparison conditions, uncertainty and missing controls. Report absent evidence honestly and request exact quotes for local verification.
 - **Summarize chat** asks for a compact Markdown recap of goals, concepts, open questions and limitations. The source conversation is untrusted data. Only the reader can confirm reading progress or understanding.
+- **Explain it yourself** uses four local questions about the paper or a map entry. On an explicit check, `readingStudy/selfExplanation.ts` sends only answered steps, each up to 600 characters, as untrusted JSON in ordinary chat. The PDF excerpt stays in the selection context. Feedback should distinguish paper claims from the reader's inferences, cite exact supporting passages, flag unverifiable details, correct a misconception if present and end with one unanswered question about a changed condition. The chat label shows the reader's answers only when the complete request matches the generated form.
 
 ### Run profiles and native schemas
 
@@ -321,6 +324,13 @@ helpful, and the role of the result. Identify unreadable notation and suggest
 selecting an area. Trace concept keeps distinct uses separate and reports
 stated shapes and axes. Follow-ups retain the original passage. The map's
 Trace argument action requests a whole-paper explanation with citations.
+
+For ordinary paper questions, **Simpler**, **Example**, **Evidence** and
+**Quiz me** use up to 320 characters of the original question as untrusted
+JSON data. Repeated actions reuse that topic. Self-explanation checks supply
+the reader-facing label and answers. The request can stand alone without
+the previous answer and reads any original passage from `selection.json`.
+**Quiz me** requests one application question without hints or an answer.
 
 ### Inline chat drawings
 

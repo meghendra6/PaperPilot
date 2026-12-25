@@ -536,7 +536,7 @@ export function addMessage(
       }, 1500);
     });
     messageFooters.set(messageDiv, footer);
-    options.renderFollowUps?.(messageDiv);
+    options.renderFollowUps?.(footer);
     footer.appendChild(copyBtn);
     messageDiv.appendChild(footer);
   }

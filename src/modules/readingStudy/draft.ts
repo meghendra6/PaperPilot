@@ -6,6 +6,8 @@ import { citationForDisplay } from "../message/chatCitations";
 import type { MessageRecord } from "../message/types";
 import { compactChatDrawings } from "../session/readingText";
 import { limits, type StudyAnchor, type StudyNote } from "./notes";
+import { explanationLabel } from "./selfExplanation";
+import { chatFollowUpLabel } from "./chatFollowUp";
 
 export function studyContext(
   snapshot: RequestContextSnapshot,
@@ -146,6 +148,8 @@ export function studyDraft(params: {
       ? { answer: { sessionId, messageId: assistant.id } }
       : {}),
   };
+  const request =
+    user?.request?.question ?? user?.text ?? message?.request?.question ?? "";
   const note: StudyNote =
     tab === "glossary"
       ? {
@@ -157,10 +161,9 @@ export function studyDraft(params: {
           ...base,
           kind: tab,
           question: (
-            user?.request?.question ??
-            user?.text ??
-            message?.request?.question ??
-            ""
+            chatFollowUpLabel(request) ??
+            explanationLabel(request) ??
+            request
           ).slice(0, limits.question),
           resolved: false,
         };

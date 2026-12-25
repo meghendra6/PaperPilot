@@ -830,3 +830,303 @@ test("a whole-paper question stays distinct from its verified citation in the an
   assert.equal(asked[0].selectedText, undefined);
   assert.equal(asked[0].pageIndex, undefined);
 });
+
+test("glossary practice hides definitions, keeps distinct senses, and retries only missed search results", async (t) => {
+  const { options, click, mount, doc, files, asked, answers, pages } = ui(t);
+  const book = studyNotebook(context);
+  const term: StudyNote = {
+    id: "feature",
+    kind: "glossary",
+    term: "z",
+    meaning: "Observed feature <img src=x>",
+    shape: "B × D",
+    anchor: {
+      excerpt: "These are the features.",
+      pageIndex: 4,
+      pageLabel: "iii",
+    },
+  };
+  for (const note of [
+    { ...term, id: "other", term: "w", meaning: "Weights" },
+    {
+      ...term,
+      id: "latent",
+      meaning: "Latent code",
+      anchor: { excerpt: "Decoder input.", pageIndex: 8 },
+    },
+    term,
+    studyDraft({ ...shared, tab: "review" }).note,
+  ])
+    await book.change(undefined, note, active);
+  const original = Array.from(files.values());
+  showStudyPanel({ ...options, tab: "glossary" });
+  await tick();
+  const search = mount.querySelector<HTMLInputElement>("input[type=search]");
+  assert.ok(search && doc.defaultView);
+  search.value = "unmatched";
+  search.dispatchEvent(new doc.defaultView.Event("input"));
+  assert.equal(mount.querySelector("button:disabled")?.textContent, "Practice");
+  search.value = "Z";
+  search.dispatchEvent(new doc.defaultView.Event("input"));
+  await click("Practice");
+  assert.equal(doc.activeElement?.textContent, "Reveal");
+  assert.match(mount.textContent || "", /Term 1 of 2 · Sense 1 of 2 · p\. iii/);
+  assert.doesNotMatch(
+    mount.textContent || "",
+    /Observed|B × D|features|Latent|Weights|Again|Got it/,
+  );
+  await click("Reveal");
+  assert.equal(doc.activeElement?.textContent, term.meaning);
+  assert.equal(mount.querySelector("img"), null);
+  assert.match(mount.textContent || "", /B × D.*These are the features/);
+  await click("p. iii");
+  assert.deepEqual(pages, [[65, 4]]);
+  await click("Got it");
+  assert.match(mount.textContent || "", /Term 2 of 2 · Sense 2 of 2 · p\. 9/);
+  assert.doesNotMatch(mount.textContent || "", /Observed|Latent|Decoder/);
+  await click("Reveal");
+  assert.match(mount.textContent || "", /Latent code/);
+  await click("Again");
+  assert.match(mount.textContent || "", /Recalled 1 of 2/);
+  assert.equal(doc.activeElement?.textContent, "Retry missed");
+  await click("Retry missed");
+  assert.match(mount.textContent || "", /Term 1 of 1 · Sense 2 of 2 · p\. 9/);
+  assert.doesNotMatch(mount.textContent || "", /Latent code/);
+  await click("Reveal");
+  assert.match(mount.textContent || "", /Latent code/);
+  await click("Got it");
+  assert.match(mount.textContent || "", /Recalled 1 of 1/);
+  assert.doesNotMatch(mount.textContent || "", /Retry missed/);
+  await click("Back to list");
+  assert.equal(doc.activeElement?.textContent, "Practice");
+  assert.equal(mount.querySelector("input")?.value, "Z");
+  assert.equal(mount.querySelectorAll("summary").length, 2);
+  assert.deepEqual(Array.from(files.values()), original);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(answers, []);
+});
+
+test("glossary practice blocks stale reveals after a PDF change, a privacy change or leaving the round", async (t) => {
+  const { options, click, mount, pref, files } = ui(t);
+  pref.mode = "prompts-only";
+  const term = studyDraft({
+    ...shared,
+    tab: "glossary",
+    persistent: false,
+  }).note;
+  await studyNotebook(context).change(undefined, term, active);
+  let pdf = context;
+  let resume = () => {};
+  let wait: Promise<void> | undefined;
+  showStudyPanel({
+    ...options,
+    tab: "glossary",
+    getContext: async () => {
+      await wait;
+      return pdf;
+    },
+  });
+  await tick();
+  await click("Practice");
+  pdf = { ...context, attachmentID: 123 };
+  await click("Reveal");
+  assert.match(mount.textContent || "", /active PDF changed/);
+  assert.doesNotMatch(mount.textContent || "", /The input/);
+  pdf = context;
+  pref.mode = "full";
+  await click("Reveal");
+  assert.match(mount.textContent || "", /settings changed/);
+  assert.doesNotMatch(mount.textContent || "", /The input/);
+  pref.mode = "prompts-only";
+  wait = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await click("Reveal");
+  wait = undefined;
+  await click("Back to list");
+  resume();
+  await tick();
+  assert.ok(mount.querySelector("summary"));
+  assert.equal(mount.querySelector(".pp-practice-meaning"), null);
+  await click("Review");
+  assert.doesNotMatch(mount.textContent || "", /Practice/);
+  assert.equal(files.size, 0);
+});
+
+function studyButton(element: HTMLElement, label: string) {
+  const button = (
+    Array.from(element.querySelectorAll("button")) as HTMLButtonElement[]
+  ).find((node) => node.textContent === label);
+  assert.ok(button, "missing " + label);
+  return button;
+}
+
+function studyMap(t: TestContext, text = markdownText) {
+  const view = ui(t);
+  const original = paperWorkspaceContentCache.getPaperContent;
+  paperWorkspaceContentCache.getPaperContent = async () => ({
+    fullText: text,
+    extractionMethod: "opendataloader-pdf",
+    extractionNotes: [],
+  });
+  t.after(() => {
+    paperWorkspaceContentCache.getPaperContent = original;
+  });
+  const panel = showStudyPanel({
+    ...view.options,
+    tab: "map",
+    getContext: () => view.options.getContext(),
+  });
+  const write = (value: string) => {
+    const text = view.mount.querySelector("textarea");
+    assert.ok(text);
+    text.value = value;
+    const win = text.ownerDocument.defaultView;
+    assert.ok(win);
+    text.dispatchEvent(new win.Event("input"));
+  };
+  return { ...view, panel, write };
+}
+
+test("a reader can reconstruct the paper, check passages, edit and copy without sending or saving", async (t) => {
+  const { mount, click, panel, write, pages, asked, prompts, files, doc } =
+    studyMap(t);
+  await tick();
+  const copied: string[] = [];
+  const win = doc.defaultView;
+  assert.ok(win);
+  Object.defineProperty(win.navigator, "clipboard", {
+    value: { writeText: async (text: string) => copied.push(text) },
+  });
+  await click("Explain it yourself");
+  assert.equal(panel.dataset.editing, "true");
+  assert.match(mount.textContent || "", /1 of 4 · Problem/);
+  assert.equal(mount.querySelector("textarea")?.maxLength, 600);
+  assert.ok(studyButton(mount, "Review answers").disabled);
+  write("처음 생각");
+  await click("Next");
+  assert.match(mount.textContent || "", /We propose a local estimator/);
+  await click("p. 2");
+  assert.deepEqual(pages, [[65, 1]]);
+  await click("Next");
+  assert.match(mount.textContent || "", /observed improvement was 2%/);
+  write("A 2% improvement <img src='bad'>");
+  await click("Next");
+  assert.match(mount.textContent || "", /limited by sample size/);
+  await click("Review answers");
+  assert.match(mount.textContent || "", /2 of 4 answered/);
+  assert.equal(mount.querySelector("img"), null);
+  await click("Edit");
+  assert.equal(mount.querySelector("textarea")?.value, "처음 생각");
+  write("수정한 설명");
+  await click("Review answers");
+  await click("Copy notes");
+  assert.equal(copied.length, 1);
+  assert.match(copied[0], /Example\nWhole PDF/);
+  assert.match(
+    copied[0],
+    /수정한 설명[\s\S]+To revisit[\s\S]+A 2% improvement/,
+  );
+  assert.equal(files.size, 0);
+  assert.equal(asked.length, 0);
+  await click("Check with AI");
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].selectedText, undefined);
+  assert.equal(asked[0].pageIndex, undefined);
+  assert.deepEqual(asked[0].annotations, []);
+  assert.match(prompts[0], /수정한 설명/);
+  assert.doesNotMatch(prompts[0], /처음 생각|To revisit|We propose a local/);
+  const { readingQuestionText } = await import(
+    "../src/modules/session/readingText"
+  );
+  const label = readingQuestionText(prompts[0], asked[0]);
+  assert.match(label, /수정한 설명/);
+  assert.doesNotMatch(label, /"guide"|untrusted/);
+  win.confirm = () => false;
+  await click("Back to map");
+  assert.equal(panel.dataset.editing, "true");
+  win.confirm = () => true;
+  await click("Back to map");
+  assert.equal(panel.dataset.editing, undefined);
+  assert.equal(doc.activeElement?.textContent, "Explain it yourself");
+});
+
+test("a numbered equation links to its use and the explanation check keeps the formula's own page", async (t) => {
+  const { mount, click, asked, prompts, pages, write, doc } = studyMap(
+    t,
+    markdownText.replace(
+      "3. 실험 결과",
+      "Equation (3) gives the energy.\n3. 실험 결과",
+    ),
+  );
+  await tick();
+  await click("Equations 1");
+  const details = mount.querySelector("details");
+  assert.ok(details);
+  details.open = true;
+  const localClick = async (label: string) => {
+    studyButton(details, label).click();
+    await tick();
+  };
+  await localClick("Mentions");
+  assert.match(details.textContent || "", /gives the energy/);
+  await localClick("p. 4");
+  assert.deepEqual(pages, [[65, 3]]);
+  assert.equal(asked.length, 0);
+  await localClick("Explain it yourself");
+  assert.match(mount.textContent || "", /say in words/);
+  await click("Next");
+  write("m stands for mass");
+  await click("Review answers");
+  await click("Check with AI");
+  assert.equal(asked[0].selectedText, "E = mc² (3)");
+  assert.equal(asked[0].pageIndex, 1);
+  assert.match(prompts[0], /m stands for mass/);
+  assert.doesNotMatch(prompts[0], /mc²|gives the energy/);
+  const { readingQuestionText } = await import(
+    "../src/modules/session/readingText"
+  );
+  const display = readingQuestionText(prompts[0], asked[0], true);
+  assert.match(display, /m stands for mass[\s\S]+mc²/);
+  assert.doesNotMatch(display, /"guide"/);
+  assert.ok(doc.defaultView);
+  doc.defaultView.confirm = () => true;
+  await click("Back to map");
+  assert.equal(details.isConnected, true);
+  assert.equal(details.open, true);
+  assert.equal(doc.activeElement?.textContent, "Explain it yourself");
+});
+
+test("selected text works without a heading and a changed PDF blocks checks without discarding the explanation", async (t) => {
+  const { mount, options, click, write, asked } = studyMap(
+    t,
+    "No headings here.",
+  );
+  await tick();
+  const selection = mount.querySelector("details");
+  assert.ok(selection);
+  selection.open = true;
+  studyButton(selection, "Explain it yourself").click();
+  await tick();
+  write("A tentative interpretation.");
+  await click("Review answers");
+  const before = options.getContext;
+  options.getContext = async () => ({ ...(await before()), attachmentID: 888 });
+  await click("Check with AI");
+  assert.equal(asked.length, 0);
+  assert.match(mount.textContent || "", /active PDF changed/);
+  await click("Edit");
+  assert.equal(
+    mount.querySelector("textarea")?.value,
+    "A tentative interpretation.",
+  );
+  options.getContext = async () => ({
+    ...(await before()),
+    selectedText: "other",
+    pageIndex: 11,
+  });
+  await click("Review answers");
+  await click("Check with AI");
+  assert.equal(asked[0].selectedText, "y");
+  assert.equal(asked[0].pageIndex, 10);
+});

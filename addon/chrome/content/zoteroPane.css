@@ -821,13 +821,19 @@
 }
 
 .pp-reading-followups {
-  border-top: 1px solid var(--pp-border-light);
-  padding-block-start: 6px;
+  margin-inline-end: auto;
 }
-
-.pp-reading-followups .pp-btn {
+.pp-reading-followups[open] {
+  flex-basis: 100%;
+}
+.pp-reading-followups .pp-reading-actions {
+  margin-block-start: 2px;
+}
+.pp-message-footer .pp-reading-followups .pp-btn {
   color: var(--pp-text-accent);
-  padding-inline: 4px;
+  margin: 0;
+  padding-inline: 6px;
+  border-radius: var(--pp-radius-sm);
 }
 
 .pp-reading-passage,
@@ -928,15 +934,26 @@
    11. Chat input
    ============================================================ */
 #chat-input-shell {
-  position: relative;
-  display: flex;
-  align-items: stretch;
-  width: 100%;
-  background-color: var(--pp-bg-input);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 4px;
+  background-color: var(--pp-bg-secondary);
+  border: 1px solid var(--pp-border-medium);
   border-radius: var(--pp-radius-md);
-  padding: 6px;
+  padding: 2px 6px 6px;
+  margin-inline: 2px;
   box-sizing: border-box;
-  max-width: 100%;
+}
+
+#chat-input-shell:focus-within {
+  border-color: var(--pp-text-accent);
+  outline: var(--pp-focus-width) solid var(--pp-focus-color);
+  outline-offset: -1px;
+}
+/* The shell supplies the focus ring for text entry. Buttons keep their own. */
+#paper-pilot-container #chat-input:focus-visible {
+  outline: none;
 }
 
 #paper-pilot-composer {
@@ -948,14 +965,16 @@
 }
 
 #chat-input {
-  flex: 1;
-  width: auto;
+  grid-column: 1 / -1;
+  width: 100%;
   min-width: 0;
-  min-height: 72px;
+  min-height: 42px;
   max-height: 180px;
-  padding: 10px 84px 10px 12px;
-  border: 1px solid var(--pp-border-medium);
-  border-radius: var(--pp-radius-md);
+  padding: 8px 4px;
+  margin: 0;
+  border: none;
+  outline: none;
+  box-shadow: none;
   font-family: inherit;
   font-size: var(--pp-font-size-base);
   line-height: 1.5;
@@ -964,24 +983,17 @@
   box-sizing: border-box;
   scrollbar-width: none;
   -ms-overflow-style: none;
-  background: var(--pp-bg-primary);
+  background: transparent;
   color: var(--pp-text-primary);
 }
 
 /* Send is the only filled control in chat. Stop switches to the neutral
    button surface with a square mark, so a running answer reads as
    "press to halt" and never as a second Send. */
-/* "Stopping…" is the widest label. The input reserves room for it only
-   while it shows, so typed text never runs under the button. */
-#chat-input[data-send-action="stopping"] {
-  padding-right: 124px;
-}
-
 #chat-send {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  z-index: 1;
+  grid-column: 2;
+  justify-self: end;
+  margin: 0;
   min-width: 60px;
   height: 30px;
   min-height: 30px;
@@ -4696,10 +4708,7 @@ button.pprw-render-evidence-link {
 #paper-pilot-container [hidden] {
   display: none !important;
 }
-/* Search results and the save or send previews share one capped area, so
-   #chat-messages keeps its own minimum height. The bar and status never
-   shrink. The extras shrink and scroll first. The padding keeps edge focus
-   rings inside the scroll box. */
+/* Only open panels and notices take space above the composer. */
 .pp-chat-tools {
   flex: 0 0 auto;
   display: flex;
@@ -4707,8 +4716,16 @@ button.pprw-render-evidence-link {
   min-width: 0;
   max-height: min(260px, 36vh);
   overflow-y: auto;
-  padding: 4px;
+  padding-inline: 4px;
   box-sizing: border-box;
+}
+.pp-chat-tools[data-options-open="false"] .pp-chat-context-status__details,
+.pp-chat-tools[data-options-open="false"]
+  ~ #paper-pilot-draft[data-passive="true"] {
+  display: none !important;
+}
+.pp-chat-options {
+  padding-block: 4px;
 }
 .pp-chat-tools > * {
   flex: 0 0 auto;
@@ -4725,6 +4742,22 @@ button.pprw-render-evidence-link {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+}
+#chat-input-shell .pp-chat-tools__bar {
+  min-width: 0;
+  justify-content: flex-start;
+}
+#chat-input-shell .pp-chat-tools__bar .pp-btn {
+  min-height: 28px;
+  padding-inline: 6px;
+  color: var(--pp-text-secondary);
+}
+#chat-input-shell .pp-chat-tools__bar .pp-btn:last-child {
+  min-width: 28px;
+  font-size: 17px;
+}
+#chat-input-shell .pp-chat-tools__bar .pp-btn[aria-expanded="true"] {
+  color: var(--pp-text-accent);
 }
 .pp-chat-tools .pp-btn {
   min-height: 26px;
@@ -4821,7 +4854,6 @@ button.pprw-render-evidence-link {
   color: var(--pp-text-secondary);
   line-height: 1.4;
   overflow-wrap: anywhere;
-  margin-block: 4px;
 }
 /* Warnings come first and wrap in full. Routine diagnostics stay on one line,
    and the element title carries the full text. */
@@ -4829,6 +4861,7 @@ button.pprw-render-evidence-link {
   display: block;
   color: var(--pp-warning);
   font-weight: 600;
+  margin-block: 4px;
 }
 .pp-chat-context-status__details {
   display: block;
@@ -5000,6 +5033,7 @@ button.pprw-render-evidence-link {
   border: 1px solid var(--pp-border-light);
 }
 .pp-message-wrapper:focus-visible,
+.pp-chat-tools__bar :focus-visible,
 .pp-chat-tools :focus-visible,
 #paper-pilot-draft :focus-visible {
   outline: var(--pp-focus-width) solid var(--pp-focus-color);
@@ -5099,7 +5133,8 @@ button.pprw-render-evidence-link {
   padding: 3px 6px;
   font-size: var(--pp-font-size-sm);
 }
-.pp-study .pp-btn[aria-pressed="true"] {
+.pp-study .pp-btn[aria-pressed="true"],
+.pp-study .pp-btn[aria-expanded="true"] {
   color: var(--pp-text-accent);
   background: var(--pp-bg-accent);
   font-weight: 600;
@@ -5141,6 +5176,31 @@ button.pprw-render-evidence-link {
 .pp-study-actions > input[type="search"] {
   flex: 1 1 100px;
 }
+.pp-practice-term {
+  display: block;
+  margin-top: 6px;
+  font-size: 1.15em;
+}
+.pp-practice-meaning,
+.pp-explain-response {
+  white-space: pre-wrap;
+}
+.pp-explain-heading {
+  display: block;
+  font-size: 1.08em;
+}
+.pp-study[data-explaining] summary {
+  color: var(--pp-text-accent);
+  cursor: pointer;
+}
+.pp-study[data-explaining] details > * + *,
+.pp-study-mentions > * + * {
+  margin-block-start: 6px;
+}
+.pp-study[data-explaining] textarea {
+  resize: vertical;
+  min-height: 4.5em;
+}
 .pp-study-preview,
 .pp-study-muted,
 .pp-study-status {
@@ -5161,8 +5221,7 @@ button.pprw-render-evidence-link {
   display: none;
 }
 .pp-study-item summary,
-.pp-reading-panel summary,
-.pp-reading-followups summary {
+.pp-reading-panel summary {
   color: var(--pp-text-accent);
   font-weight: 500;
   cursor: pointer;
@@ -5171,11 +5230,32 @@ button.pprw-render-evidence-link {
 .pp-study-item summary {
   font-weight: 600;
 }
-.pp-reading-followups details {
+.pp-reading-followups summary {
+  box-sizing: border-box;
+  padding-block: 3px;
+  min-height: 24px;
   font-size: var(--pp-font-size-sm);
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+  color: var(--pp-text-accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
 }
-.pp-reading-followups details[open] {
-  flex-basis: 100%;
+.pp-reading-followups summary::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin-top: -3px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.pp-reading-followups[open] summary::after {
+  margin-top: 3px;
+  transform: rotate(-135deg);
 }
 .pp-chat-review.pp-reading-panel {
   display: grid;
@@ -5230,6 +5310,7 @@ button.pprw-render-evidence-link {
 }
 #paper-pilot-draft .pp-btn {
   flex: none;
+  margin: 0;
   padding: 2px 4px;
   min-height: 24px;
 }
@@ -5325,6 +5406,8 @@ dialog.pp-drawing-floating {
   margin-inline: 0;
 }
 #chat-messages .pp-message--ai {
+  width: 100%;
+  box-sizing: border-box;
   padding-inline: 6px;
   border: 0;
   background: transparent;
@@ -5337,6 +5420,10 @@ dialog.pp-drawing-floating {
 #chat-messages .pp-message-footer > .pp-btn,
 #chat-messages .pp-message-actions:not([open]) > summary {
   background: transparent;
+  color: var(--pp-text-secondary);
+  padding-inline: 6px;
+}
+#chat-messages .pp-message-footer > .pp-original-page {
   color: var(--pp-text-accent);
 }
 

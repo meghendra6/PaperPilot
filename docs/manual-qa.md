@@ -45,7 +45,7 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 
 - [ ] Confirm the reader opens with the paper title, current page, AI settings, Tools, conversation and composer. Workbench, Related papers, Past sessions and the workspace resize handle should all be hidden
 - [ ] Open **Tools**. Confirm Workbench starts expanded while Related papers and Past sessions start collapsed on a fresh profile. Hide the tools and run **Paper overview** from the empty conversation. It should show the Research brief in place with Back, Run again and Save to note
-- [ ] After a selection explanation, type a draft and change the PDF selection. Try **Simpler**, **Example**, **Math**, **Evidence** and **Draw**. Each should use the original source and preserve the draft
+- [ ] After a selection explanation, type a draft and change the PDF selection. Under **Follow up**, try **Simpler**, **Example**, **Math**, **Evidence** and **Draw**. Each should use the original source and preserve the draft.
 - [ ] Save a chat and start a blank session. **Resume reading** should reopen the latest saved conversation for the same paper without a model call. Use **Resume** in an active conversation to check the previous question, quote, page, answer and any recap. Replace the attachment and verify the old link refuses to jump. Repeat with history off and prompts-only
 - [ ] Toggle all three disclosures with mouse, Enter, and Space; restart Zotero and confirm their state persists
 - [ ] Complete a workbench or related-papers action while its section is collapsed and confirm only its summary/update dot changes—the section must not open itself
@@ -123,6 +123,14 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 
 ### Reading a paper in a narrow pane
 
+- [ ] Start with no selection. Open **⋯**, change response length and press Escape. Check that focus returns to the toggle. Open **Search** and **Resume** from the same menu. Selections, explicit Whole PDF and annotation warnings must remain visible with the menu closed.
+- [ ] Ask a free-form question. Open **Follow up** below a long answer. Verify all choices are reachable and Escape returns to the disclosure. Try **Evidence** and then **Quiz me**. Check that each uses the original topic and passage and leaves a new draft untouched. Answer the quiz in chat and verify feedback against the PDF.
+- [ ] Switch attachments on the same paper, replace a PDF, change sessions and repeat during a run. Stale follow-ups must not send. Earlier answers should lose the disclosure when another question is submitted.
+- [ ] In **Study → Map**, compare inline abstract headings, CJK captions and a lettered appendix after the references with the PDF. Confirm that page links and unpaged searches open the intended passages.
+- [ ] Choose **Explain it yourself** at the top of Map. Answer one step, skip another, use **Hint** and **Check the paper** when available, then edit an earlier answer. Check that **Copy notes** includes the title and marks unanswered questions for review. Nothing should enter chat until **Check with AI**.
+- [ ] Repeat from a selection, a result, a proof, a table and an equation. Check that the guide fits the item. Switch selections while editing. The chat request must keep the original passage and page. A replaced attachment must block the request. Return from chat through Study and check the draft before leaving the exercise.
+- [ ] Open **Mentions** for two items with the same number. Check that figure, table and equation references stay separate, that page links open the correct passages and that ambiguous bare numbers are skipped. Repeat with unpaged text and a document that has no headings.
+- [ ] Save two meanings of one symbol. Filter **Glossary**, start **Practice**, and verify that **Reveal** shows only the current meaning, shape and linked passage. Mark one **Again**, one **Got it**, retry only the missed sense and return to the filtered list. Check keyboard focus, a switched PDF and a changed history setting.
 - [ ] Check 280 × 540 and 304 × 660 in both themes. In a Korean Zotero profile, check that **Paper overview**, **/ Actions**, **Study**, selection menus, dictionary controls, area explanation controls and timestamps remain in English with Korean, Chinese and English responses. Switch the active half of a split view and compare the page in the header with the PDF.
 - [ ] With a selection A, open the pane and change the selection to B. Send and inspect the question's stored passage. Repeat with Pin and Whole PDF. Only Pin should keep A. Follow should return to the live selection.
 - [ ] Select the same symbol on a different page just before Send. Check the preview and submitted page agree. With multiple annotations across pages, verify First source opens the first quoted passage. Edit the question after replacing the PDF and check it requests a new selection.
@@ -298,6 +306,46 @@ The start screen and passage actions below use synthetic text and a stub answer.
 This check covers wiring and layout. It does not establish model quality,
 physical selection gestures, other Zotero versions or authenticated provider
 compatibility.
+
+### Compact chat — 2026-12-25
+
+An isolated headless Zotero 10.0.11 profile on macOS rendered the development
+pane in a fixed XHTML host at widths of 264, 300 and 420 CSS pixels in both
+themes. At 300 × 600 with no selection, the composer shrank from 164 to 84
+pixels and the transcript grew from 346 to 426. The harness checked Escape,
+focus return, an open menu after a long reply, and the Quiz me request with
+a changed selection and an unsent draft. The screenshots use a synthetic PDF
+and conversation. The harness intercepted submission before the AI run.
+Actual model responses and physical reader interactions remain manual checks.
+
+<img src="./images/chat-compact.png" width="285" alt="Chat with a collapsed Follow up menu and compact input"> <img src="./images/chat-follow-up.png" width="285" alt="Dark chat showing Simpler, Example, Evidence and Quiz me below the answer">
+
+The production XPI loaded separately in an empty profile. Startup hooks,
+preferences and the reader stylesheet were available. The main process exited
+normally. Headless child process warnings also appeared in the control run.
+
+### Single-paper study — 2026-12-25
+
+A temporary harness used an untitled two-page synthetic paper in isolated
+headless Zotero 10.0.11 profiles on macOS. Both OpenDataLoader and Zotero
+attachment text supported four whole-paper steps and answer review. With
+text selected, the whole-paper check sent four answers and no selection to
+the test callback, exactly once. The Reader opened the same attachment at
+page index 1 from a mention of Figure 2. A separate run exercised glossary
+practice and retrying a missed term. These runs used development modules.
+They did not measure model feedback quality or native visual layout.
+Headless shutdown produced child process and database cleanup warnings.
+
+The packaged 1.0.2 XPI also loaded in a separate, empty Zotero 10.0.11
+profile. The startup hook, preferences panel and reader stylesheet were
+available. The main process closed its database and exited normally. The
+child process shutdown warning also occurred without Paper Pilot installed.
+
+The Chrome previews below use 1.0.2 development styles and synthetic data.
+
+<img src="./images/reading-explanation.png" width="285" alt="Reconstructing evidence and checking the Results excerpt">
+<img src="./images/reading-mentions.png" width="285" alt="Reading a body passage that refers to a figure on another page">
+<img src="./images/reading-practice.png" width="285" alt="Reviewing a term against its saved meaning and passage">
 
 ## 4. Research brief + paper-tool checks
 
@@ -825,6 +873,7 @@ and the same fail-closed outcome.
 ### Reader pane UX review — 2026-10-20
 
 - [ ] Paper Mastery: submit an answer and confirm your answer, the feedback, and (for a missed topic) the explanation stay visible while the status reads `Round N: … Preparing the next question…`; they stay after the question is ready until you click **Next question**, which then shows the new question and focuses the answer box
+- [ ] Give an incomplete Paper Mastery answer, then correct it in a later round. Check whether the tutor probes the distinction with a new example and the final report distinguishes corrected issues from untested ones. Check every recommended location against the paper.
 - [ ] Paper Mastery: answer the last round and confirm the completion card shows `Understood X of Y questions`, the last round's result stays below it, and the metrics line says `Average rubric score`
 - [ ] Paper Mastery: type an answer, switch to another reader tab and back, and confirm the draft and confidence are kept; press Ctrl+Enter (Cmd+Enter on macOS) and confirm it submits; with an empty answer, confirm Submit is disabled with a tooltip
 - [ ] Paper Mastery: cancel the first-question run and the evaluation run, then trigger a pane re-render; confirm the status keeps `…Click Paper Mastery to try again` or `Your answer was not graded…` instead of a stale `Generating…`/`Evaluating…`

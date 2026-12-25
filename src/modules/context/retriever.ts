@@ -1,4 +1,5 @@
 import { splitTextIntoChunks } from "../tools/splitTextIntoChunks";
+import { retrievalWords } from "./retrievalWords";
 import {
   RETRIEVAL_CHUNK_SIZE_DEFAULT,
   RETRIEVAL_OVERLAP_SIZE_DEFAULT,
@@ -35,16 +36,12 @@ function characterBigrams(value: string) {
 }
 
 export function tokenizeRetrievalText(value: string) {
-  const normalized =
-    value
-      .normalize("NFKD")
-      .replace(/\p{M}+/gu, "")
-      .normalize("NFKC")
-      .toLowerCase()
-      .match(
-        /\p{Script=Han}+|\p{Script=Hiragana}+|\p{Script=Katakana}+|[가-힣]+|[\p{L}\p{N}]+/gu,
-      ) ?? [];
-  return normalized.flatMap((token) => {
+  const normalized = value
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .normalize("NFKC")
+    .toLowerCase();
+  return retrievalWords(normalized, "words").flatMap((token) => {
     if (STOPWORDS.has(token)) return [];
     if (
       /^[가-힣]+$/.test(token) ||

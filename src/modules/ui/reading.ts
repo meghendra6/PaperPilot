@@ -4,6 +4,8 @@ import {
   type RequestContextSnapshot,
 } from "../context/requestContext";
 import type { MessageRecord } from "../message/types";
+import { explanationLabel } from "../readingStudy/selfExplanation";
+import { chatFollowUpLabel, chatFollowUps } from "../readingStudy/chatFollowUp";
 import {
   matchesConversationSource,
   matchesConversationSummary,
@@ -73,6 +75,8 @@ export function readingQuestionLabel(
   question: string,
   snapshot?: RequestContextSnapshot,
 ) {
+  const explanation = chatFollowUpLabel(question) ?? explanationLabel(question);
+  if (explanation) return explanation;
   const label = readingPreset(question);
   if (!label || !hasReadableSelection(snapshot)) return question;
   const { selectedText, pageIndex, pageLabel } =
@@ -106,46 +110,98 @@ function button(doc: Document, label: string, action: () => void) {
   return node;
 }
 
+/** Bind the topic and its selection to one completed, same-PDF exchange. */
+export function followUpSource(
+  turn: MessageRecord | undefined,
+  answer: MessageRecord,
+  itemID: number,
+) {
+  const snapshot = turn?.request?.requestContext ?? turn?.requestContext;
+  const reply = answer.requestContext;
+  if (
+    turn?.role !== "user" ||
+    turn.status !== "done" ||
+    answer.role !== "assistant" ||
+    answer.status !== "done" ||
+    !answer.turnId ||
+    turn.turnId !== answer.turnId ||
+    !hasReadableSelection(snapshot) ||
+    !hasReadableSelection(reply) ||
+    snapshot.itemID !== itemID ||
+    reply.itemID !== itemID ||
+    snapshot.attachmentID !== reply.attachmentID ||
+    !matchesConversationSource(turn, {
+      sourceID: reply.sourceID,
+      sourceFingerprint: reply.contentFingerprint,
+    })
+  )
+    return;
+  return { question: turn.request?.question ?? turn.text, snapshot };
+}
+
 export function appendReadingFollowUps(
   target: HTMLElement,
   question: string,
   snapshot: RequestContextSnapshot,
   ask: (question: string) => void,
 ) {
+  if (!hasReadableSelection(snapshot)) return;
+  const hasPassage = Boolean(buildRequestSelection(snapshot).selectedText);
   const actions = readingFollowUps(question, snapshot);
-  if (!actions.length) return;
-  const row = target.ownerDocument.createElement("div");
-  row.className = "pp-reading-actions pp-reading-followups";
+  const general = chatFollowUps(question, hasPassage);
+  if (!general.length) return;
+  const options = new Map<string, string>(actions.length ? actions : general);
+  if (actions.length) {
+    const trace = buildReaderActionQuestion("trace-concept").question;
+    if (question !== trace) options.set("Trace concept", trace);
+    const quiz = general.find(([label]) => label === "Quiz me");
+    if (quiz) options.set(...quiz);
+  }
+  const doc = target.ownerDocument;
+  const disclosure = doc.createElement("details");
+  disclosure.className = "pp-reading-followups";
+  const summary = doc.createElement("summary");
+  summary.textContent = "Follow up";
+  summary.title = hasPassage
+    ? "Ask about the original selection"
+    : "Ask about the original question";
+  const row = doc.createElement("div");
+  row.className = "pp-reading-actions";
   row.setAttribute("role", "group");
-  row.setAttribute("aria-label", "Ask about the same passage");
-  const more = target.ownerDocument.createElement("details");
-  const summary = target.ownerDocument.createElement("summary");
-  summary.textContent = "More";
-  more.append(summary);
-  const options = new Map<string, string>(actions);
-  const trace = buildReaderActionQuestion("trace-concept").question;
-  if (question !== trace) options.set("Trace concept", trace);
-  const order = [
-    "Simpler",
-    "Math",
-    "Draw",
-    "Example",
-    "Evidence",
-    "Trace concept",
-  ];
-  let count = 0;
-  for (const label of order) {
-    const text = options.get(label);
-    if (!text) continue;
-    const option = button(target.ownerDocument, label, () => {
-      more.open = false;
+  row.setAttribute(
+    "aria-label",
+    hasPassage ? "Ask about the same passage" : "Ask about the same topic",
+  );
+  for (const [label, text] of options) {
+    if (text === question) continue;
+    const option = button(doc, label, () => {
+      disclosure.open = false;
+      summary.focus();
       ask(text);
     });
-    option.title = text;
-    (count++ < 3 ? row : more).append(option);
+    option.title = chatFollowUpLabel(text) ?? text;
+    row.append(option);
   }
-  if (count > 3) row.append(more);
-  target.append(row);
+  disclosure.append(summary, row);
+  // The newest answer often ends at the bottom of the transcript. Reveal
+  // the opened choices without scrolling Zotero's surrounding reader pane.
+  disclosure.addEventListener("toggle", () => {
+    if (!disclosure.open) return;
+    const transcript = disclosure.closest<HTMLElement>("#chat-messages");
+    if (!transcript) return;
+    const overflow =
+      disclosure.getBoundingClientRect().bottom -
+      transcript.getBoundingClientRect().bottom;
+    if (overflow > 0) transcript.scrollTop += Math.ceil(overflow) + 4;
+  });
+  disclosure.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !disclosure.open || event.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    disclosure.open = false;
+    summary.focus();
+  });
+  target.append(disclosure);
 }
 
 export function createToolsToggle(
@@ -180,8 +236,7 @@ export function renderReadingStart(
   heading.textContent = title || "Start with this paper";
   const body = doc.createElement("div");
   body.className = "pp-chat-help__body";
-  body.textContent =
-    "Select a passage in the PDF and choose Explain, or ask a question below.";
+  body.textContent = "Ask a question or select a passage in the PDF.";
   const row = doc.createElement("div");
   row.className = "pp-reading-actions";
   const overview = button(doc, "Paper overview", onOverview);
@@ -227,9 +282,12 @@ export function readingCheckpoint(
     : undefined;
   return {
     snapshot,
-    question: selection.selectedText
-      ? (readingPreset(question.text) ?? question.text)
-      : question.text,
+    question:
+      chatFollowUpLabel(question.text) ??
+      explanationLabel(question.text) ??
+      (selection.selectedText
+        ? (readingPreset(question.text) ?? question.text)
+        : question.text),
     passage: selection.selectedText,
     pageIndex:
       pageIndex !== undefined &&

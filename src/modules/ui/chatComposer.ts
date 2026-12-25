@@ -28,12 +28,12 @@ export function getChatComposerPresentation(params: {
         : "Send message",
     // Do not point at Stop while it is disabled.
     placeholder: params.stopping
-      ? "Draft your next question while this request stops."
+      ? "Stopping… You can keep typing."
       : params.busy
         ? params.canStop
-          ? "Draft your next question. Press Stop to cancel the current response."
-          : "Draft your next question. Send returns when Paper Pilot finishes the current task."
-        : "Ask a question about this paper or the current selection.",
+          ? "Keep typing. Press Stop to cancel."
+          : "Draft your next question…"
+        : "Ask about this paper…",
   };
 }
 
@@ -56,7 +56,6 @@ export function renderChatComposer(params: {
   params.button.setAttribute("aria-label", actionLabel);
   params.button.title = actionLabel;
   params.button.dataset.action = params.busy ? "stop" : "send";
-  // The stylesheet widens the input's inset for the wider "Stopping…" label.
   params.input.dataset.sendAction = presentation.sendAction;
 }
 

@@ -48,6 +48,7 @@ import {
 } from "./ui/chatComposer";
 import {
   appendReadingFollowUps,
+  followUpSource,
   createToolsToggle,
   readingCheckpoint,
   readingQuestionLabel,
@@ -611,7 +612,7 @@ export function registerPaperPilotPaneSection() {
           <div id="paper-pilot-draft" class="pp-status-card pp-status-card--draft" style="display: none;"></div>
           <div id="chat-composer-hint" class="pp-composer-hint" role="status" aria-live="polite"></div>
           <div id="chat-input-shell">
-            <html:textarea id="chat-input" aria-label="Ask about this paper" placeholder="Ask a question about this paper or the current selection."/>
+            <html:textarea id="chat-input" rows="1" aria-label="Ask about this paper" placeholder="Ask about this paper…"/>
             <html:button id="chat-send" class="pp-btn pp-btn--primary" aria-label="Send message">Send</html:button>
           </div>
         </div>
@@ -831,6 +832,14 @@ export function registerPaperPilotPaneSection() {
       const resumeEditor = () => {
         if (!studyMount.querySelector('[data-editing="true"]')) return false;
         studyMount.hidden = false;
+        if (studyMount.querySelector('[data-explaining="true"]')) {
+          studyMount
+            .querySelector<HTMLElement>(
+              "textarea, .pp-explain-heading[tabindex]",
+            )
+            ?.focus();
+          return true;
+        }
         studyMount.querySelector<HTMLElement>("input,textarea")?.focus();
         showComposerNotice(
           input,
@@ -1248,7 +1257,7 @@ export function registerPaperPilotPaneSection() {
             !confirmDestructive(
               body.ownerDocument,
               "Leave this entry?",
-              "Changing conversations will discard the unsaved glossary entry or question.",
+              "Changing conversations will discard your unsaved study draft.",
             )
           )
             return undefined;
@@ -2929,6 +2938,7 @@ export function registerPaperPilotPaneSection() {
           },
         });
         draftCard.before(chatTools.root);
+        sendButton.before(chatTools.bar);
         cleanupTasks.push(
           () => chatTools.dispose(),
           () => chatMessageOptions.delete(chatMessages),
@@ -2955,27 +2965,46 @@ export function registerPaperPilotPaneSection() {
         chatMessageOptions.set(chatMessages, (message) => ({
           message,
           renderFollowUps: (target) => {
-            const snapshot = message.requestContext;
             const sessionID = draftSessionID;
+            const current = () =>
+              isCurrentRender() &&
+              sessionStore.get(item.id)?.sessionId === sessionID &&
+              messageStore.list(sessionID).at(-1)?.id === message.id;
             if (
               message.role !== "assistant" ||
               message.status !== "done" ||
-              !snapshot ||
-              snapshot.itemID !== item.id ||
               !message.turnId ||
-              messageStore.list(sessionID).at(-1)?.id !== message.id
+              !current()
             )
               return;
-            const question = messageStore.getTurn(sessionID, message.turnId)
-              ?.request?.question;
-            if (!question) return;
-            appendReadingFollowUps(target, question, snapshot, (next) => {
-              if (
-                !isCurrentRender() ||
-                sessionStore.get(item.id)?.sessionId !== sessionID ||
-                messageStore.list(sessionID).at(-1)?.id !== message.id
-              )
+            const source = followUpSource(
+              messageStore.getTurn(sessionID, message.turnId),
+              message,
+              item.id,
+            );
+            if (!source) return;
+            const { question, snapshot } = source;
+            appendReadingFollowUps(target, question, snapshot, async (next) => {
+              if (!current() || !target.isConnected) return;
+              try {
+                await assertRequestContextCurrent(snapshot);
+              } catch {
+                if (current())
+                  showComposerNotice(
+                    input,
+                    "The original PDF is unavailable or has changed. Ask a new question.",
+                  );
                 return;
+              }
+              if (!current() || !target.isConnected) return;
+              const attachmentID = scope.live()?.attachmentID;
+              if (attachmentID && attachmentID !== snapshot.attachmentID) {
+                showComposerNotice(
+                  input,
+                  "Reopen the PDF used for this answer to follow up.",
+                );
+                return;
+              }
               if (isReaderChatBusy(item.id)) {
                 showComposerNotice(
                   input,
@@ -5223,6 +5252,7 @@ export function registerPaperPilotPaneSection() {
         let lastSendClickAt: number | undefined;
 
         const submitCurrentInput = async () => {
+          chatTools.closeOptions();
           // A bare /word picks a command or reports an unknown one. It is
           // never sent as a question.
           if (chatTools.submitSlashCommand()) return;

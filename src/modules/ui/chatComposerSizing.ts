@@ -1,4 +1,4 @@
-export const CHAT_INPUT_MIN_HEIGHT = 72;
+export const CHAT_INPUT_MIN_HEIGHT = 42;
 export const CHAT_INPUT_MAX_HEIGHT = 180;
 
 export function getChatComposerHeight(

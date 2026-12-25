@@ -80,6 +80,8 @@ export function createChatTools(params: {
   root.className = "pp-chat-tools";
   const bar = doc.createElement("div");
   bar.className = "pp-chat-tools__bar";
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Chat controls");
   const button = (label: string, action: () => void) => {
     const el = doc.createElement("button");
     el.type = "button";
@@ -88,12 +90,30 @@ export function createChatTools(params: {
     el.addEventListener("click", action);
     return el;
   };
+  const options = doc.createElement("div");
+  options.className = "pp-chat-tools__bar pp-chat-options";
+  options.setAttribute("role", "group");
+  options.setAttribute("aria-label", "Chat options");
+  const toggle = button("⋯", () => {
+    setCommandsOpen(false);
+    setOptionsOpen(options.hidden);
+    if (!options.hidden) length.focus();
+  });
+  toggle.setAttribute("aria-label", "Chat options");
+  toggle.title = "Response length, search and conversation details";
+  function setOptionsOpen(open: boolean) {
+    options.hidden = !open;
+    root.setAttribute("data-options-open", String(open));
+    toggle.setAttribute("aria-expanded", String(open));
+  }
+  setOptionsOpen(false);
   const commands = doc.createElement("div");
   commands.hidden = true;
   commands.className = "pp-chat-commands";
   commands.setAttribute("role", "group");
   commands.setAttribute("aria-label", "Paper actions");
   const setCommandsOpen = (open: boolean) => {
+    if (open) setOptionsOpen(false);
     commands.hidden = !open;
     actionButton.setAttribute("aria-expanded", String(open));
   };
@@ -321,6 +341,7 @@ export function createChatTools(params: {
     return true;
   }
   function openPanel(action: () => void) {
+    setOptionsOpen(false);
     setCommandsOpen(false);
     root.querySelector?.(".pp-reading-panel")?.remove();
     if (search.hidden) action();
@@ -333,6 +354,7 @@ export function createChatTools(params: {
     });
   }
   const searchButton = button("Search", () => {
+    setOptionsOpen(false);
     if (search.hidden) {
       params.onHideStudy?.();
       root.querySelector?.(".pp-reading-panel")?.remove();
@@ -345,6 +367,7 @@ export function createChatTools(params: {
   });
   searchButton.setAttribute("aria-expanded", "false");
   const reading = button("Resume", () => {
+    setOptionsOpen(false);
     const panel = root.querySelector?.(".pp-reading-panel");
     if (panel) panel.remove();
     else showReading();
@@ -352,24 +375,38 @@ export function createChatTools(params: {
   reading.title =
     "Return to the last question, reopen its PDF page or summarize the chat";
   reading.hidden = true;
-  bar.append(
-    actionButton,
-    length,
-    ...(params.onStudy ? [button("Study", params.onStudy)] : []),
-    searchButton,
-    params.onReading ? reading : summary,
-  );
+  bar.append(actionButton);
+  if (params.onStudy) {
+    const study = button("Study", () => {
+      setCommandsOpen(false);
+      setOptionsOpen(false);
+      params.onStudy?.();
+    });
+    study.title = "Reading map, glossary and review questions";
+    bar.append(study);
+  }
+  bar.append(toggle);
+  options.append(length, searchButton, params.onReading ? reading : summary);
   const status = doc.createElement("div");
   status.className = "pp-chat-context-status";
   status.setAttribute("role", "status");
-  root.append(bar, commands, search, status);
+  root.append(options, commands, search, status);
+  const closeOptions = () => setOptionsOpen(false);
   const onInput = () => {
+    closeOptions();
     const typed = parseSlashCommandInput(params.input.value);
     const matches = typed === undefined ? [] : filterSlashCommands(typed);
     showCommandMatches(matches);
     setCommandsOpen(matches.length > 0);
   };
   const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && !event.isComposing && !options.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeOptions();
+      toggle.focus();
+      return;
+    }
     if (commands.hidden) return;
     if (event.target === params.input && event.key === "ArrowDown") {
       event.preventDefault();
@@ -383,10 +420,14 @@ export function createChatTools(params: {
     }
   };
   root.addEventListener("keydown", onKey);
+  bar.addEventListener("keydown", onKey);
+  params.input.addEventListener("focus", closeOptions);
   params.input.addEventListener("input", onInput);
   params.input.addEventListener("keydown", onKey);
   return {
     root,
+    bar,
+    closeOptions,
     showReading,
     openPanel,
     suspendSearch,
@@ -420,6 +461,8 @@ export function createChatTools(params: {
       cancelPendingSearch();
       searchRevision++;
       root.removeEventListener("keydown", onKey);
+      bar.removeEventListener("keydown", onKey);
+      params.input.removeEventListener("focus", closeOptions);
       params.input.removeEventListener("input", onInput);
       params.input.removeEventListener("keydown", onKey);
     },

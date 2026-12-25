@@ -243,7 +243,7 @@ test("a message action suspends search in place, Resume restores the reading pos
     },
   });
   t.after(() => tools.dispose());
-  mount.append(tools.root);
+  mount.append(tools.root, tools.bar);
   tools.setReadingAvailable(true);
   byText(mount, "Search").click();
   assert.ok(tools.suspendSearch());
@@ -257,7 +257,7 @@ test("a message action suspends search in place, Resume restores the reading pos
   byText(mount, "Search").click();
   assert.equal(mount.querySelector(".pp-reading-panel"), null);
 });
-test("three visible shortcuts retain the original math preset and its stepwise grounding", (t) => {
+test("one disclosure keeps the selected passage shortcuts and the stepwise math prompt", (t) => {
   const { mount } = ui(t);
   let selected;
   appendReadingFollowUps(
@@ -266,15 +266,28 @@ test("three visible shortcuts retain the original math preset and its stepwise g
     context,
     (q) => (selected = q),
   );
+  const menu = mount.querySelector("details.pp-reading-followups");
+  assert.equal(menu.open, false);
+  assert.equal(menu.querySelector("summary").textContent, "Follow up");
+  menu.querySelector("summary").click();
   assert.deepEqual(
     Array.from(
       mount.querySelectorAll(".pp-reading-actions > button"),
       (node) => node.textContent,
     ),
-    ["Simpler", "Math", "Draw"],
+    [
+      "Simpler",
+      "Example",
+      "Math",
+      "Evidence",
+      "Draw",
+      "Trace concept",
+      "Quiz me",
+    ],
   );
   assert.ok(byText(mount, "Trace concept").closest("details"));
   byText(mount, "Math").click();
+  assert.equal(menu.open, false);
   const guidance = readerActionGuidance(selected);
   for (const term of [
     "tensor dimensions",
@@ -340,7 +353,7 @@ test("English overview and action controls preserve Korean model text in Korean 
     onSummary: async () => {},
   });
   t.after(() => tools.dispose());
-  mount.append(tools.root);
+  mount.append(tools.root, tools.bar);
   for (const name of ["/ Actions", "Study", "Search"]) byText(mount, name);
   assert.doesNotMatch(tools.root.textContent, /[가-힣]/);
   const { buildPaperArtifactCardElement } = load(
@@ -422,4 +435,107 @@ test("editing a query retires old buttons and in-flight results before the debou
   t.mock.timers.tick(20);
   await tick();
   assert.equal(results.textContent, "Answer · last");
+});
+
+test("chat options keep secondary controls out of the composer and preserve a draft", async (t) => {
+  const { window, doc, mount, input } = ui(t);
+  const lengths = [];
+  const tools = createChatTools({
+    doc,
+    input,
+    getLength: () => "default",
+    onLength: (value) => lengths.push(value),
+    onAction() {},
+    onStudy() {},
+    onReading() {},
+    onSearch: async () => [],
+    onResult: async () => {},
+    onSearchClose() {},
+    onSummary: async () => {},
+  });
+  t.after(() => tools.dispose());
+  mount.append(tools.root, tools.bar);
+  const buttons = [...tools.bar.querySelectorAll("button")];
+  assert.deepEqual(
+    buttons.map((el) => el.textContent),
+    ["/ Actions", "Study", "⋯"],
+  );
+  const toggle = buttons[2];
+  assert.equal(toggle.getAttribute("aria-label"), "Chat options");
+  const options = mount.querySelector(".pp-chat-options");
+  const length = options.querySelector("select");
+  const search = byText(options, "Search");
+  const resume = byText(options, "Resume");
+  assert.equal(resume.hidden, true);
+  tools.setReadingAvailable(true);
+  assert.equal(resume.hidden, false);
+  input.value = "이어서 쓸 질문";
+  assert.ok(options.hidden);
+  toggle.click();
+  assert.equal(doc.activeElement, length);
+  assert.equal(tools.root.dataset.optionsOpen, "true");
+  length.value = "detailed";
+  length.dispatchEvent(new window.Event("change"));
+  assert.deepEqual(lengths, ["detailed"]);
+  length.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  assert.equal(doc.activeElement, toggle);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.ok(options.hidden);
+  toggle.click();
+  search.click();
+  assert.ok(options.hidden);
+  assert.equal(doc.activeElement, mount.querySelector(".pp-chat-search input"));
+  byText(mount, "Return to reading").click();
+  await tick();
+  assert.equal(doc.activeElement, input);
+  toggle.click();
+  input.focus();
+  assert.equal(tools.root.dataset.optionsOpen, "false");
+  assert.equal(input.value, "이어서 쓸 질문");
+});
+
+test("a typed paper question offers one collapsed follow-up menu, with dismissal and no automatic request", (t) => {
+  const { mount, window, doc } = ui(t);
+  const requests = [];
+  const original = "Why does the flux double?";
+  const paper = { ...context, selectedText: undefined };
+  appendReadingFollowUps(mount, original, paper, (next) => requests.push(next));
+  const details = mount.querySelector("details");
+  const summary = details.querySelector("summary");
+  assert.equal(details.open, false);
+  summary.click();
+  assert.deepEqual(
+    [...details.querySelectorAll("button")].map((btn) => btn.textContent),
+    ["Simpler", "Example", "Evidence", "Quiz me"],
+  );
+  byText(details, "Evidence").dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  assert.equal(doc.activeElement, summary);
+  assert.ok(!details.open);
+  assert.deepEqual(requests, []);
+  summary.click();
+  byText(details, "Quiz me").click();
+  assert.equal(requests.length, 1);
+  assert.ok(!details.open);
+  const { readingQuestionLabel } = load("../src/modules/ui/reading");
+  const { readingQuestionText } = load("../src/modules/session/readingText");
+  assert.equal(
+    readingQuestionLabel(requests[0], paper),
+    "Quiz me · " + original,
+  );
+  assert.equal(
+    readingQuestionText(requests[0], paper),
+    "Quiz me · " + original,
+  );
+  mount.replaceChildren();
+  appendReadingFollowUps(mount, requests[0], paper, (next) =>
+    requests.push(next),
+  );
+  assert.deepEqual(
+    [...mount.querySelectorAll("button")].map((b) => b.textContent),
+    ["Simpler", "Example", "Evidence"],
+  );
 });

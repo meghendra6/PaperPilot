@@ -8,6 +8,7 @@ import type { MessageRecord } from "../src/modules/message/types";
 import type { PaperSession } from "../src/modules/session/types";
 import {
   createToolsToggle,
+  followUpSource,
   openReadingPage,
   readingCheckpoint,
   readingFollowUps,
@@ -317,4 +318,35 @@ test("one-click explanations and their follow-ups require a passage and never re
     readingFollowUps(explain, { ...snapshot, annotations: [] }),
     [],
   );
+});
+
+test("follow-ups keep the submitted selection and reject unrelated or unsuccessful exchanges", () => {
+  const reply = {
+    ...answer,
+    requestContext: { ...snapshot, selectedText: "Later selection" },
+  };
+  assert.deepEqual(followUpSource(question, reply, 1), {
+    question: "Why?",
+    snapshot,
+  });
+  assert.equal(followUpSource(question, answer, 2), undefined);
+  assert.equal(followUpSource(undefined, answer, 1), undefined);
+  assert.equal(
+    followUpSource(question, { ...answer, turnId: "other" }, 1),
+    undefined,
+  );
+  assert.equal(
+    followUpSource(question, { ...answer, status: "error" }, 1),
+    undefined,
+  );
+  for (const patch of [
+    { sourceID: "zotero:2:PAPER:PDFB" },
+    { contentFingerprint: "replaced-file" },
+    { attachmentID: 23 },
+    { itemID: 2 },
+    { sourceID: "" },
+  ]) {
+    const changed = { ...answer, requestContext: { ...snapshot, ...patch } };
+    assert.equal(followUpSource(question, changed, 1), undefined);
+  }
 });

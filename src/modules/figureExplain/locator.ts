@@ -16,8 +16,8 @@ const MIN_COLUMN_GAP = 6;
 // Case variants are listed explicitly so that "Figures 3" is not a label.
 // Numbers: 3, 2b, 4.1, S1, A.2, and the Roman numerals of IEEE tables.
 const CAPTION_LABEL =
-  /^\s*(Figure|FIGURE|Fig\.?|FIG\.?|Table|TABLE|Tab\.?|TAB\.?|Algorithm|ALGORITHM|Alg\.?|그림|표|图|表)\s*(\d+(?:\.\d+)*[a-z]?|[A-Z]\.?\d+(?:\.\d+)*[a-z]?|[IVXLC]+)(?![\p{L}\p{N}])/u;
-const CAPTION_PUNCTUATION = /^\s*[:.|\-–—]/u;
+  /^\s*(Figure|FIGURE|Fig\.?|FIG\.?|Table|TABLE|Tab\.?|TAB\.?|Algorithm|ALGORITHM|Alg\.?|그림|표|图|圖|図|表)\s*([\d０-９]+(?:\.[\d０-９]+)*[a-z]?|[A-Z]\.?\d+(?:\.\d+)*[a-z]?|[IVXLC]+)(?![\p{L}\p{N}])/u;
+const CAPTION_PUNCTUATION = /^\s*[:：.。．|\-–—]/u;
 
 export interface CaptionLabel {
   label: string;
@@ -39,7 +39,7 @@ interface TextSegment {
 
 function labelWord(word: string): { word: string; kind: FigureLabelKind } {
   const normalized = word.replace(/\.$/, "").toLowerCase();
-  if (["figure", "fig", "그림", "图"].includes(normalized))
+  if (["figure", "fig", "그림", "图", "圖", "図"].includes(normalized))
     return { word: /^[a-z]/i.test(word) ? "Figure" : word, kind: "figure" };
   if (["table", "tab", "표", "表"].includes(normalized))
     return { word: /^[a-z]/i.test(word) ? "Table" : word, kind: "table" };
