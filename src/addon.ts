@@ -79,6 +79,7 @@ class Addon {
     pendingReaderActions?: Map<
       number,
       {
+        tabID?: string;
         sessionId: string;
         question: string;
         autoSubmit: boolean;
@@ -88,6 +89,7 @@ class Addon {
     pendingDiscoveryConcerns?: Map<
       number,
       {
+        tabID?: string;
         sessionId: string;
         text: string;
         origin: import("./modules/discovery/types").ResearchConcernOrigin;

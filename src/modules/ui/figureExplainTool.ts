@@ -198,23 +198,32 @@ function dateAddedMs(item: { dateAdded?: string }) {
   }
 }
 
-function completeArea(id: number | string) {
+function completeArea(id: number | string, instanceID?: string) {
   const item = Zotero.Items.get(Number(id));
   if (!item?.isAnnotation?.()) return;
+  // A PDF can be open in several windows. Only a legacy notification with
+  // no reader ID may use the attachment alone, and only for one armed reader.
+  const parentItemID = Number(item.parentItemID);
+  const candidates = [...entries().values()].filter((entry) =>
+    instanceID === undefined
+      ? entry.attachmentID === parentItemID
+      : entry.readerID === instanceID,
+  );
+  if (candidates.length !== 1) return;
   const match = matchArmedArea(
-    [...entries().values()],
+    candidates,
     {
       key: String(item.key || ""),
       annotationType: String(item.annotationType || ""),
-      parentItemID: Number(item.parentItemID),
+      parentItemID,
       dateAdded: dateAddedMs(item),
     },
     Date.now(),
   );
   if (!match) return;
-  const entry = entries().get(match.readerID);
+  const [entry] = candidates;
   disarmFigureMode(match.readerID);
-  entry?.onArea({
+  entry.onArea({
     attachmentID: match.attachmentID,
     annotationKey: String(item.key),
   });
@@ -224,11 +233,11 @@ function ensureObserver() {
   if (addon.data.figureExplainObserverID) return;
   addon.data.figureExplainObserverID = Zotero.Notifier.registerObserver(
     {
-      notify: (event: string, type: string, ids: Array<number | string>) => {
+      notify: (event, type, ids, extraData) => {
         if (event !== "add" || type !== "item") return;
         for (const id of ids) {
           try {
-            completeArea(id);
+            completeArea(id, extraData?.[id]?.instanceID);
           } catch (error) {
             logError(error);
           }
@@ -371,7 +380,7 @@ export function buildFigureToolButton(
   button.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    // Open readers keep this button after the add-on is disabled.
+    // Ignore clicks queued before the plugin was disabled.
     if (typeof addon === "undefined" || !addon.data.alive) return;
     if (entries().has(readerID(reader))) disarmFigureMode(readerID(reader));
     else armFigureMode(reader, onArea);

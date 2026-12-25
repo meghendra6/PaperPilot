@@ -1,3 +1,4 @@
+import { ensureZoteroDirectory } from "../../utils/zoteroDirectory";
 import {
   AGY_REQUIRED_FLAGS,
   buildAgyArgs,
@@ -200,7 +201,7 @@ export async function startAgyRunForQuestion(params: {
     Boolean(resumeSessionId),
   );
   assertContinue();
-  await Zotero.File.createDirectoryIfMissingAsync(workspacePath);
+  await ensureZoteroDirectory(workspacePath);
   const prepared = await prepareRunInput({
     ...params,
     settings,

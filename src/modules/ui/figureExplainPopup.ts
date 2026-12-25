@@ -687,7 +687,7 @@ export function buildFigureExplainButton(
   node.addEventListener("click", (event) => {
     event.stopPropagation();
     event.preventDefault();
-    // Open readers keep this button after the add-on is disabled.
+    // Ignore clicks queued before the plugin was disabled.
     if (typeof addon === "undefined" || !addon.data.alive) return;
     showFigureExplanation(target);
   });

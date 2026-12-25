@@ -2,6 +2,7 @@ import {
   activeReaderViewStats,
   buildRequestSelection,
 } from "../context/requestContext";
+import { readerForPane } from "../context/readerContext";
 import {
   getChatDraft,
   updateChatDraft,
@@ -76,17 +77,12 @@ export function installReadingScope(params: {
   const doc = card.ownerDocument;
   const win = doc.defaultView;
   if (!win) throw new Error("Reader window is unavailable.");
-  let fallback: any;
   let disposed = false;
   let rendered = "";
   let displayed: ChatDraftContext = { text: "" };
   const live = () => {
     try {
-      const tabID = (win as any).Zotero_Tabs?.selectedID;
-      const reader =
-        tabID && Zotero.Reader.getByTabID
-          ? Zotero.Reader.getByTabID(tabID)
-          : fallback;
+      const reader = readerForPane(card);
       const id = Number(reader?._item?.id ?? reader?.itemID);
       if (!id) return;
       return liveReaderContext(
@@ -196,12 +192,6 @@ export function installReadingScope(params: {
       );
   }
   render();
-  void ztoolkit.Reader.getReader()
-    .then((reader) => {
-      fallback = reader;
-      render();
-    })
-    .catch(() => {});
   const timer = win.setInterval(() => {
     // Chat options can hide the passive card. The visible composer still
     // needs to notice the next selection and keep the page label current.
@@ -219,7 +209,6 @@ export function installReadingScope(params: {
     dispose() {
       disposed = true;
       win.clearInterval(timer);
-      fallback = undefined;
     },
   };
 }

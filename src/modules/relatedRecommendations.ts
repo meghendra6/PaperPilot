@@ -580,12 +580,22 @@ export function buildDiscoveryEvidenceExtra(
     .join("\n");
 }
 
-function getMainWindowPane() {
-  const mainWindow = Zotero.getMainWindow();
-  return mainWindow?.ZoteroPane;
+function recommendationWindow(
+  ownerWindow: Window | null = Zotero.getMainWindow(),
+) {
+  return ownerWindow as _ZoteroTypes.MainWindow | null;
 }
 
-function getSelectedCollectionsFromPane(pane: any) {
+function getSelectedCollectionsFromPane(pane?: _ZoteroTypes.ZoteroPane) {
+  // A Zotero 11 reader-only window has no library view. The plural getter
+  // dereferences collectionsView even when the window has none.
+  if (
+    pane &&
+    "libraryView" in pane &&
+    (!pane.libraryView || !pane.collectionsView)
+  ) {
+    return [];
+  }
   if (typeof pane?.getSelectedCollections === "function") {
     const collections = pane.getSelectedCollections();
     return Array.isArray(collections) ? collections : [];
@@ -597,6 +607,19 @@ function getSelectedCollectionsFromPane(pane: any) {
   }
 
   return [];
+}
+
+/** Capture before loading the item, since the active library tab can change. */
+export function captureCollectionSelection(ownerWindow?: Window | null) {
+  const win = recommendationWindow(ownerWindow);
+  const selected = getSelectedCollectionsFromPane(win?.ZoteroPane);
+  return {
+    ownerWindow: win,
+    selectedCollection:
+      selected.length === 1
+        ? resolveCollectionReference(selected[0])
+        : undefined,
+  };
 }
 
 function resolveCollectionReference(collection: any) {
@@ -1058,18 +1081,26 @@ export async function generatePublicReviewInsight(params: {
 
 export async function openRecommendedPaper(
   paper: RecommendedPaper,
-  options: { includeReviewURL?: boolean } = {},
+  options: { includeReviewURL?: boolean; ownerWindow?: Window | null } = {},
 ) {
   const target = buildOpenTarget(paper, options);
   if (target.kind === "zotero") {
-    const pane = getMainWindowPane();
+    const win = recommendationWindow(options.ownerWindow);
+    const pane = win?.ZoteroPane;
     if (!pane) {
       throw new Error("Zotero pane is unavailable.");
     }
-    const tabs = (
-      globalThis as { Zotero_Tabs?: { select: (id: string) => void } }
-    ).Zotero_Tabs;
-    tabs?.select?.("zotero-pane");
+    // Zotero 11 selects (or creates) a suitable library tab in selectItem.
+    if (!("libraryView" in pane)) {
+      const tabs =
+        win.Zotero_Tabs ??
+        (
+          globalThis as {
+            Zotero_Tabs?: { select: (id: string) => void };
+          }
+        ).Zotero_Tabs;
+      tabs?.select?.("zotero-pane");
+    }
     await pane.selectItem(target.itemID);
     return;
   }
@@ -1108,14 +1139,13 @@ export function isCollectionChoiceCancelled(error: unknown): boolean {
 
 export async function chooseCollectionForRecommendation(
   sourceItem: any,
-  options: { title?: string } = {},
+  options: {
+    title?: string;
+    selection?: ReturnType<typeof captureCollectionSelection>;
+  } = {},
 ) {
-  const pane = getMainWindowPane();
-  const selectedCollections = getSelectedCollectionsFromPane(pane)
-    .map(resolveCollectionReference)
-    .filter(Boolean);
-  const selectedCollection =
-    selectedCollections.length === 1 ? selectedCollections[0] : undefined;
+  const { ownerWindow, selectedCollection } =
+    options.selection ?? captureCollectionSelection();
   if (
     selectedCollection &&
     selectedCollection.libraryID === sourceItem.libraryID
@@ -1140,15 +1170,16 @@ export async function chooseCollectionForRecommendation(
     }
   ).Services?.prompt;
   if (!promptService?.select) {
-    return collections[0];
+    throw new Error(
+      "Zotero's collection picker is unavailable. Select a collection first.",
+    );
   }
 
   const selected = { value: 0 };
   const confirmed = promptService.select(
-    null,
+    ownerWindow,
     options.title ?? "Add related paper to collection",
     "Choose a collection",
-    collections.length,
     collections.map(buildCollectionOptionLabel),
     selected,
   );
@@ -1161,9 +1192,13 @@ export async function addRecommendationToCollection(params: {
   sourceItemID: number;
   paper: RecommendedPaper;
   includeReviewURL?: boolean;
+  ownerWindow?: Window | null;
 }) {
+  const selection = captureCollectionSelection(params.ownerWindow);
   const sourceItem = await Zotero.Items.getAsync(params.sourceItemID);
-  const collection = await chooseCollectionForRecommendation(sourceItem);
+  const collection = await chooseCollectionForRecommendation(sourceItem, {
+    selection,
+  });
   if (!collection) {
     throw new Error(
       "Select or create a Zotero collection before adding a related paper.",

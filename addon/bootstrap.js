@@ -8,6 +8,8 @@
  */
 
 var chromeHandle;
+var legacyStudioResources;
+const STUDIO_PACKAGE = "__addonRef__-studio";
 
 function install(data, reason) {}
 
@@ -21,17 +23,26 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
     "@mozilla.org/addons/addon-manager-startup;1"
   ].getService(Components.interfaces.amIAddonManagerStartup);
   var manifestURI = Services.io.newURI(rootURI + "manifest.json");
-  chromeHandle = aomStartup.registerChrome(manifestURI, [
-    ["content", "__addonRef__", rootURI + "chrome/content/"],
-    // Only static editor assets are readable from the opaque-origin iframe.
-    // The privileged plugin bundle and other chrome resources stay private.
-    [
-      "content",
-      "__addonRef__-studio",
-      rootURI + "chrome/content/studio/",
-      "contentaccessible=yes",
-    ],
-  ]);
+  // Only the static editor assets are accessible to the sandboxed iframe.
+  // Zotero 7's Firefox 115 rejects a fourth argument to a chrome entry.
+  const content = rootURI + "chrome/content/";
+  const studio = content + "studio/";
+  const legacy = Zotero.platformMajorVersion === 115;
+  const entries = [["content", "__addonRef__", content]];
+  if (!legacy) {
+    entries.push(["content", STUDIO_PACKAGE, studio, "contentaccessible=yes"]);
+  }
+  chromeHandle = aomStartup.registerChrome(manifestURI, entries);
+  if (legacy) {
+    legacyStudioResources = Services.io
+      .getProtocolHandler("resource")
+      .QueryInterface(Ci.nsIResProtocolHandler);
+    legacyStudioResources.setSubstitutionWithFlags(
+      STUDIO_PACKAGE,
+      Services.io.newURI(studio),
+      Ci.nsIResProtocolHandler.ALLOW_CONTENT_ACCESS,
+    );
+  }
 
   /**
    * Global variables for plugin code.
@@ -41,14 +52,20 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
    */
   const ctx = {
     rootURI,
+    studioRootURI: legacy
+      ? `resource://${STUDIO_PACKAGE}/`
+      : `chrome://${STUDIO_PACKAGE}/content/`,
     document: Zotero.getMainWindow()?.document,
   };
   ctx._globalThis = ctx;
 
-  Services.scriptloader.loadSubScript(
-    `${rootURI}/chrome/content/scripts/__addonRef__.js`,
-    ctx,
-  );
+  // Firefox 153 restricts jar:file: loads. Only load our own packaged bundle.
+  const script = `${rootURI}chrome/content/scripts/__addonRef__.js`;
+  Services.scriptloader.loadSubScriptWithOptions(script, {
+    target: ctx,
+    allowUnsafeURL: true,
+    ignoreCache: true,
+  });
   // Zotero awaits these listeners before closing its database and runtime.
   // Resolve the current instance so disabled/replaced add-ons are not retained.
   Zotero.addShutdownListener(() =>
@@ -76,17 +93,17 @@ async function shutdown({ id, version, resourceURI, rootURI }, reason) {
       Components.interfaces.nsISupports,
     ).wrappedJSObject;
   }
-  await Zotero.__addonInstance__?.hooks.onShutdown();
-
-  Cc["@mozilla.org/intl/stringbundle;1"]
-    .getService(Components.interfaces.nsIStringBundleService)
-    .flushBundles();
-
-  Cu.unload(`${rootURI}/chrome/content/scripts/__addonRef__.js`);
-
-  if (chromeHandle) {
-    chromeHandle.destruct();
+  try {
+    await Zotero.__addonInstance__?.hooks.onShutdown();
+    Cc["@mozilla.org/intl/stringbundle;1"]
+      .getService(Components.interfaces.nsIStringBundleService)
+      .flushBundles();
+  } finally {
+    // Zotero drops the subscript's scope on disable. Release the URLs we own.
+    chromeHandle?.destruct();
     chromeHandle = null;
+    legacyStudioResources?.setSubstitution(STUDIO_PACKAGE, null);
+    legacyStudioResources = null;
   }
 }
 

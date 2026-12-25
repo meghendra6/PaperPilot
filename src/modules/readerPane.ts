@@ -165,6 +165,12 @@ import {
 import type { MessageRecord } from "./message/types";
 import { openChatCitation } from "./message/chatCitations";
 import {
+  openReaderFromPane,
+  readerForPane,
+  readerPDFAttachment,
+  readerTabID,
+} from "./context/readerContext";
+import {
   buildChatNotePreview,
   resolveChatNoteTarget,
   saveChatMessageToNote,
@@ -526,10 +532,13 @@ export function registerPaperPilotPaneSection() {
     pluginID: config.addonID,
     header: {
       l10nID: getLocaleID("item-section-paperpilot-head-text"),
+      // Older hosts put omitted args into data-l10n-args as "undefined".
+      l10nArgs: "{}",
       icon: `chrome://${config.addonRef}/content/icons/favicon@0.5x.png`,
     },
     sidenav: {
       l10nID: getLocaleID("item-section-paperpilot-sidenav-tooltip"),
+      l10nArgs: "{}",
       icon: `chrome://${config.addonRef}/content/icons/favicon@0.5x.png`,
     },
     onItemChange: ({ setEnabled, tabType }) => {
@@ -621,6 +630,8 @@ export function registerPaperPilotPaneSection() {
     onRender: ({ body, item, setSectionSummary: setHostSectionSummary }) => {
       paneCleanupByBody.get(body)?.();
       paneItemByBody.set(body, item.id);
+      const openReader = openReaderFromPane(body);
+      const tabID = readerTabID(body);
       const template = paneTemplateByBody.get(body);
       if (template) {
         body.replaceChildren(
@@ -1415,19 +1426,8 @@ export function registerPaperPilotPaneSection() {
           notifyReaderPaneStateChanged(item.id);
         };
 
-        const prepareActivePaper = async () => {
-          const fallback = getChatDraft(item.id, draftSessionID).context
-            ?.attachmentID;
-          const reader = await waitForPDFRead(
-            () => ztoolkit.Reader.getReader().catch(() => undefined),
-            {
-              timeoutMs: PDF_READ_TIMEOUTS.stageMs,
-              stage: "Finding the current PDF reader",
-            },
-          );
-          const attachmentID = reader?._item?.id ?? reader?.itemID ?? fallback;
-          return prepareWorkflowPaper(item.id, attachmentID);
-        };
+        const prepareActivePaper = () =>
+          prepareWorkflowPaper(item.id, readerPDFAttachment(body, item.id)?.id);
         let startPaperMastery: () => Promise<void> = async () => undefined;
         // Per-run Mastery view memory (reviewed round, opened dot, preparing)
         // lives in ui/masteryPanelView.ts so a pane rebuild keeps it.
@@ -1955,7 +1955,7 @@ export function registerPaperPilotPaneSection() {
         criticalReadButton.addEventListener("click", openCriticalRead);
         criticalReadButton.after(
           createOpenResearchWorkspaceButton(body.ownerDocument, {
-            items: [item],
+            items: [readerPDFAttachment(body, item.id) ?? item],
             label: "Research Workspace",
             className: "pp-btn pp-btn--ghost",
             onError: (error) =>
@@ -2818,7 +2818,7 @@ export function registerPaperPilotPaneSection() {
                 isCurrentRender() &&
                 sessionStore.get(item.id)?.sessionId === sessionID,
               onPage: async (attachmentID, pageIndex) =>
-                Zotero.Reader.open(attachmentID, { pageIndex }),
+                openReader(attachmentID, { pageIndex }),
               onAnswer: (id) => jumpToChatMessage(chatMessages, id),
               summaryButton:
                 resolveSessionHistoryPrefs().mode === "prompts-only"
@@ -3050,6 +3050,7 @@ export function registerPaperPilotPaneSection() {
                       status: "unverified",
                     },
                     snapshot,
+                    { navigation: { openReader } },
                   );
                   return;
                 } catch (error) {
@@ -3058,7 +3059,7 @@ export function registerPaperPilotPaneSection() {
               }
               await assertRequestContextCurrent(snapshot);
               if (pageIndex !== undefined && isCurrentRender()) {
-                await Zotero.Reader.open(snapshot.attachmentID, { pageIndex });
+                await openReader(snapshot.attachmentID, { pageIndex });
                 if (selectedText)
                   showComposerNotice(
                     input,
@@ -3223,7 +3224,7 @@ export function registerPaperPilotPaneSection() {
                   mount: chatTools.root,
                   title: "Send comparison question to project",
                   body: "Create a Research Workspace project first, then send this question.",
-                  items: [item],
+                  items: [readerPDFAttachment(body, item.id) ?? item],
                 });
                 return;
               }
@@ -3274,7 +3275,9 @@ export function registerPaperPilotPaneSection() {
             const context =
               message.requestContext ?? message.request?.requestContext;
             if (!context) throw new Error("The original PDF is unavailable.");
-            await openChatCitation(citation, context);
+            await openChatCitation(citation, context, {
+              navigation: { openReader },
+            });
           },
         }));
 
@@ -3488,6 +3491,7 @@ export function registerPaperPilotPaneSection() {
             const workflow = runAutoHighlightWorkflow({
               itemID: item.id,
               itemTitle: item.getField("title"),
+              reader: readerForPane(body) ?? null,
               signal: abortController.signal,
               onStatus: (status) => {
                 // A late cleanup message must not mark a finished run active.
@@ -3687,6 +3691,7 @@ export function registerPaperPilotPaneSection() {
             const { collection } = await savePaperArtifactSetToCollection({
               item,
               cards,
+              ownerWindow: body.ownerDocument.defaultView,
             });
             setPaperArtifactState(item.id, {
               ...getPaperArtifactState(item.id),
@@ -3862,7 +3867,7 @@ export function registerPaperPilotPaneSection() {
           try {
             const requestContext = await captureRequestContext({
               itemID: item.id,
-              reader: await ztoolkit.Reader.getReader().catch(() => undefined),
+              reader: readerForPane(body),
               selectedText: "",
             });
             // A history write failure must not turn a finished search into a failed
@@ -4867,6 +4872,7 @@ export function registerPaperPilotPaneSection() {
             addon.data.activateReaderCapability,
             item.id,
             activateCapability,
+            tabID,
           ),
         );
 
@@ -5322,7 +5328,10 @@ export function registerPaperPilotPaneSection() {
           const pendingDiscovery = addon.data.pendingDiscoveryConcerns?.get(
             item.id,
           );
-          if (pendingDiscovery) {
+          if (
+            pendingDiscovery &&
+            (!pendingDiscovery.tabID || pendingDiscovery.tabID === tabID)
+          ) {
             const activeSessionID = sessionStore.get(item.id)?.sessionId;
             if (
               (pendingDiscovery.sessionId &&
@@ -5342,7 +5351,7 @@ export function registerPaperPilotPaneSection() {
             return;
           }
           const pending = addon.data.pendingReaderActions?.get(item.id);
-          if (!pending) {
+          if (!pending || (pending.tabID && pending.tabID !== tabID)) {
             return;
           }
           const activeSessionID = sessionStore.get(item.id)?.sessionId;
@@ -5403,14 +5412,16 @@ export function registerPaperPilotPaneSection() {
             addon.data.applyReaderActionToPane,
             item.id,
             applyReaderActionToPane,
+            tabID,
           ),
           registerItemBridge(
             addon.data.showReaderPaneNotice,
             item.id,
             showPaneNotice,
+            tabID,
           ),
         );
-        void addon.data.applyReaderActionToPane?.get(item.id)?.();
+        void applyReaderActionToPane();
       }
     },
     onDestroy: ({ body }) => {
@@ -5961,6 +5972,7 @@ function renderRelatedRecommendationState(
           },
           onOpen: (target) =>
             openRecommendedPaper(target, {
+              ownerWindow: groupsContainer.ownerDocument.defaultView,
               includeReviewURL: canViewPublicReviewInsights(
                 addon.data.criticalReadStates?.get(itemID),
               ),
@@ -5989,6 +6001,7 @@ function renderRelatedRecommendationState(
               result = await addRecommendationToCollection({
                 sourceItemID: itemID,
                 paper: target,
+                ownerWindow: groupsContainer.ownerDocument.defaultView,
                 includeReviewURL: canViewPublicReviewInsights(
                   addon.data.criticalReadStates?.get(itemID),
                 ),
@@ -6065,9 +6078,7 @@ function renderRelatedRecommendationState(
             try {
               const requestContext = await captureRequestContext({
                 itemID,
-                reader: await ztoolkit.Reader.getReader().catch(
-                  () => undefined,
-                ),
+                reader: readerForPane(groupsContainer),
                 selectedText: "",
               });
               const insight = await generatePublicReviewInsight({
@@ -6757,12 +6768,19 @@ export async function handleUserInput(
   const actionDraft = addon.data.readerActionDrafts?.get(itemID);
   const visibleChat =
     !options?.suppressChatMessages && !options?.silentUserMessage;
+  // A pinned chat draft can refer to a different attachment of this paper.
+  // New whole-paper actions take their PDF from the invoking pane.
+  const tabID = readerTabID(input);
   const context =
     options?.requestDraftContext ??
     recordedContextForRun({
       context:
-        admittedDraft.context ??
-        (actionDraft?.sessionId === activeSessionID ? actionDraft : undefined),
+        !visibleChat && tabID
+          ? undefined
+          : (admittedDraft.context ??
+            (actionDraft?.sessionId === activeSessionID
+              ? actionDraft
+              : undefined)),
       visibleChat,
     });
   const preserveComposer =
@@ -6856,7 +6874,10 @@ export async function handleUserInput(
       boundContext || (context?.attachmentID && !readLiveSelection)
         ? undefined
         : await waitForPDFRead(
-            () => ztoolkit.Reader.getReader().catch(() => undefined),
+            () =>
+              tabID
+                ? Zotero.Reader.getByTabID(tabID)
+                : ztoolkit.Reader.getReader().catch(() => undefined),
             {
               signal,
               timeoutMs: PDF_READ_TIMEOUTS.stageMs,

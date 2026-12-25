@@ -1,6 +1,6 @@
 # Manual QA Checklist
 
-Use this checklist inside real Zotero 7, 8, 9, and 10 runtimes before claiming readiness.
+Use this checklist inside real Zotero 7, 8, 9, 10, and 11 runtimes before claiming readiness.
 
 Dated records below describe the stated build and environment only. They do not
 mark a newer candidate or the full compatibility matrix as verified. Native
@@ -11,6 +11,15 @@ compatibility only. Linux CLI execution requires `/bin/zsh` and Unix process too
 
 - [ ] The candidate `.xpi` installs successfully in Zotero
 - [ ] Java 11+ is installed if OpenDataLoader-backed structured extraction is expected
+
+### Zotero 11 windows and tabs
+
+- [ ] Install the XPI with a PDF already open. Change a preference, disable and re-enable the plugin twice, and check for one composer per PDF and no duplicate menus. Try the figure tool and check for a single Explain button on each area annotation.
+- [ ] Open two PDFs belonging to one paper in different windows. Keep one window free of library tabs. Check the selected text and attachment key for each new chat, Research Brief, Critical Read and Research Workspace action.
+- [ ] Move a PDF tab to another window. Try **Ask AI**, an annotation action and a page link there. Close the moved tab and check the other pane.
+- [ ] Select different papers in two library tabs. With a reader active, check that **Use Zotero selection** uses the last active library tab. Switch library tabs and repeat.
+- [ ] Save a card in a reader-only window. Choose a different collection from the one selected in another window and check that only the chosen collection gets the note.
+- [ ] In a fresh profile, use a new nested workspace path. Check the first saved session and its history after restarting Zotero.
 
 ### 1.0.5 CLI compatibility
 
@@ -569,6 +578,47 @@ test covers returning from an older window to the latest range before a live
 append; full Codex and Claude send/complete checks remain in the manual matrix
 above.
 
+### Zotero 11 compatibility runtime record — 2026-12-25
+
+Isolated headless profiles on macOS ran the packaged 1.0.6 candidate. Zotero
+11.0 marked 1.0.5 incompatible. Installing 1.0.6 through the add-on manager
+activated the pane in an already open PDF. The English and Korean checks
+saved a language preference. Two disable and enable cycles removed and
+restored the composer and stylesheet in both a library window and a
+reader-only window. In an already open PDF the figure tool armed after the
+upgrade and after both reactivations. An area annotation kept one Explain
+button, and an unrelated toolbar control stayed in place.
+Separate profiles covered preferences, reader startup
+and reactivation in Zotero 7.0.32, 8.0.4, 9.0.1 and 10.0.11.
+
+Two fixture PDFs shared one parent item. A simulated selection opened **Ask AI**
+in the originating pane. A local test CLI read the first PDF's workspace and
+returned a synthetic reply. A Research Brief in the second window used the
+second PDF without the earlier selection. The native collection picker saved
+one note in the chosen collection. After restart, **Resume reading** restored
+the answer and brief without another CLI call. Critical Read saved the second
+attachment in the first session snapshot of a fresh profile. Research Workspace
+also captured that attachment.
+
+The Codex, Claude Code and Antigravity adapters ran local stand-ins. The
+Claude Code and Antigravity checks each sent two questions and verified the
+second command resumed the first session. With the same three-page PDF open
+twice, a source link in the second tab moved it from page three to page one.
+The first tab stayed on page two.
+
+The library item menu opened Research Workspace with the selected paper.
+An annotation action focused the composer in the reader-only window.
+**Use Zotero selection** followed the last active library tab across two
+different selections. Moving a PDF tab between windows left one composer in
+the destination, where **Ask AI** focused it. Zotero logged a null
+`collectionsView` in its own `attachmentsBox.js` during the library-tab check.
+The same error occurred in a control profile without Paper Pilot.
+
+In Zotero 7.0.32 and 11.0, a project created from a fixture PDF opened in
+Research Studio. A Markdown document retained its edits after closing and
+reopening Studio. Authenticated providers, other document formats and other
+operating systems remain separate checks.
+
 ### Zotero 10 compatibility runtime record — 2026-08-21
 
 The production XPI from the Zotero 10 compatibility candidate was loaded as a
@@ -991,7 +1041,7 @@ and the same fail-closed outcome.
 
 ## 14. UX review fixes (2026-10-09)
 
-Run these in Zotero 7 and 10, in light and dark themes, with the pane about
+Run these in Zotero 7, 10, and 11, in light and dark themes, with the pane about
 380px wide.
 
 ### Chat and run feedback
@@ -1048,7 +1098,7 @@ Run these in Zotero 7 and 10, in light and dark themes, with the pane about
 
 ### Settings
 
-- [ ] Confirm help text is readable in dark mode and `preferences.css` loads on Zotero 7 and 10
+- [ ] Confirm help text is readable in dark mode and `preferences.css` loads on Zotero 7, 10, and 11
 - [ ] Toggle Advanced retrieval from the keyboard; set overlap above half the chunk size through the Config Editor and confirm the group opens with a warning
 - [ ] Confirm each Session history choice survives a restart and maps to the same saved-history behavior as before
 - [ ] Set legacy spellings such as `acceptedits` or `workspace write` through the Config Editor; confirm settings rewrite them to the canonical value
@@ -1071,11 +1121,11 @@ Run these in Zotero 7 and 10, in light and dark themes, with the pane about
 
 ## 15. Codebase audit fixes (2026-10-24)
 
-These need real Zotero. Run them in Zotero 7 and 10 where the item says so.
+These need real Zotero. Run them in Zotero 7, 10, and 11 where the item says so.
 
 ### Reader pane and chat
 
-- [ ] Open a PDF in a standalone reader window (not a tab); confirm the selection popup actions and the annotation menu items are disabled and say to open the PDF in a Zotero tab. The dictionary still works
+- [ ] On Zotero 7–10, open a PDF in a standalone reader window. Confirm the selection popup and annotation actions direct the user to a reader tab and the dictionary still works. On Zotero 11, check that these actions work in the reader-only window itself.
 - [ ] In an EPUB or web-snapshot reader, confirm only the dictionary button appears in the selection popup
 - [ ] Close the item pane in a reader tab, click Explain, wait more than two minutes, then open the pane; confirm no run starts and the composer explains that the action expired
 - [ ] With a screen reader, ask a question; confirm the streaming answer is announced once when it finishes, not on every update
@@ -1127,7 +1177,7 @@ These need real Zotero. Run them in Zotero 7 and 10 where the item says so.
 
 ## 16. Research Workspace entry and Studio start (2026-10-24)
 
-Run in Zotero 7 and 10, light and dark, at the default window size and at a
+Run in Zotero 7, 10, and 11, light and dark, at the default window size and at a
 narrow width.
 
 - Select three papers with PDFs and one item without a PDF. Right-click →

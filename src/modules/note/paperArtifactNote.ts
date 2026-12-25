@@ -6,6 +6,7 @@ import {
 import type { PaperArtifactCard } from "../paperArtifacts";
 import {
   addItemsToCollection,
+  captureCollectionSelection,
   chooseCollectionForRecommendation,
 } from "../relatedRecommendations";
 
@@ -137,6 +138,7 @@ export async function savePaperArtifactToNote(params: {
 export async function savePaperArtifactToCollection(params: {
   item: NoteParentCandidate;
   card: PaperArtifactCard;
+  ownerWindow?: Window | null;
 }) {
   const zotero = (
     globalThis as {
@@ -150,12 +152,14 @@ export async function savePaperArtifactToCollection(params: {
     throw new Error("Zotero note APIs are unavailable.");
   }
 
+  const selection = captureCollectionSelection(params.ownerWindow);
   const sourceItem =
     typeof zotero.Items?.getAsync === "function"
       ? ((await zotero.Items.getAsync(params.item.id)) as NoteParentCandidate)
       : params.item;
   const collection = await chooseCollectionForRecommendation(sourceItem, {
     title: "Save Workbench card to collection",
+    selection,
   });
   if (!collection) {
     throw new Error(
@@ -176,6 +180,7 @@ export async function savePaperArtifactToCollection(params: {
 export async function savePaperArtifactSetToCollection(params: {
   item: NoteParentCandidate;
   cards: PaperArtifactCard[];
+  ownerWindow?: Window | null;
 }) {
   const zotero = (
     globalThis as {
@@ -194,12 +199,14 @@ export async function savePaperArtifactSetToCollection(params: {
     );
   }
 
+  const selection = captureCollectionSelection(params.ownerWindow);
   const sourceItem =
     typeof zotero.Items?.getAsync === "function"
       ? ((await zotero.Items.getAsync(params.item.id)) as NoteParentCandidate)
       : params.item;
   const collection = await chooseCollectionForRecommendation(sourceItem, {
     title: "Save Workbench cards to collection",
+    selection,
   });
   if (!collection) {
     throw new Error(

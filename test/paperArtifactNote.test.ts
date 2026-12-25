@@ -8,6 +8,7 @@ import {
   savePaperArtifactToNote,
 } from "../src/modules/note/paperArtifactNote";
 import type { PaperArtifactCard } from "../src/modules/paperArtifacts";
+import { createGlobalStateRestorer } from "./helpers/globalState";
 
 const sampleCard: PaperArtifactCard = {
   kind: "research-brief",
@@ -290,6 +291,48 @@ test("savePaperArtifactSetToCollection packages the whole workbench into one col
   } finally {
     (globalThis as { Zotero?: unknown }).Zotero = previousZotero;
   }
+});
+
+test("Workbench notes keep the originating collection across a Zotero 11 library tab switch", async (t) => {
+  t.after(createGlobalStateRestorer(["Zotero"]));
+  const writes: number[] = [];
+  const collection = (id: number) => ({
+    id,
+    libraryID: 5,
+    name: "Collection " + id,
+    addItems: async () => writes.push(id),
+  });
+  const selected = [collection(7)];
+  const ownerWindow = {
+    ZoteroPane: {
+      libraryView: {},
+      collectionsView: {},
+      getSelectedCollections: () => selected,
+    },
+  } as unknown as Window;
+  const item = { id: 101, libraryID: 5 };
+  (globalThis as any).Zotero = {
+    getMainWindow: () => assert.fail("must not use a different window"),
+    Items: {
+      getAsync: async () => {
+        selected[0] = collection(8);
+        return item;
+      },
+    },
+    Item: class {
+      id = 303;
+      setNote() {}
+      async saveTx() {}
+    },
+  };
+  await savePaperArtifactSetToCollection({
+    item,
+    cards: [sampleCard],
+    ownerWindow,
+  });
+  selected[0] = collection(9);
+  await savePaperArtifactToCollection({ item, card: sampleCard, ownerWindow });
+  assert.deepEqual(writes, [7, 9]);
 });
 
 test("savePaperArtifactSetToCollection rejects empty workbench card sets", async () => {

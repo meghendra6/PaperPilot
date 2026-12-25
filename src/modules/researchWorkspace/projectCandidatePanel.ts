@@ -16,6 +16,7 @@ import {
   textInput,
   warnRunningAnalysis,
 } from "./projectSurfaceShared";
+import { getSelectedLibraryItems } from "./selectionSnapshot";
 import {
   currentField,
   isUnsavedText,
@@ -200,8 +201,7 @@ export function renderProjectCandidateInbox(
       }),
     );
     const linkSelection = async (pdf: boolean) => {
-      const items =
-        (Zotero.getActiveZoteroPane() as any)?.getSelectedItems?.() ?? [];
+      const items = getSelectedLibraryItems();
       if (items.length !== 1)
         throw new Error(
           `Select exactly one existing ${pdf ? "PDF attachment row" : "bibliographic item"} in Zotero first.`,

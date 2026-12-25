@@ -258,6 +258,25 @@ for (const scenario of [
     readerID: 712,
     expectedID: 712,
   },
+  {
+    name: "reader-only window's PDF",
+    requestedID: 710,
+    readerID: 711,
+    paneReaderID: 712,
+    expectedID: 712,
+  },
+  {
+    name: "missing reader",
+    requestedID: 710,
+    readerID: 711,
+    paneReaderID: null,
+  },
+  {
+    name: "mismatched pane",
+    requestedID: 711,
+    readerID: 711,
+    paneReaderID: 712,
+  },
 ]) {
   test(`auto-highlight binds ${scenario.name} to the requested paper`, async (t) => {
     const runtime = globalThis as any;
@@ -317,10 +336,21 @@ for (const scenario of [
         runAutoHighlightWorkflow({
           itemID: scenario.requestedID,
           itemTitle: "Requested paper A",
+          reader:
+            scenario.paneReaderID != null
+              ? ({
+                  itemID: scenario.paneReaderID,
+                } as _ZoteroTypes.ReaderInstance)
+              : scenario.paneReaderID,
         }),
-        /highlight run could not start/,
+        scenario.expectedID
+          ? /highlight run could not start/
+          : /Reopen the intended PDF/,
       );
-      assert.deepEqual(analyzedAttachments, [scenario.expectedID]);
+      assert.deepEqual(
+        analyzedAttachments,
+        scenario.expectedID ? [scenario.expectedID] : [],
+      );
       assert.equal(
         workspaceRun.isWorkspaceRunReservedForItem(scenario.requestedID),
         false,

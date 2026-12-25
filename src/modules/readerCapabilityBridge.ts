@@ -1,3 +1,5 @@
+import { getItemBridge } from "./ui/itemBridgeRegistry";
+
 export type ReaderCapabilityAction = "critical-read" | "paper-mastery";
 
 declare const addon: {
@@ -16,14 +18,17 @@ const PANE_POLL_MS = 100;
 export async function activateReaderCapability(
   itemID: number,
   capability: ReaderCapabilityAction,
+  tabID?: string,
 ) {
   // Opening a reader returns before its item pane renders and registers
   // the activation callback, so wait for it briefly.
   const deadline = Date.now() + PANE_WAIT_MS;
-  let activate = addon.data.activateReaderCapability?.get(itemID);
+  const lookup = () =>
+    getItemBridge(addon.data.activateReaderCapability, itemID, tabID);
+  let activate = lookup();
   while (!activate && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, PANE_POLL_MS));
-    activate = addon.data.activateReaderCapability?.get(itemID);
+    activate = lookup();
   }
   return (await activate?.(capability)) ?? false;
 }

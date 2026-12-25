@@ -1,12 +1,12 @@
-# Paper Pilot for Zotero 7-10
+# Paper Pilot for Zotero 7-11
 
 > Languages: [English](./README.md) | [한국어](./README.ko.md) | [简体中文](./README.zh-CN.md) | [繁體中文](./README.zh-TW.md)
 
-**Paper Pilot 可将 Zotero 7-10 PDF 阅读器变成 AI 驱动的论文工作台。**
+**Paper Pilot 可将 Zotero 7-11 PDF 阅读器变成 AI 驱动的论文工作台。**
 
-Paper Pilot 是一个面向 Zotero 7-10 PDF 阅读器的 AI 阅读工作台。它直接在 Zotero 中提供按论文作用域组织的聊天面板、结构化论文工具、由代理主导并验证出版状态的先行研究发现，以及基于本地 CLI 的 AI 执行能力。
+Paper Pilot 是一个面向 Zotero 7-11 PDF 阅读器的 AI 阅读工作台。它直接在 Zotero 中提供按论文作用域组织的聊天面板、结构化论文工具、由代理主导并验证出版状态的先行研究发现，以及基于本地 CLI 的 AI 执行能力。
 
-![Zotero 7-10](https://img.shields.io/badge/Zotero-7--10-cc2936) ![Node 22.18+](https://img.shields.io/badge/Node-22.18%2B-339933) ![Java 11+](https://img.shields.io/badge/Java-11%2B-007396) ![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue) ![Engines](https://img.shields.io/badge/Engines-Codex%20CLI%20%7C%20Claude%20Code%20%7C%20Antigravity%20CLI-6f42c1)
+![Zotero 7-11](https://img.shields.io/badge/Zotero-7--11-cc2936) ![Node 22.18+](https://img.shields.io/badge/Node-22.18%2B-339933) ![Java 11+](https://img.shields.io/badge/Java-11%2B-007396) ![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue) ![Engines](https://img.shields.io/badge/Engines-Codex%20CLI%20%7C%20Claude%20Code%20%7C%20Antigravity%20CLI-6f42c1)
 
 ## Research Studio
 
@@ -75,7 +75,7 @@ Studio 还提供 Word 脚注、尾注、目录和题注字段、应用前修改 
 - **Critical Read** — 读者先判断的七步批判性阅读流程与最终报告
 - 支持 auto-highlight 与可持久化的论文级会话历史
 - **Paper Mastery** — 多轮苏格拉底式理解度检查，并生成 Markdown 学习报告
-- 已记录自动化验证及 Zotero 9、10 运行时冒烟测试；更广泛的 Zotero 7-10 与跨引擎矩阵仍属于手动 QA
+- [手动 QA 文档](./docs/manual-qa.md)记录了自动化测试和 Zotero 7 至 11 中的重点验证。完整的版本与引擎组合仍需手动测试。
 
 ## 集成式 Research Workspace
 
@@ -107,7 +107,7 @@ Paper Pilot 仍在积极开发中。
 
 在被视为完全可用于生产之前，仍需要：
 
-- 在真实 Zotero 7-10 运行环境中完成端到端手动 QA
+- 在真实 Zotero 7-11 运行环境中完成端到端手动 QA
 - 在更多真实用户环境中验证安装与运行情况
 
 当前运行时检查清单见 [`docs/manual-qa.md`](./docs/manual-qa.md)。
@@ -221,7 +221,7 @@ Mastery prompt 要求问题和评估采用严格 JSON。用户回答和历史轮
 
 ## 引擎模式
 
-v1.0.5 的阅读器、Research Workspace 和 Research Studio 均支持这三种 CLI。实际可用的模型取决于已安装的 CLI 和账号权限。Paper Pilot 的网页搜索和验证型先行研究发现仅支持 Codex CLI。
+阅读器、Research Workspace 和 Research Studio 均支持这三种 CLI。实际可用的模型取决于已安装的 CLI 和账号权限。Paper Pilot 的网页搜索和验证型先行研究发现仅支持 Codex CLI。
 
 | 模式              | 适用场景             | 当前优势                                                     |
 | ----------------- | -------------------- | ------------------------------------------------------------ |
@@ -284,7 +284,7 @@ Claude Code 使用本地 `claude` CLI 的 print 模式，读取与阅读器聊�
 
 ## 环境要求
 
-- **Zotero 7、8、9 或 10**
+- **Zotero 7、8、9、10 或 11**。Paper Pilot 从 1.0.6 版开始支持 Zotero 11。
 - 开发用 **Node.js 22.18+**
 - 用于依赖与构建的 **npm**
 - **Java 11+** 用于 OpenDataLoader 结构化 PDF 提取；使用附件文本回退时可选
@@ -457,7 +457,7 @@ npm run build
 ## 已知限制
 
 - 项目目前尚未宣称完全达到生产可用状态。
-- 已在 `docs/manual-qa.md` 记录聚焦的 Zotero 9、10 运行时 QA；更广泛的兼容性与跨引擎矩阵仍属于手动 QA。
+- [运行时记录](./docs/manual-qa.md)涵盖 Zotero 7 至 11 的启动和设置检查，以及 Zotero 11 的多窗口、文献库标签页和阅读器操作。Zotero 11 测试使用了本地模拟 CLI。
 
 ## 路线图
 

@@ -443,10 +443,10 @@ test("chooseCollectionForRecommendation prompts instead of choosing arbitrarily 
         _parent: unknown,
         _title: string,
         _message: string,
-        _count: number,
-        _labels: string[],
+        labels: string[],
         selected: { value: number },
       ) => {
+        assert.deepEqual(labels, ["First", "Second"]);
         selected.value = 1;
         return true;
       },
@@ -461,6 +461,55 @@ test("chooseCollectionForRecommendation prompts instead of choosing arbitrarily 
   } finally {
     delete (globalThis as any).Services;
   }
+});
+
+test("a Zotero 11 reader-only window uses its own picker without consulting another library tab", async () => {
+  const ownerWindow = {
+    ZoteroPane: {
+      libraryView: null,
+      getSelectedCollections: () => assert.fail("no collections tree"),
+    },
+  } as unknown as Window;
+  (globalThis as any).Zotero = {
+    getMainWindow: () => assert.fail("another window owns the library"),
+    Items: { getAsync: async () => ({ libraryID: 1 }) },
+    Collections: {
+      getByLibrary: () => [{ name: "A" }, { name: "B" }],
+    },
+  };
+  (globalThis as any).Services = {
+    prompt: {
+      select: (parent: Window) => {
+        assert.equal(parent, ownerWindow);
+        return false;
+      },
+    },
+  };
+  await assert.rejects(
+    addRecommendationToCollection({
+      sourceItemID: 1,
+      paper: { title: "Paper", authors: [] },
+      ownerWindow,
+    }),
+    isCollectionChoiceCancelled,
+  );
+});
+
+test("a loading library view cannot silently select the first of multiple collections", async () => {
+  (globalThis as any).Zotero = {
+    getMainWindow: () => ({
+      ZoteroPane: {
+        libraryView: {},
+        collectionsView: null,
+        getSelectedCollections: () => assert.fail("collections still loading"),
+      },
+    }),
+    Collections: { getByLibrary: () => [{ name: "A" }, { name: "B" }] },
+  };
+  await assert.rejects(
+    chooseCollectionForRecommendation({ libraryID: 1 }),
+    /picker is unavailable/,
+  );
 });
 
 test("dismissing the collection picker is reported as a cancellation, not a missing collection", async () => {
@@ -543,6 +592,28 @@ test("openRecommendedPaper opens an existing Zotero item via the main pane", asy
   });
 
   assert.deepEqual(calls, ["zotero-pane", 42]);
+});
+
+test("Zotero 11 opens a recommended item in the owning window without a fixed library tab ID", async () => {
+  const calls: number[] = [];
+  const ownerWindow = {
+    ZoteroPane: {
+      libraryView: null,
+      selectItem: (id: number) => calls.push(id),
+    },
+    Zotero_Tabs: { select: () => assert.fail("no default library tab") },
+  } as unknown as Window;
+  (globalThis as any).Zotero = {
+    getMainWindow: () => assert.fail("wrong window"),
+  };
+  (globalThis as any).Zotero_Tabs = {
+    select: () => assert.fail("wrong tab"),
+  };
+  await openRecommendedPaper(
+    { title: "Paper", authors: [], existingItemID: 42 },
+    { ownerWindow },
+  );
+  assert.deepEqual(calls, [42]);
 });
 
 test("addRecommendationToCollection reuses an existing item and adds it to the chosen collection", async () => {

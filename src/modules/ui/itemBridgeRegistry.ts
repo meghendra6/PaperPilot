@@ -1,19 +1,29 @@
 /**
- * Item-keyed pane bridges (reader actions, notices, capability activation)
- * are last-render-wins: the newest pane for a paper owns the entry. Two
- * reader tabs can show the same paper, so when the newest one goes away the
- * previous still-mounted pane must take the entry back instead of leaving
- * the paper with no bridge at all.
+ * Multiple reader tabs can show the same paper, including in different
+ * windows. Retain the latest pane for callers without a tab. A tab-bound
+ * action must wait for its own pane, even if another pane is ready.
  */
+type Registration = { value: unknown; tabID?: string };
 const registrations = new WeakMap<
   Map<number, unknown>,
-  Map<number, unknown[]>
+  Map<number, Registration[]>
 >();
+
+export function getItemBridge<T>(
+  bridges: Map<number, T> | undefined,
+  itemID: number,
+  tabID?: string,
+): T | undefined {
+  if (!bridges || !tabID) return bridges?.get(itemID);
+  const stack = registrations.get(bridges)?.get(itemID);
+  return stack?.find((entry) => entry.tabID === tabID)?.value as T | undefined;
+}
 
 export function registerItemBridge<T>(
   bridges: Map<number, T> | undefined,
   itemID: number,
   value: T,
+  tabID?: string,
 ): () => void {
   if (!bridges) return () => undefined;
   let byItem = registrations.get(bridges as Map<number, unknown>);
@@ -22,7 +32,8 @@ export function registerItemBridge<T>(
     registrations.set(bridges as Map<number, unknown>, byItem);
   }
   const stack = byItem.get(itemID) ?? [];
-  stack.push(value);
+  const registration = { value, tabID };
+  stack.unshift(registration);
   byItem.set(itemID, stack);
   bridges.set(itemID, value);
 
@@ -31,11 +42,11 @@ export function registerItemBridge<T>(
     if (!registered) return;
     registered = false;
     const current = byItem.get(itemID) ?? [];
-    const remaining = current.filter((entry) => entry !== value);
+    const remaining = current.filter((entry) => entry !== registration);
     if (remaining.length) byItem.set(itemID, remaining);
     else byItem.delete(itemID);
     if (bridges.get(itemID) !== value) return;
-    if (remaining.length) bridges.set(itemID, remaining.at(-1) as T);
+    if (remaining.length) bridges.set(itemID, remaining[0].value as T);
     else bridges.delete(itemID);
   };
 }

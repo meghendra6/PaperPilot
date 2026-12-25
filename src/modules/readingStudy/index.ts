@@ -6,6 +6,7 @@ import {
   type RequestContextSnapshot,
 } from "../context/requestContext";
 import { openChatCitation } from "../message/chatCitations";
+import { openReaderFromPane } from "../context/readerContext";
 import { messageStore } from "../message/messageStore";
 import type { MessageRecord } from "../message/types";
 import {
@@ -45,6 +46,7 @@ interface PanelOptions {
 
 export function showStudyPanel(options: PanelOptions) {
   const { mount, sessionId } = options;
+  const openReader = openReaderFromPane(mount);
   const { element, muted, actions, page, editor } = studyControls(
     mount.ownerDocument,
   );
@@ -211,7 +213,7 @@ export function showStudyPanel(options: PanelOptions) {
               await assertRequestContextCurrent(snapshot);
               if (stillRequested())
                 await contextAction(stillRequested, () =>
-                  Zotero.Reader.open(snapshot.attachmentID, { pageIndex }),
+                  openReader(snapshot.attachmentID, { pageIndex }),
                 );
             }),
           );
@@ -231,7 +233,7 @@ export function showStudyPanel(options: PanelOptions) {
                   navigation: {
                     openReader: (id, location) =>
                       contextAction(stillRequested, () =>
-                        Zotero.Reader.open(id, location),
+                        openReader(id, location),
                       ),
                   },
                 },

@@ -13,7 +13,7 @@ Related notes:
 
 ## Runtime shape
 
-Paper Pilot is a Zotero 7-10 bootstrapped add-on. Reader and evidence-workspace
+Paper Pilot is a Zotero 7-11 bootstrapped add-on. Reader and evidence-workspace
 AI runs use an authenticated **local CLI**. The separate Research Studio window
 also offers explicit loopback OpenAI-compatible requests; these
 do not change the reader's engine registry. No hosted service is required for
@@ -38,6 +38,21 @@ Zotero lifecycle events (`onStartup`, `onMainWindowLoad`, `onShutdown`) and
 registers the preference pane, reader pane section, and integrated Research
 Workspace section.
 
+On Zotero 11 a window can have several library tabs or just a PDF reader.
+`context/readerContext.ts` resolves the reader from the pane's tab and opens
+PDF links in the owning window. `ui/itemBridgeRegistry.ts` routes a selection
+action to the matching tab even when another tab shows the same paper.
+Library menus use the selection supplied by Zotero. **Use Zotero selection**
+explicitly requests the active library view's selection.
+
+Zotero sends render events when it mounts reader controls. For PDFs already
+open during a plugin change, `readerActions.ts` also removes or restores
+Paper Pilot's controls in the reader's existing toolbar and annotation slots.
+
+Session history, research projects, and CLI workspaces create missing parent
+directories through `utils/zoteroDirectory.ts`. A fresh profile may have none
+of those directories when the first write arrives.
+
 Because state lives on `addon.data` keyed by `itemID`, **almost everything is
 paper-scoped**. Preserve that when adding features: leaking state across papers
 is the most common regression in this codebase.
@@ -49,8 +64,11 @@ The project page and every home project card open it through **Open Studio**.
 Its packaged browser surface runs in an opaque-origin sandbox with a local CSP.
 The host transfers a project-bound MessagePort only after the exact packaged
 iframe URL finishes loading. Requests validate the channel nonce and live project
-existence. A separate chrome namespace exposes static editor assets, keeping the
-privileged bootstrap private. Document operations never invent a Zotero `itemID` or occupy a
+existence. The bootstrap supplies `studioRootURI` for the sandboxed editor.
+Firefox 115 in Zotero 7 uses a dedicated `resource:` mapping because its
+`registerChrome` rejects the fourth content flag. Newer versions use a
+dedicated `chrome:` package. Both mappings cover only `chrome/content/studio/`.
+Document operations never invent a Zotero `itemID` or occupy a
 paper run reservation. A separate npm workspace pins the AGPL SuperDoc 1.47.2
 editor and its PDF.js peer, keeping the reader's PDF.js dependency independent.
 

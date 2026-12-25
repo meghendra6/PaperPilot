@@ -79,6 +79,54 @@ test("zero selection captures an immutable workspace-home snapshot", async () =>
   }
 });
 
+test("Use Zotero selection reads library rows even with a reader tab active", async () => {
+  const restore = withZoteroItems(new Map());
+  try {
+    const library = attachment({ id: 10, key: "LIB", parentItemID: 0 });
+    const reader = attachment({ id: 20, key: "OPEN", parentItemID: 0 });
+    const pane = {
+      libraryView: {} as object | null,
+      getSelectedItems(asIDs = false, { libraryTabOnly = false } = {}) {
+        assert.equal(asIDs, false);
+        return [libraryTabOnly ? library : reader];
+      },
+    };
+    (globalThis as any).Zotero.getActiveZoteroPane = () => pane;
+    const useSelection = () =>
+      captureResearchWorkspaceSelection({ origin: "workspace-new-selection" });
+    assert.equal((await useSelection()).candidates[0].attachmentID, 10);
+    const current = await captureResearchWorkspaceSelection();
+    assert.equal(current.candidates[0].attachmentID, 20);
+    const empty = await captureResearchWorkspaceSelection({
+      origin: "workspace-new-selection",
+      items: [],
+    });
+    assert.equal(empty.selectedCount, 0);
+    pane.libraryView = null;
+    assert.equal((await useSelection()).selectedCount, 0);
+  } finally {
+    restore();
+  }
+});
+
+test("Use Zotero selection keeps the pre-11 pane API", async () => {
+  const restore = withZoteroItems(new Map());
+  try {
+    (globalThis as any).Zotero.getActiveZoteroPane = () => ({
+      getSelectedItems(...args: unknown[]) {
+        assert.deepEqual(args, []);
+        return [attachment({ id: 10, key: "LIB", parentItemID: 0 })];
+      },
+    });
+    const snapshot = await captureResearchWorkspaceSelection({
+      origin: "workspace-new-selection",
+    });
+    assert.equal(snapshot.candidates[0].attachmentID, 10);
+  } finally {
+    restore();
+  }
+});
+
 test("captured exact PDFs do not change when the live selection mutates", async () => {
   const paperA = parent({
     id: 10,

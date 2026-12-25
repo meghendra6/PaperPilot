@@ -1,4 +1,5 @@
 import type { ResearchWorkspacePaper } from "./paperSource";
+import { openReaderFromPane } from "../context/readerContext";
 import {
   activateReaderCapability,
   type ReaderCapabilityAction,
@@ -6,31 +7,38 @@ import {
 
 export type CanonicalReaderCapability = ReaderCapabilityAction;
 
+type OpenedReader = { tabID: string } | void;
+
 export interface CanonicalReaderCapabilityDependencies {
-  openReader: (attachmentID: number) => unknown | Promise<unknown>;
+  openReader: (attachmentID: number) => OpenedReader | Promise<OpenedReader>;
   activateCapability: (
     itemID: number,
     capability: CanonicalReaderCapability,
+    tabID?: string,
   ) => boolean | Promise<boolean>;
 }
 
-function defaultDependencies(): CanonicalReaderCapabilityDependencies {
+function defaultDependencies(
+  pane?: HTMLElement,
+): CanonicalReaderCapabilityDependencies {
   const zotero = (globalThis as typeof globalThis & { Zotero?: any }).Zotero;
   return {
     openReader: async (attachmentID) => {
       if (!zotero?.Reader?.open) {
         throw new Error("Zotero PDF Reader is unavailable.");
       }
-      await zotero.Reader.open(attachmentID, {});
+      return pane
+        ? openReaderFromPane(pane)(attachmentID)
+        : zotero.Reader.open(attachmentID, {});
     },
-    activateCapability: (itemID, capability) =>
-      activateReaderCapability(itemID, capability),
+    activateCapability: activateReaderCapability,
   };
 }
 
 export async function openCanonicalReaderCapability(params: {
   paper: Pick<ResearchWorkspacePaper, "attachmentID" | "itemID" | "sourceID">;
   capability: CanonicalReaderCapability;
+  pane?: HTMLElement;
   dependencies?: CanonicalReaderCapabilityDependencies;
 }) {
   if (
@@ -39,12 +47,22 @@ export async function openCanonicalReaderCapability(params: {
   ) {
     throw new Error("The captured PDF attachment is unavailable.");
   }
-  const dependencies = params.dependencies ?? defaultDependencies();
-  await dependencies.openReader(params.paper.attachmentID);
-  const activated = await dependencies.activateCapability(
-    params.paper.itemID,
-    params.capability,
-  );
+  const dependencies = params.dependencies ?? defaultDependencies(params.pane);
+  const tabs = (
+    params.pane?.ownerDocument.defaultView as _ZoteroTypes.MainWindow | null
+  )?.Zotero_Tabs;
+  const reader = await dependencies.openReader(params.paper.attachmentID);
+  // Restoring an unloaded tab selects it but can return before the reader exists.
+  const tabID =
+    reader?.tabID ?? tabs?.getTabIDByItemID?.(params.paper.attachmentID);
+  const activated =
+    tabs && !tabID
+      ? false
+      : await dependencies.activateCapability(
+          params.paper.itemID,
+          params.capability,
+          tabID,
+        );
   return {
     capability: params.capability,
     sourceID: params.paper.sourceID,

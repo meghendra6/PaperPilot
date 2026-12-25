@@ -667,7 +667,9 @@ test("linking a PDF that the project already has does not warn", async (t) => {
   const attachment = { id: 1, key: "PDFA", isAttachment: () => true };
   globalThis.Zotero.Items = { getAsync: async () => attachment };
   globalThis.Zotero.getActiveZoteroPane = () => ({
-    getSelectedItems: () => [attachment],
+    libraryView: {},
+    getSelectedItems: (_asIDs, options) =>
+      options?.libraryTabOnly ? [attachment] : [{ isAttachment: () => false }],
   });
   const engine = await view.startAnalysis("Relationship Graph");
   await view.press("Link selected PDF");

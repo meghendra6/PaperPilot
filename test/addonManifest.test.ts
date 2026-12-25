@@ -24,12 +24,12 @@ function readAddonManifest(): ZoteroManifest {
   ) as ZoteroManifest;
 }
 
-test("addon manifest declares compatibility with Zotero 7 through 10", () => {
+test("addon manifest declares compatibility with Zotero 7 through 11", () => {
   const manifest = readAddonManifest();
   const zotero = manifest.applications?.zotero;
 
   assert.equal(zotero?.strict_min_version, "7.0");
-  assert.equal(zotero?.strict_max_version, "10.0.*");
+  assert.equal(zotero?.strict_max_version, "11.*");
 });
 
 test("addon singleton uses a Paper Pilot-specific global name", () => {

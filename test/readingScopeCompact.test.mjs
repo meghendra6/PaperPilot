@@ -5,6 +5,9 @@ import { JSDOM } from "jsdom";
 
 const load = createRequire(import.meta.url);
 const { installReadingScope } = load("../src/modules/ui/readingScope");
+const { openReaderFromPane, readerPDFAttachment } = load(
+  "../src/modules/context/readerContext",
+);
 const { clearChatDrafts, getChatDraft, updateChatDraft } = load(
   "../src/modules/ui/chatDraft",
 );
@@ -69,6 +72,55 @@ async function setup(t) {
     getReader,
   };
 }
+
+test("a background pane reads only its own tab, even for two PDFs of the same paper", async (t) => {
+  const { card, composer, doc, poll, scope, getReader } = await setup(t);
+  const details = doc.createElement("item-details");
+  details.dataset.tabId = "background";
+  doc.body.append(details);
+  details.append(composer);
+  const attachment = { id: 43, parentItemID: 9, isPDFAttachment: () => true };
+  globalThis.Zotero.Items.get = (id) =>
+    id === attachment.id ? attachment : { id, parentItemID: 9 };
+  const own = {
+    itemID: 43,
+    _internalReader: {
+      _lastView: { _selectionPopup: { annotation: { text: "Supplement" } } },
+    },
+  };
+  getReader.mock.mockImplementation((id) =>
+    id === "background" ? own : { itemID: 42 },
+  );
+  poll();
+  assert.equal(scope.current().attachmentID, 43);
+  assert.equal(scope.current().text, "Supplement");
+  assert.equal(readerPDFAttachment(card, 9), attachment);
+  assert.equal(readerPDFAttachment(card, 43), attachment);
+  assert.equal(readerPDFAttachment(card, 12), undefined);
+  details.dataset.tabId = "unloaded";
+  getReader.mock.mockImplementation(() => undefined);
+  poll();
+  assert.equal(scope.current().attachmentID, undefined);
+  assert.equal(readerPDFAttachment(card, 9), undefined);
+});
+
+test("PDF jumps stay in the originating tab or open the target in its window", async (t) => {
+  const { card, doc, getReader } = await setup(t);
+  const open = t.mock.fn();
+  const navigate = t.mock.fn();
+  getReader.mock.mockImplementation(() => ({ itemID: 42, navigate }));
+  globalThis.Zotero.Reader.open = open;
+  const jump = openReaderFromPane(card);
+  const location = { pageIndex: 2 };
+  await jump(42, location);
+  assert.deepEqual(navigate.mock.calls[0].arguments, [location]);
+  assert.equal(open.mock.callCount(), 0);
+  await jump(43, location);
+  assert.equal(open.mock.calls[0].arguments[2].window, doc.defaultView);
+  delete doc.defaultView.Zotero_Tabs;
+  await jump(42, location);
+  assert.deepEqual(open.mock.calls[1].arguments, [42, location]);
+});
 
 test("a hidden default scope notices scrolling and selection while fixed scopes stay visible", async (t) => {
   const { card, page, state, view, stats, poll, scope } = await setup(t);

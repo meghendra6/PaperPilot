@@ -1,12 +1,12 @@
-# Paper Pilot for Zotero 7-10
+# Paper Pilot for Zotero 7-11
 
 > Languages: [English](./README.md) | [한국어](./README.ko.md) | [简体中文](./README.zh-CN.md) | [繁體中文](./README.zh-TW.md)
 
-**Paper Pilot turns the Zotero 7-10 PDF reader into an AI-assisted paper workbench.**
+**Paper Pilot turns the Zotero 7-11 PDF reader into an AI-assisted paper workbench.**
 
-Paper Pilot is an AI reading workbench for the Zotero 7-10 PDF reader. It adds a paper-scoped chat pane, structured paper tools, agent-led verified research discovery, and local CLI-based AI execution directly inside Zotero.
+Paper Pilot is an AI reading workbench for the Zotero 7-11 PDF reader. It adds a paper-scoped chat pane, structured paper tools, agent-led verified research discovery, and local CLI-based AI execution directly inside Zotero.
 
-![Zotero 7-10](https://img.shields.io/badge/Zotero-7--10-cc2936) ![Node 22.18+](https://img.shields.io/badge/Node-22.18%2B-339933) ![Java 11+](https://img.shields.io/badge/Java-11%2B-007396) ![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue) ![Engines](https://img.shields.io/badge/Engines-Codex%20CLI%20%7C%20Claude%20Code%20%7C%20Antigravity%20CLI-6f42c1)
+![Zotero 7-11](https://img.shields.io/badge/Zotero-7--11-cc2936) ![Node 22.18+](https://img.shields.io/badge/Node-22.18%2B-339933) ![Java 11+](https://img.shields.io/badge/Java-11%2B-007396) ![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue) ![Engines](https://img.shields.io/badge/Engines-Codex%20CLI%20%7C%20Claude%20Code%20%7C%20Antigravity%20CLI-6f42c1)
 
 ## Research Studio
 
@@ -79,7 +79,7 @@ Drafts stay in memory. Session history settings also apply to chat metadata. Whe
 - **Critical Read** — a reader-first, seven-step paper evaluation workflow with a final report
 - Auto-highlight plus persisted paper-scoped session history
 - **Paper Mastery** — multi-round Socratic comprehension check with a final Markdown learning report
-- Automated verification and focused Zotero 9 and 10 reader-pane, discovery, and Critical Read runtime smokes are recorded; the Research Workspace project window and broader Zotero 7-10 cross-engine matrix remain manual QA
+- Automated tests and focused checks in Zotero 7 through 11 are recorded in [Manual QA](./docs/manual-qa.md). Full coverage across Zotero versions and engines still requires manual testing.
 
 ## Integrated Research Workspace
 
@@ -111,7 +111,7 @@ What is already in place:
 
 What is still required before calling it fully production-ready:
 
-- end-to-end manual QA inside real Zotero 7-10 runtimes
+- end-to-end manual QA inside real Zotero 7-11 runtimes
 - broader install and environment validation across real user setups
 
 See [`docs/manual-qa.md`](./docs/manual-qa.md) for the current runtime checklist.
@@ -226,7 +226,7 @@ When Java 11+ is available, `paper.md` and `paper.json` come from the bundled Op
 
 ## Engine modes
 
-In v1.0.5 the reader, Research Workspace and Research Studio support all three CLIs. Model availability depends on the installed CLI and your account. Only Codex CLI supports Paper Pilot’s web search and verified prior-work discovery.
+The reader, Research Workspace and Research Studio support all three CLIs. Model availability depends on the installed CLI and your account. Only Codex CLI supports Paper Pilot’s web search and verified prior-work discovery.
 
 | Mode              | Best for                       | Current strengths                                                                               |
 | ----------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- |
@@ -291,7 +291,7 @@ See [`docs/prompt-contracts.md`](./docs/prompt-contracts.md) for the exact outpu
 
 ## Requirements
 
-- **Zotero 7, 8, 9, or 10**
+- **Zotero 7, 8, 9, 10, or 11**. Zotero 11 support starts with Paper Pilot 1.0.6.
 - **Node.js 22.18+** for development
 - **npm** for dependency and build workflows
 - **Java 11+** for OpenDataLoader structured PDF extraction; optional when using the attachment-text fallback
@@ -470,7 +470,7 @@ Manual runtime verification is still required in Zotero itself. Use [`docs/manua
 ## Known limitations
 
 - The project is not yet claiming full production readiness.
-- Focused Zotero 9 and 10 reader-pane, discovery, and Critical Read runtime QA is recorded in `docs/manual-qa.md`; the Research Workspace project window and broader compatibility and cross-engine matrix remain manual QA.
+- The [runtime checks](./docs/manual-qa.md) cover startup and preferences in Zotero 7 through 11. Zotero 11 checks also covered multiple windows, library tabs and reader actions with local CLI stand-ins.
 
 ## Roadmap
 

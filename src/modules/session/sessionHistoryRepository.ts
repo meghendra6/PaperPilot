@@ -8,6 +8,7 @@ import {
 } from "./historyTypes";
 import { ENGINE_MODES } from "../ai/types";
 import { getZoteroProfilePath } from "../../utils/zoteroProfile";
+import { ensureZoteroDirectory } from "../../utils/zoteroDirectory";
 
 function getGlobalZotero() {
   return (globalThis as typeof globalThis & { Zotero?: typeof Zotero }).Zotero;
@@ -291,16 +292,7 @@ function sessionIdFromPath(filePath: string) {
 
 function createDefaultFileOps(): SessionHistoryFileOps {
   return {
-    async ensureDirectory(path: string) {
-      const zotero = getGlobalZotero();
-      if (!zotero?.File?.createDirectoryIfMissingAsync) {
-        throw new Error(
-          "Zotero file APIs are unavailable for session history persistence.",
-        );
-      }
-
-      await zotero.File.createDirectoryIfMissingAsync(path);
-    },
+    ensureDirectory: ensureZoteroDirectory,
     async readText(path: string) {
       const zotero = getGlobalZotero();
       if (!zotero?.File?.getContentsAsync) {

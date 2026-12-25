@@ -1,3 +1,4 @@
+import { ensureZoteroDirectory } from "../../utils/zoteroDirectory";
 import { parseClaudeOutput } from "./outputParser";
 import { resolveClaudePermissionMode } from "./permissionMode";
 import {
@@ -189,7 +190,7 @@ export async function startClaudeRunForQuestion(params: {
   });
   await params.onWorkspaceAllocated?.(workspacePath);
   assertContinue();
-  await Zotero.File.createDirectoryIfMissingAsync(workspacePath);
+  await ensureZoteroDirectory(workspacePath);
   const prepared = await prepareRunInput({
     ...params,
     settings,
